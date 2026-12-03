@@ -7,3 +7,15 @@ export type GenerateAvatarVariantsData = {
   userId: string;
   uploadId: string;
 };
+export type SendPasswordResetEmailData = {
+  email: string;
+  prepared?: {
+    token: string;
+    expiresAtMs: number;
+    userId: string;
+    passwordFingerprint: string;
+  };
+};
+
+export type EmailJobData =
+  SendVerificationEmailData | SendPasswordResetEmailData;

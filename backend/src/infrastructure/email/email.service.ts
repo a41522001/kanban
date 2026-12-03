@@ -13,11 +13,29 @@ export class EmailService implements OnModuleInit {
     await this.transporter.sendMail({
       from: this.configService.get('mail.from', { infer: true }),
       to: email,
-      subject: 'Flowboard - 驗證你的帳號',
-      html: `<h3>歡迎註冊 Flowboard App</h3>
+      subject: 'Nagareboard - 驗證你的帳號',
+      html: `<h3>歡迎註冊 Nagareboard App</h3>
             <p>請點擊下方連結驗證你的信箱：</p>
             <a href="${url}">點擊驗證</a>
             <p>此連結將在 ${expireMinute} 分鐘後失效。</p>`,
+    });
+  }
+  async sendPasswordResetEmail(email: string, url: string) {
+    const expireMinute = this.configService.get(
+      'auth.passwordResetExpireMinute',
+      {
+        infer: true,
+      },
+    );
+    await this.transporter.sendMail({
+      from: this.configService.get('mail.from', { infer: true }),
+      to: email,
+      subject: 'Nagareboard - 重設密碼',
+      html: `<h3>重設 Nagareboard 密碼</h3>
+            <p>請點擊下方連結設定新密碼。</p>
+            <a href="${url}">重設密碼</a>
+            <p>此連結自建立起 ${expireMinute} 分鐘內有效。</p>
+            <p>若你未提出重設密碼的申請，可以忽略這封信。</p>`,
     });
   }
   onModuleInit() {

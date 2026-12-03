@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { type INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
@@ -29,21 +29,37 @@ describe('Auth + Queue + Worker (e2e)', () => {
       emails.set(email, [...(emails.get(email) ?? []), url]);
       return Promise.resolve();
     }),
+    sendPasswordResetEmail: jest
+      .fn<Promise<void>, [email: string, url: string]>()
+      .mockResolvedValue(undefined),
   };
   const newAccount = (): SignupRequest => ({
     email: 'auth-' + randomUUID() + '@example.com',
     password: 'testtest',
     name: 'Auth test',
   });
-  const waitForToken = async (email: string, index = 0): Promise<string> => {
+  const waitForEmailUrl = async (
+    readUrl: () => string | undefined,
+  ): Promise<string> => {
     const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
-      const url = emails.get(email)?.[index];
-      if (url) return new URL(url).pathname.split('/').at(-1)!;
+      const url = readUrl();
+      if (url) return url;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    throw new Error('Worker 未在期限內處理驗證信');
+    throw new Error('Worker 未在期限內寄出信件');
   };
+  const waitForToken = async (email: string, index = 0): Promise<string> => {
+    const url = await waitForEmailUrl(() => emails.get(email)?.[index]);
+    return new URL(url).pathname.split('/').at(-1)!;
+  };
+  const waitForPasswordResetUrl = (email: string): Promise<string> =>
+    waitForEmailUrl(
+      () =>
+        emailService.sendPasswordResetEmail.mock.calls.find(
+          ([recipient]) => recipient === email,
+        )?.[1],
+    );
 
   beforeAll(async () => {
     if (process.env.E2E_ENV !== 'true')
@@ -179,6 +195,132 @@ describe('Auth + Queue + Worker (e2e)', () => {
     await request(app.getHttpServer())
       .patch('/auth/verify/' + token)
       .expect(200);
+  });
+
+  it('忘記密碼回 202，Worker 寄出重設信並以 token hash 和設定的期限寫入 Redis', async () => {
+    // Arrange
+    const user = newAccount();
+    const http = request(app.getHttpServer());
+    await http.post('/auth/signup').send(user).expect(201);
+    const verificationToken = await waitForToken(user.email);
+    await http.patch(`/auth/verify/${verificationToken}`).expect(200);
+    const account = await prisma.user.findUniqueOrThrow({
+      where: { email: user.email },
+    });
+    const configuredTtlMs =
+      worker
+        .get(ConfigService)
+        .getOrThrow<number>('PASSWORD_RESET_EXPIRE_MINUTE') * 60_000;
+
+    // Act
+    const requestedAtMs = Date.now();
+    const response = await http
+      .post('/auth/forgot-password')
+      .send({ email: user.email })
+      .expect(202);
+    const resetUrl = await waitForPasswordResetUrl(user.email);
+    const receivedAtMs = Date.now();
+
+    // Assert
+    expect(response.body as ApiResponse<null>).toMatchObject({
+      code: ApiCode.Success,
+      data: null,
+      error: null,
+    });
+    const pathname = new URL(resetUrl).pathname;
+    expect(pathname).toMatch(/^\/resetPassword\/[^/]+$/);
+    const rawToken = pathname.slice('/resetPassword/'.length);
+    const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+    const tokenKey = redisKeys.resetPassword(tokenHash);
+    const client = redis.getClient();
+    const [record, ttlMs, expiresAtMs, latestTokenHash, rawTokenKeyExists] =
+      await Promise.all([
+        client.get(tokenKey),
+        client.pTTL(tokenKey),
+        client.pExpireTime(tokenKey),
+        client.hGet(redisKeys.resetPasswordLatest(account.id), 'tokenHash'),
+        client.exists(redisKeys.resetPassword(rawToken)),
+      ]);
+
+    expect(record && JSON.parse(record)).toMatchObject({
+      userId: account.id,
+      expiresAtMs,
+    });
+    expect(latestTokenHash).toBe(tokenHash);
+    expect(rawTokenKeyExists).toBe(0);
+    expect(ttlMs).toBeGreaterThan(0);
+    // 驗證絕對到期時間，避免 Redis 和 Node 的時鐘差影響相對 TTL 比對。
+    expect(expiresAtMs).toBeGreaterThanOrEqual(requestedAtMs + configuredTtlMs);
+    expect(expiresAtMs).toBeLessThanOrEqual(receivedAtMs + configuredTtlMs);
+  });
+
+  it('提交重設連結後以新密碼登入，舊 Session 與同一條連結隨即失效', async () => {
+    // Arrange
+    const user = newAccount();
+    const http = request(app.getHttpServer());
+    const oldDevice = request.agent(app.getHttpServer());
+    const oldCredentials = { email: user.email, password: user.password };
+    const password = 'new-password-123';
+    await http.post('/auth/signup').send(user).expect(201);
+    const verificationToken = await waitForToken(user.email);
+    await http.patch(`/auth/verify/${verificationToken}`).expect(200);
+    await oldDevice.post('/auth/login').send(oldCredentials).expect(200);
+    await oldDevice.get('/user/userInfo').expect(200);
+    await http
+      .post('/auth/forgot-password')
+      .send({ email: user.email })
+      .expect(202);
+    const resetUrl = await waitForPasswordResetUrl(user.email);
+    const token = new URL(resetUrl).pathname.slice('/resetPassword/'.length);
+
+    // Act
+    const response = await http
+      .post('/auth/reset-password')
+      .send({ token, password });
+
+    // Assert
+    expect(response.status).toBe(200);
+    expect(response.body as ApiResponse<null>).toMatchObject({
+      code: ApiCode.Success,
+      data: null,
+      error: null,
+    });
+    expect(response.headers['set-cookie']).toBeUndefined();
+    await oldDevice.get('/user/userInfo').expect(401);
+    await http.post('/auth/login').send(oldCredentials).expect(401);
+    await http
+      .post('/auth/login')
+      .send({ email: user.email, password })
+      .expect(200);
+    const replay = await http
+      .post('/auth/reset-password')
+      .send({ token, password })
+      .expect(400);
+    expect(replay.body as ApiResponse<null>).toMatchObject({
+      code: ApiCode.PasswordResetTokenInvalid,
+      data: null,
+      error: null,
+    });
+  });
+
+  it('重設請求格式錯誤回 400，欄位錯誤遮蔽 token 與密碼', async () => {
+    // Arrange
+    const body = { token: 'invalid-token-fixture', password: 'short' };
+
+    // Act
+    const response = await request(app.getHttpServer())
+      .post('/auth/reset-password')
+      .send(body);
+
+    // Assert
+    expect(response.status).toBe(400);
+    expect(response.body as ApiResponse<null>).toMatchObject({
+      code: ApiCode.ValidationError,
+      error: {
+        token: { value: null },
+        password: { value: null },
+      },
+    });
   });
 
   it('無效或過期 token 回 400，DB / Redis 故障回 500，故障後可重試', async () => {

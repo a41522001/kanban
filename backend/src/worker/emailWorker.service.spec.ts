@@ -3,17 +3,21 @@ import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import type { Job } from 'bullmq';
 import { LOG_EVENTS } from '@/common/constants/logEvents';
-import type { SendVerificationEmailData } from '@/common/types/queue';
+import type {
+  EmailJobData,
+  SendPasswordResetEmailData,
+} from '@/common/types/queue';
 import { EmailService } from '@/infrastructure/email/email.service';
 import { RedisService } from '@/infrastructure/redis/redis.service';
+import { UserService } from '@/modules/user/user.service';
 import { EmailWorkerService } from './emailWorker.service';
 
-type Processor = (job: Job<SendVerificationEmailData>) => Promise<void>;
+type Processor = (job: Job<EmailJobData>) => Promise<void>;
 type FailedListener = (
-  job: Job<SendVerificationEmailData> | undefined,
+  job: Job<EmailJobData> | undefined,
   error: Error,
 ) => void;
-type CompletedListener = (job: Job<SendVerificationEmailData>) => void;
+type CompletedListener = (job: Job<EmailJobData>) => void;
 
 // 攔截 `new Worker(...)`，不需要 Redis 就能驅動處理函式與事件監聽。
 const workerMock = {
@@ -43,21 +47,47 @@ jest.mock('bullmq', () => ({
 }));
 
 const token = 'secret-verify-token';
+const verifiedAt = new Date('2026-12-01T00:00:00Z');
+const verifiedLocalUser: NonNullable<
+  Awaited<ReturnType<UserService['getByEmail']>>
+> = {
+  id: 'user-1',
+  email: 'user@example.com',
+  displayName: 'Test User',
+  authProvider: 'LOCAL',
+  emailVerifiedAt: verifiedAt,
+  passwordHash: 'fixture-hash',
+  googleSub: null,
+  createdAt: verifiedAt,
+  updatedAt: verifiedAt,
+};
 const createJob = (
-  overrides: Partial<Job<SendVerificationEmailData>> = {},
-): Job<SendVerificationEmailData> =>
+  overrides: Partial<Job<EmailJobData>> = {},
+): Job<EmailJobData> =>
   ({
     id: '42',
     queueName: 'email',
     name: 'send-verification-email',
     attemptsStarted: 1,
     data: { userId: 'user-1', email: 'user@example.com', token },
+    updateData: jest.fn().mockResolvedValue(undefined),
     ...overrides,
-  }) as Job<SendVerificationEmailData>;
+  }) as Job<EmailJobData>;
 
 describe('EmailWorkerService', () => {
   let sendVerifyEmail: jest.Mock;
-  let multi: { hSet: jest.Mock; expire: jest.Mock; exec: jest.Mock };
+  let sendPasswordResetEmail: jest.MockedFunction<
+    EmailService['sendPasswordResetEmail']
+  >;
+  let activatePasswordResetToken: jest.MockedFunction<
+    ReturnType<RedisService['getClient']>['activatePasswordResetToken']
+  >;
+  let getByEmail: jest.MockedFunction<UserService['getByEmail']>;
+  let multi: {
+    hSet: jest.Mock;
+    expire: jest.Mock;
+    exec: jest.Mock;
+  };
   let loggerLog: jest.SpyInstance;
   let loggerError: jest.SpyInstance;
   let service: EmailWorkerService;
@@ -70,6 +100,9 @@ describe('EmailWorkerService', () => {
       .spyOn(Logger.prototype, 'error')
       .mockImplementation(() => undefined);
     sendVerifyEmail = jest.fn().mockResolvedValue(undefined);
+    sendPasswordResetEmail = jest.fn().mockResolvedValue(undefined);
+    activatePasswordResetToken = jest.fn().mockResolvedValue(true);
+    getByEmail = jest.fn().mockResolvedValue(null);
     multi = {
       hSet: jest.fn(),
       expire: jest.fn(),
@@ -78,23 +111,32 @@ describe('EmailWorkerService', () => {
     multi.hSet.mockReturnValue(multi);
     multi.expire.mockReturnValue(multi);
 
+    const configValues: Record<string, number | string> = {
+      'auth.verifyMailExpireMinute': 30,
+      'auth.passwordResetExpireMinute': 17,
+      'app.frontendUrl': 'http://app.test',
+    };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         EmailWorkerService,
         {
           provide: RedisService,
           useValue: {
-            getClient: () => ({ multi: () => multi }),
+            getClient: () => ({
+              multi: () => multi,
+              activatePasswordResetToken,
+            }),
             createBullMQConnection: () => ({}),
           },
         },
-        { provide: EmailService, useValue: { sendVerifyEmail } },
+        {
+          provide: EmailService,
+          useValue: { sendVerifyEmail, sendPasswordResetEmail },
+        },
+        { provide: UserService, useValue: { getByEmail } },
         {
           provide: ConfigService,
-          useValue: {
-            get: (key: string) =>
-              key === 'auth.verifyMailExpireMinute' ? 30 : 'http://app.test',
-          },
+          useValue: { get: (key: string) => configValues[key] },
         },
       ],
     }).compile();
@@ -133,6 +175,92 @@ describe('EmailWorkerService', () => {
       ]);
       expect(logged).not.toContain(token);
       expect(logged).not.toContain('user@example.com');
+    });
+
+    it('寄重設信：SMTP 失敗後重試沿用同一個 token 與絕對到期時間', async () => {
+      // Arrange
+      const { email } = verifiedLocalUser;
+      const nowMs = Date.parse('2026-12-03T02:00:00Z');
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(nowMs);
+      const expiresAtMs = nowMs + 17 * 60_000;
+      const smtpError = new Error('SMTP timeout');
+      getByEmail.mockResolvedValue(verifiedLocalUser);
+      sendPasswordResetEmail.mockRejectedValueOnce(smtpError);
+      const updateData = jest
+        .fn<Promise<void>, [SendPasswordResetEmailData]>()
+        .mockResolvedValue(undefined);
+      const job = createJob({
+        name: 'send-password-reset-email',
+        data: { email },
+        updateData,
+      });
+
+      // Act
+      await expect(workerMock.processor!(job)).rejects.toBe(smtpError);
+      const [[persistedData]] = updateData.mock.calls;
+      clock.mockReturnValue(nowMs + 1000);
+      const retryJob = createJob({
+        id: job.id,
+        name: job.name,
+        attemptsStarted: 2,
+        data: persistedData,
+        updateData,
+      });
+      await workerMock.processor!(retryJob);
+
+      // Assert
+      expect(updateData).toHaveBeenCalledTimes(1);
+      expect(persistedData.prepared).toMatchObject({
+        token: expect.any(String),
+        expiresAtMs,
+      });
+      expect(activatePasswordResetToken).toHaveBeenCalledTimes(2);
+      const [firstActivation, retryActivation] =
+        activatePasswordResetToken.mock.calls;
+      expect(firstActivation[0]).toMatchObject({ jobId: job.id, expiresAtMs });
+      expect(retryActivation).toEqual(firstActivation);
+      const resetUrl = `http://app.test/resetPassword/${persistedData.prepared?.token}`;
+      expect(sendPasswordResetEmail.mock.calls).toEqual([
+        [email, resetUrl],
+        [email, resetUrl],
+      ]);
+      expect(sendVerifyEmail).not.toHaveBeenCalled();
+    });
+
+    it('寄重設信：Lua 回傳 false 時跳過寄信', async () => {
+      // Arrange
+      const { email } = verifiedLocalUser;
+      getByEmail.mockResolvedValue(verifiedLocalUser);
+      activatePasswordResetToken.mockResolvedValue(false);
+      const job = createJob({
+        name: 'send-password-reset-email',
+        data: { email },
+      });
+
+      // Act
+      await workerMock.processor!(job);
+
+      // Assert
+      expect(activatePasswordResetToken).toHaveBeenCalledTimes(1);
+      expect(sendPasswordResetEmail).not.toHaveBeenCalled();
+    });
+
+    it('找不到帳號時結束重設工作，略過寫入 Redis 和寄信', async () => {
+      // Arrange
+      const email = 'unknown@example.com';
+      const job = createJob({
+        name: 'send-password-reset-email',
+        data: { email },
+      });
+
+      // Act
+      await workerMock.processor!(job);
+
+      // Assert
+      expect(getByEmail).toHaveBeenCalledWith(email);
+      expect(job.updateData).not.toHaveBeenCalled();
+      expect(activatePasswordResetToken).not.toHaveBeenCalled();
+      expect(sendPasswordResetEmail).not.toHaveBeenCalled();
     });
 
     it('其他 job name 不處理', async () => {

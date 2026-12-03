@@ -20,6 +20,10 @@ export class UserService {
   async getByEmail(email: string): Promise<User | null> {
     return await this.userRepository.getByEmail(email);
   }
+  /** 取得User by id */
+  async getById(id: string): Promise<User | null> {
+    return await this.userRepository.getById(id);
+  }
   /** 取得UserInfo */
   async getUserInfo(userId: string): Promise<PublicUser | null> {
     const user = await this.userRepository.getById(userId);
@@ -43,5 +47,18 @@ export class UserService {
   async updateUserToVerifiedAccount(userId: string) {
     const time = DateTime.utc().toJSDate();
     await this.userRepository.updateVerifiedAccount(userId, time);
+  }
+
+  /** 更新密碼 */
+  async updatePasswordIfUnchanged(
+    userId: string,
+    passwordHash: string,
+    newPasswordHash: string,
+  ): Promise<boolean> {
+    return await this.userRepository.updatePasswordIfUnchanged(
+      userId,
+      passwordHash,
+      newPasswordHash,
+    );
   }
 }

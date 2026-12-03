@@ -542,29 +542,32 @@ describe('AuthService', () => {
     });
 
     it('登入成功', async () => {
+      // Arrange
       const passwordHash = await bcrypt.hash(req.password, 4);
       const sessionId = 'session-id';
-      const userId = '1';
+      const user: User = {
+        ...pendingUser,
+        passwordHash,
+        emailVerifiedAt: new Date(),
+      };
       const getByEmailSpy = jest
         .spyOn(userService, 'getByEmail')
-        .mockResolvedValue({
-          id: userId,
-          displayName: 'test',
-          email: req.email,
-          passwordHash,
-          authProvider: 'LOCAL',
-          emailVerifiedAt: new Date(),
-          googleSub: null,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        });
+        .mockResolvedValue(user);
+      const getByIdSpy = jest
+        .spyOn(userService, 'getById')
+        .mockResolvedValue(user);
       const saveSpy = jest
         .spyOn(sessionService, 'saveCurrentSession')
         .mockResolvedValue(sessionId);
+
+      // Act
       const result = await authService.login(req, ip);
+
+      // Assert
       expect(getByEmailSpy).toHaveBeenCalledWith(req.email);
       expect(getByEmailSpy).toHaveBeenCalledTimes(1);
-      expect(saveSpy).toHaveBeenCalledWith(userId);
+      expect(getByIdSpy).toHaveBeenCalledWith(user.id);
+      expect(saveSpy).toHaveBeenCalledWith(user.id);
       expect(saveSpy).toHaveBeenCalledTimes(1);
       expect(result).toBe(sessionId);
       expect(jest.spyOn(rateLimitService, 'hitLogin')).toHaveBeenCalledWith(
@@ -577,11 +580,38 @@ describe('AuthService', () => {
       );
     });
 
+    it('鎖內重查發現 passwordHash 已變更時不簽發 Session', async () => {
+      // Arrange
+      const [passwordHash, newPasswordHash] = await Promise.all([
+        bcrypt.hash(req.password, 4),
+        bcrypt.hash('new-password', 4),
+      ]);
+      const user: User = {
+        ...pendingUser,
+        passwordHash,
+        emailVerifiedAt: new Date(),
+      };
+      jest.spyOn(userService, 'getByEmail').mockResolvedValue(user);
+      const getByIdSpy = jest.spyOn(userService, 'getById').mockResolvedValue({
+        ...user,
+        passwordHash: newPasswordHash,
+      });
+      const saveSpy = jest.spyOn(sessionService, 'saveCurrentSession');
+
+      // Act
+      const result = await authService.login(req, ip);
+
+      // Assert
+      expect(getByIdSpy).toHaveBeenCalledWith(user.id);
+      expect(result).toBeNull();
+      expect(saveSpy).not.toHaveBeenCalled();
+    });
+
     it('密碼正確但未驗證，回傳 EmailVerificationRequired 且不建立 Session', async () => {
       const passwordHash = await bcrypt.hash(req.password, 4);
-      jest
-        .spyOn(userService, 'getByEmail')
-        .mockResolvedValue({ ...pendingUser, passwordHash });
+      const user = { ...pendingUser, passwordHash };
+      jest.spyOn(userService, 'getByEmail').mockResolvedValue(user);
+      jest.spyOn(userService, 'getById').mockResolvedValue(user);
       await expect(authService.login(req, ip)).rejects.toMatchObject({
         code: ApiCode.EmailVerificationRequired,
         data: { email: req.email },

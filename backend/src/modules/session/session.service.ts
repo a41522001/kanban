@@ -157,4 +157,8 @@ export class SessionService {
     const result = await this.sessionRepository.delete(sessionIdHash);
     return result;
   }
+
+  async revokeAllForUser(userId: string): Promise<void> {
+    await this.sessionRepository.revokeAllForUser(userId);
+  }
 }

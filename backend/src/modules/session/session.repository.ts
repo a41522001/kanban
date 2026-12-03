@@ -113,4 +113,12 @@ export class SessionRepository {
     const deletedCount = await client.del(key);
     return deletedCount > 0;
   }
+
+  async revokeAllForUser(userId: string): Promise<void> {
+    await this.redisService.getClient().revokeAllSessionsForUser({
+      userSessionsKey: redisKeys.userSessions(userId),
+      userId,
+      sessionKeyPrefix: redisKeys.session(''),
+    });
+  }
 }

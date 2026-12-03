@@ -71,6 +71,11 @@ const createFakeSocket = () => {
   return {
     id: 'socket-1',
     connected: true,
+    conn: {
+      readyState: 'open',
+      once: jest.fn(),
+      off: jest.fn(),
+    },
     rooms,
     handlers,
     /** Everything sent through socket.to(room).emit(...), i.e. to the room except this socket. */
@@ -93,6 +98,8 @@ const createFakeSocket = () => {
     on: (event: string, handler: Handler) => {
       handlers[event] = handler;
     },
+    once: jest.fn(),
+    off: jest.fn(),
     emit: jest.fn(),
   };
 };
@@ -108,7 +115,9 @@ describe('SocketService', () => {
   let findWorkspaceMembership: jest.Mock;
   let projectDeferreds: Map<string, ReturnType<typeof createProjectDeferred>>;
   let findProjectMembership: jest.Mock;
-  let authenticateSocketSession: jest.Mock;
+  let authenticateSocketSession: jest.MockedFunction<
+    SessionService['authenticateSocketSession']
+  >;
   let acquireLock: jest.Mock;
   let releaseLock: jest.Mock;
   let socket: ReturnType<typeof createFakeSocket>;
@@ -186,7 +195,11 @@ describe('SocketService', () => {
     jest.restoreAllMocks();
   });
 
-  it('handshake 驗證後記錄 userId、familyId，target room 皆為 null', () => {
+  it('handshake 用同一個 Session 驗證兩次，並記錄 userId、familyId', () => {
+    expect(authenticateSocketSession.mock.calls).toEqual([
+      ['raw-session'],
+      ['raw-session'],
+    ]);
     expect(socket.data).toEqual({
       userId: 'user-1',
       familyId: 'family-1',

@@ -18,6 +18,11 @@ export const envSchema = z
     SMTP_PORT: z.coerce.number().int().positive(),
     MAIL_FROM: z.string(),
     VERIFY_MAIL_EXPIRE_MINUTE: z.coerce.number().int().positive().default(30),
+    PASSWORD_RESET_EXPIRE_MINUTE: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(15),
     RATE_LIMIT_VERIFY_EMAIL_SECONDS: z.coerce
       .number()
       .int()
@@ -65,6 +70,26 @@ export const envSchema = z
       .default(3600),
     RATE_LIMIT_SIGNUP_IP_MAX: z.coerce.number().int().positive().default(20),
     RATE_LIMIT_SIGNUP_IP_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(3600),
+    RATE_LIMIT_FORGET_PASSWORD_IP_MAX: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(50),
+    RATE_LIMIT_FORGET_PASSWORD_IP_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(900),
+    RATE_LIMIT_FORGET_PASSWORD_EMAIL_MAX: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(100),
+    RATE_LIMIT_FORGET_PASSWORD_EMAIL_WINDOW_SECONDS: z.coerce
       .number()
       .int()
       .positive()
