@@ -24,7 +24,7 @@
 - camelCase；
 - 去掉與 namespace 重複的前綴；
 - 保留單位（`expireDay`、`rotateMinute`）；
-- namespace 內只有一層，不再巢狀。
+- namespace 內的設定預設維持一層。`auth.rateLimit` 依限流規則分組，每組包含 `max` 與 `windowSeconds`。
 
 每個 namespace 一個檔案：`backend/src/config/namespaces/<namespace>.config.ts`（Q1）。2026-11-03 修訂：原為 `src/config/<namespace>.config.ts`，但當時 `src/config/logger.config.ts` 是 pino 設定，與 `logger` namespace 撞名，因此集中放在 `namespaces/`。pino 設定已於同日搬到 `src/infrastructure/logger/logger.factory.ts`。
 
@@ -40,7 +40,12 @@
 | | `MAX_DEVICE` | `session.maxDevice` |
 | `auth` | `SALT_ROUNDS` | `auth.saltRounds` |
 | | `VERIFY_MAIL_EXPIRE_MINUTE` | `auth.verifyMailExpireMinute` |
+| | `PASSWORD_RESET_EXPIRE_MINUTE` | `auth.passwordResetExpireMinute` |
 | | `RATE_LIMIT_VERIFY_EMAIL_SECONDS` | `auth.rateLimitVerifyEmailSeconds` |
+| | `RATE_LIMIT_FORGET_PASSWORD_IP_MAX` | `auth.rateLimit.forgetPasswordIp.max` |
+| | `RATE_LIMIT_FORGET_PASSWORD_IP_WINDOW_SECONDS` | `auth.rateLimit.forgetPasswordIp.windowSeconds` |
+| | `RATE_LIMIT_FORGET_PASSWORD_EMAIL_MAX` | `auth.rateLimit.forgetPasswordEmail.max` |
+| | `RATE_LIMIT_FORGET_PASSWORD_EMAIL_WINDOW_SECONDS` | `auth.rateLimit.forgetPasswordEmail.windowSeconds` |
 | `mail` | `EMAIL_TRANSPORT` | `mail.transport` |
 | | `SMTP_HOST` | `mail.smtpHost` |
 | | `SMTP_PORT` | `mail.smtpPort` |
@@ -58,6 +63,10 @@
 | `logger` | `SEQ_URL` | `logger.seqUrl` |
 
 驗證信的兩個設定歸在 `auth`：它們決定註冊驗證流程的規則，與「信怎麼寄出」（`mail`）無關。
+
+密碼重設的期限預設為 15 分鐘。重設信文案與 Worker 的 Redis TTL 都使用 `auth.passwordResetExpireMinute`，Worker 將分鐘換算成秒。
+
+[忘記密碼規格](../features/forgot-password.md) 的預設值為每個 IP 在 `3600` 秒內 `20` 次，以及每個 Email 在 `60` 秒內 `1` 次。`windowSeconds` 是計數視窗的秒數。Redis `PTTL` 回傳的剩餘時間以毫秒計，Service 進位成秒，以 `retryAfterSeconds` 表示。
 
 新增環境變數時，同時修改 `env.ts` 的 schema、對應的 namespace 檔案與本表。
 

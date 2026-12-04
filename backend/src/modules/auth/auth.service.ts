@@ -16,18 +16,24 @@ import { SessionService } from '@/modules/session/session.service';
 import { UserService } from '@/modules/user/user.service';
 import { SocketService } from '@/modules/socket/socket.service';
 import { QueueService } from '@/infrastructure/queue/queue.service';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { RedisService } from '@/infrastructure/redis/redis.service';
 import { redisKeys } from '@/infrastructure/redis/redis.keys';
 import { LOG_EVENTS } from '@/common/constants/logEvents';
 import { RateLimitService } from '@/infrastructure/redis/rateLimit.service';
-
+import { z } from 'zod';
+import { performance } from 'node:perf_hooks';
+import { setTimeout as delay } from 'node:timers/promises';
+const resetTokenOwnerSchema = z.object({
+  userId: z.string().uuid(),
+});
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
   private readonly rateLimitEmailVerifySeconds: number;
   // 要在開發環境測試送信時記得改成false
   private readonly devAutoVerifyEmail: boolean = true;
+  private readonly lockedAccountIds = new Set<string>();
   constructor(
     private readonly configService: ConfigService<AppConfig, true>,
     private readonly sessionService: SessionService,
@@ -121,6 +127,7 @@ export class AuthService {
       };
     }
   }
+
   /** 登入 */
   async login(dto: LoginRequest, ip: string): Promise<string | null> {
     const { email, password } = dto;
@@ -148,10 +155,24 @@ export class AuthService {
     if (user.authProvider !== 'LOCAL' || user.passwordHash === null) {
       return null;
     }
-    const isCorrect = await decodePassword(password, user.passwordHash);
-    if (isCorrect) {
-      await this.rateLimitService.refundLogin(email, ip);
-      if (user.emailVerifiedAt === null) {
+
+    const verifiedPasswordHash = user.passwordHash;
+    if (!(await decodePassword(password, verifiedPasswordHash))) {
+      return null;
+    }
+
+    await this.rateLimitService.refundLogin(email, ip);
+    return this.withAccountLock(user.id, async () => {
+      const currentUser = await this.userService.getById(user.id);
+      if (
+        currentUser === null ||
+        currentUser.authProvider !== 'LOCAL' ||
+        currentUser.passwordHash !== verifiedPasswordHash
+      ) {
+        return null;
+      }
+
+      if (currentUser.emailVerifiedAt === null) {
         const data: EmailVerificationRequiredData = { email: user.email };
         throw new AppException({
           code: ApiCode.EmailVerificationRequired,
@@ -160,12 +181,10 @@ export class AuthService {
           data,
         });
       }
-      const sessionId = await this.sessionService.saveCurrentSession(user.id);
-      return sessionId;
-    }
-
-    return null;
+      return await this.sessionService.saveCurrentSession(currentUser.id);
+    });
   }
+
   /** 登出 */
   async logout(sessionId: string): Promise<void> {
     const familyId = await this.sessionService.revokeSession(sessionId);
@@ -197,6 +216,7 @@ export class AuthService {
     await redisClient.del(redisKey);
     return true;
   }
+
   /** 重寄驗證信 */
   async resendVerificationEmail(
     email: string,
@@ -243,6 +263,110 @@ export class AuthService {
     return { retryAfterSeconds: this.rateLimitEmailVerifySeconds };
   }
 
+  /** 忘記密碼 */
+  async forgetPassword(email: string, ip: string) {
+    const result = await this.rateLimitService.hitForgetPassword(email, ip);
+    if (result.status === 'ipLimited') {
+      const data: AuthRateLimitedData = {
+        retryAfterSeconds: result.retryAfterSeconds,
+      };
+
+      throw new AppException({
+        status: HttpStatus.TOO_MANY_REQUESTS,
+        code: ApiCode.RequestError,
+        message: '嘗試次數過多，請稍後再試',
+        data,
+      });
+    }
+
+    if (result.status === 'emailCooldown') {
+      return;
+    }
+    await this.queueService.addPasswordResetEmailQueue({ email });
+  }
+
+  /** 重設密碼 */
+  async resetPassword(rawToken: string, password: string): Promise<boolean> {
+    const candidate = await this.findResetTokenCandidate(rawToken);
+    if (candidate === null) {
+      return false;
+    }
+    const { userId, tokenHash } = candidate;
+    const newPasswordHash = await saltPassword(password, this.configService);
+    const recipientEmail = await this.withAccountLock<string | null>(
+      userId,
+      async () => {
+        // 拿到鎖後才執行
+        const user = await this.userService.getById(userId);
+
+        if (
+          user === null ||
+          user.authProvider !== 'LOCAL' ||
+          user.emailVerifiedAt === null ||
+          user.passwordHash === null
+        ) {
+          return null;
+        }
+
+        const passwordFingerprint = createHash('sha256')
+          .update(user.passwordHash)
+          .digest('hex');
+
+        const valid = await this.redisService
+          .getClient()
+          .validatePasswordResetToken({
+            tokenKey: redisKeys.resetPassword(tokenHash),
+            latestKey: redisKeys.resetPasswordLatest(userId),
+            userId,
+            tokenHash,
+            passwordFingerprint,
+          });
+
+        if (!valid) {
+          return null;
+        }
+
+        // 先完成撤銷，才送出密碼更新。
+        await this.sessionService.revokeAllForUser(userId);
+        this.socketService.disconnectUser(userId);
+
+        const updated = await this.userService.updatePasswordIfUnchanged(
+          userId,
+          user.passwordHash,
+          newPasswordHash,
+        );
+        return updated ? user.email : null;
+      },
+    );
+
+    if (recipientEmail === null) {
+      return false;
+    }
+
+    try {
+      await this.redisService
+        .getClient()
+        .del(redisKeys.resetPassword(tokenHash));
+    } catch {
+      this.logger.warn(
+        { event: LOG_EVENTS.authResetPasswordTokenCleanupFailed, userId },
+        '密碼已更新，但重設 token 清理失敗',
+      );
+    }
+
+    try {
+      await this.queueService.addPasswordChangedEmailQueue({
+        email: recipientEmail,
+      });
+    } catch {
+      this.logger.warn(
+        { event: LOG_EVENTS.authPasswordChangedEmailEnqueueFailed, userId },
+        '密碼已更新，但變更通知入列失敗',
+      );
+    }
+    return true;
+  }
+
   private async getRemainingCooldown(email: string): Promise<number> {
     try {
       const ttl = await this.redisService
@@ -252,6 +376,59 @@ export class AuthService {
     } catch {
       // 入列失敗時 Redis 也可能故障，仍要讓前端知道帳號已建立。
       return this.rateLimitEmailVerifySeconds;
+    }
+  }
+
+  private async findResetTokenCandidate(
+    rawToken: string,
+  ): Promise<{ userId: string; tokenHash: string } | null> {
+    const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+
+    const redis = this.redisService.getClient();
+    const raw = await redis.get(redisKeys.resetPassword(tokenHash));
+
+    if (raw === null) {
+      return null;
+    }
+
+    let data: unknown;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+
+    const owner = resetTokenOwnerSchema.safeParse(data);
+    if (!owner.success) {
+      return null;
+    }
+
+    return { userId: owner.data.userId, tokenHash };
+  }
+
+  private async withAccountLock<T>(
+    userId: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const deadline = performance.now() + 2_000;
+
+    while (this.lockedAccountIds.has(userId) && performance.now() < deadline) {
+      await delay(Math.min(50, deadline - performance.now()));
+    }
+
+    if (performance.now() >= deadline) {
+      throw new AppException({
+        status: HttpStatus.SERVICE_UNAVAILABLE,
+        code: ApiCode.RequestError,
+        message: '帳號處理中，請稍後再試',
+      });
+    }
+
+    this.lockedAccountIds.add(userId);
+    try {
+      return await work();
+    } finally {
+      this.lockedAccountIds.delete(userId);
     }
   }
 }

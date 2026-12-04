@@ -31,6 +31,12 @@ interface SocketData {
   targetProjectId: string | null;
   draggingCard: { projectId: string; cardId: string } | null;
 }
+type AccountSocket = Socket<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  DefaultEventsMap,
+  SocketData
+>;
 
 @Injectable()
 export class SocketService implements OnModuleDestroy {
@@ -41,6 +47,7 @@ export class SocketService implements OnModuleDestroy {
     SocketData
   > | null = null;
   private readonly logger = new Logger(SocketService.name);
+  private readonly socketsByUser = new Map<string, Set<AccountSocket>>();
   constructor(
     private readonly configService: ConfigService<AppConfig, true>,
     private readonly sessionService: SessionService,
@@ -82,7 +89,7 @@ export class SocketService implements OnModuleDestroy {
     });
     // socket middleware
     this.io.use((socket, next) => {
-      void this.authenticateSocket(socket)
+      void this.authenticateAndTrackSocket(socket)
         .then(() => next())
         .catch((error: unknown) => {
           next(error instanceof Error ? error : new Error('Socket 驗證失敗'));
@@ -257,6 +264,18 @@ export class SocketService implements OnModuleDestroy {
       .emit(event, ...([payload] as Parameters<ServerToClientEvents[E]>));
   }
 
+  disconnectUser(userId: string): void {
+    const sockets = this.socketsByUser.get(userId);
+    if (!sockets) return;
+
+    for (const socket of [...sockets]) {
+      if (socket.connected) {
+        socket.disconnect(true);
+      } else {
+        socket.conn.close();
+      }
+    }
+  }
   /** 驗證socket */
   private authenticateSocket = async (
     socket: Socket<
@@ -486,6 +505,55 @@ export class SocketService implements OnModuleDestroy {
       return;
     }
     await this.releaseDraggingCard(socket);
+  }
+
+  private trackUserSocket(socket: AccountSocket): () => void {
+    const { userId } = socket.data;
+    const sockets = this.socketsByUser.get(userId) ?? new Set<AccountSocket>();
+    this.socketsByUser.set(userId, sockets);
+    sockets.add(socket);
+
+    const untrack = () => {
+      socket.off('disconnect', untrack);
+      socket.conn.off('close', untrack);
+      sockets.delete(socket);
+
+      if (sockets.size === 0 && this.socketsByUser.get(userId) === sockets) {
+        this.socketsByUser.delete(userId);
+      }
+    };
+
+    socket.once('disconnect', untrack);
+    socket.conn.once('close', untrack);
+    return untrack;
+  }
+
+  private async authenticateAndTrackSocket(
+    socket: AccountSocket,
+  ): Promise<void> {
+    await this.authenticateSocket(socket);
+
+    if (socket.conn.readyState !== 'open') {
+      throw new Error('Socket 連線已關閉');
+    }
+
+    const { userId, familyId } = socket.data;
+    const untrack = this.trackUserSocket(socket);
+
+    try {
+      await this.authenticateSocket(socket);
+
+      if (
+        socket.conn.readyState !== 'open' ||
+        socket.data.userId !== userId ||
+        socket.data.familyId !== familyId
+      ) {
+        throw new Error('登入已失效，請重新登入');
+      }
+    } catch (error) {
+      untrack();
+      throw error;
+    }
   }
 
   async onModuleDestroy(): Promise<void> {

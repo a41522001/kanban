@@ -19,6 +19,10 @@ export const LOG_EVENTS = {
   authResendEmailEnqueueFailed: 'auth.resend_verification.email_enqueue_failed',
   authLoginRateLimited: 'auth.login.rate_limited',
   authSignupRateLimited: 'auth.signup.rate_limited',
+  authResetPasswordTokenCleanupFailed:
+    'auth.password_reset.token_cleanup_failed',
+  authPasswordChangedEmailEnqueueFailed:
+    'auth.password_changed.email_enqueue_failed',
 
   // Avatar
   avatarUploadWriteFailed: 'avatar.upload.write_failed',

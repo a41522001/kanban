@@ -18,6 +18,11 @@ export const envSchema = z
     SMTP_PORT: z.coerce.number().int().positive(),
     MAIL_FROM: z.string(),
     VERIFY_MAIL_EXPIRE_MINUTE: z.coerce.number().int().positive().default(30),
+    PASSWORD_RESET_EXPIRE_MINUTE: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(15),
     RATE_LIMIT_VERIFY_EMAIL_SECONDS: z.coerce
       .number()
       .int()
@@ -69,6 +74,26 @@ export const envSchema = z
       .int()
       .positive()
       .default(3600),
+    RATE_LIMIT_FORGET_PASSWORD_IP_MAX: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(20),
+    RATE_LIMIT_FORGET_PASSWORD_IP_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(3600),
+    RATE_LIMIT_FORGET_PASSWORD_EMAIL_MAX: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(1),
+    RATE_LIMIT_FORGET_PASSWORD_EMAIL_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(60),
     // Client 與 API 之間自己控制的 reverse proxy 層數，決定 req.ip 取 X-Forwarded-For 的哪一段（rate-limit.md §6）。
     // 預設 0（開發環境直連）；正式環境經 Nginx 設 1。設得比實際層數多，攻擊者就能以偽造的 header 繞過 IP 限制。
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),

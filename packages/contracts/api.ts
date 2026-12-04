@@ -29,6 +29,8 @@ export enum ApiCode {
   LoginRateLimited = 2009,
   /** 註冊次數過多，暫時無法註冊 */
   SignupRateLimited = 2010,
+  /** 密碼重設連結已無法使用 */
+  PasswordResetTokenInvalid = 2011,
   /** 找不到自己可存取的資源 */
   ResourceNotFound = 3001,
   /** 未被 AppException 明確分類的預期 HTTP 錯誤 */

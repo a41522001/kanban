@@ -43,6 +43,18 @@ const routes = [
     component: LoginView,
   },
   {
+    path: '/forgotPassword',
+    name: 'forgotPassword',
+    meta: { public: true },
+    component: () => import('@/views/forgotPasswordView/ForgotPasswordView.vue'),
+  },
+  {
+    path: '/resetPassword/:token?',
+    name: 'resetPassword',
+    meta: { public: true },
+    component: () => import('@/views/resetPasswordView/ResetPasswordView.vue'),
+  },
+  {
     path: '/signup',
     name: 'signup',
     meta: { public: true },

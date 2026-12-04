@@ -1,13 +1,12 @@
 import type { FieldErrors } from '@kanban/contracts/api';
 import type { LoginRequest } from '@kanban/contracts/auth';
+import { validateAuthEmail } from '@/utils/validateAuthEmail';
 
 export type LoginForm = LoginRequest;
 export type LoginFieldName = keyof LoginForm;
 export type LoginFieldMessages = Partial<Record<LoginFieldName, string[]>>;
 type Translate = (key: string) => string;
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const EMAIL_MAX_LENGTH = 320;
 const PASSWORD_MIN_LENGTH = 8;
 const PASSWORD_MAX_LENGTH = 72;
 
@@ -32,10 +31,7 @@ export const validateLoginField = (
   t: Translate,
 ): string[] | undefined => {
   if (field === 'email') {
-    if (form.email.trim() === '') return [t('validation.required')];
-    if (form.email.trim().length > EMAIL_MAX_LENGTH) return [t('validation.emailMaxLength')];
-    if (!EMAIL_PATTERN.test(form.email.trim())) return [t('validation.email')];
-    return undefined;
+    return validateAuthEmail(form.email, t);
   }
 
   if (form.password === '') return [t('validation.required')];

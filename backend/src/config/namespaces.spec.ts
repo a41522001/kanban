@@ -30,6 +30,7 @@ const baseEnv: Record<string, string> = {
   SMTP_PORT: '465',
   MAIL_FROM: 'Flowboard <mailer@example.com>',
   VERIFY_MAIL_EXPIRE_MINUTE: '30',
+  PASSWORD_RESET_EXPIRE_MINUTE: '17',
   RATE_LIMIT_VERIFY_EMAIL_SECONDS: '60',
   AVATAR_STORAGE_ROOT: './storage/media',
   AVATAR_TEMP_ROOT: './storage/temp',
@@ -44,12 +45,18 @@ const baseEnv: Record<string, string> = {
   RATE_LIMIT_LOGIN_EMAIL_WINDOW_SECONDS: '32',
   RATE_LIMIT_SIGNUP_IP_MAX: '41',
   RATE_LIMIT_SIGNUP_IP_WINDOW_SECONDS: '42',
+  RATE_LIMIT_FORGET_PASSWORD_IP_MAX: '51',
+  RATE_LIMIT_FORGET_PASSWORD_IP_WINDOW_SECONDS: '52',
+  RATE_LIMIT_FORGET_PASSWORD_EMAIL_MAX: '61',
+  RATE_LIMIT_FORGET_PASSWORD_EMAIL_WINDOW_SECONDS: '62',
   TRUST_PROXY_HOPS: '1',
 };
 
 const rateLimitEnvKeys = Object.keys(baseEnv).filter(
   (key) =>
-    key.startsWith('RATE_LIMIT_LOGIN') || key.startsWith('RATE_LIMIT_SIGNUP'),
+    key.startsWith('RATE_LIMIT_LOGIN') ||
+    key.startsWith('RATE_LIMIT_SIGNUP') ||
+    key.startsWith('RATE_LIMIT_FORGET_PASSWORD'),
 );
 
 describe('config namespaces', () => {
@@ -84,12 +91,15 @@ describe('config namespaces', () => {
       expect(authConfig()).toEqual({
         saltRounds: 12,
         verifyMailExpireMinute: 30,
+        passwordResetExpireMinute: 17,
         rateLimitVerifyEmailSeconds: 60,
         rateLimit: {
           loginEmailIp: { max: 11, windowSeconds: 12 },
           loginIp: { max: 21, windowSeconds: 22 },
           loginEmail: { max: 31, windowSeconds: 32 },
           signupIp: { max: 41, windowSeconds: 42 },
+          forgetPasswordIp: { max: 51, windowSeconds: 52 },
+          forgetPasswordEmail: { max: 61, windowSeconds: 62 },
         },
       });
       expect(mailConfig()).toEqual({
@@ -119,6 +129,7 @@ describe('config namespaces', () => {
       // Arrange
       delete process.env.SESSION_EXPIRE_DAY;
       delete process.env.SALT_ROUNDS;
+      delete process.env.PASSWORD_RESET_EXPIRE_MINUTE;
       delete process.env.AVATAR_STORAGE_ROOT;
 
       // Act
@@ -129,10 +140,11 @@ describe('config namespaces', () => {
       // Assert
       expect(session.expireDay).toBe(7);
       expect(auth.saltRounds).toBe(10);
+      expect(auth.passwordResetExpireMinute).toBe(15);
       expect(avatar.storageRoot).toBe('./storage/media');
     });
 
-    it('限流與 TRUST_PROXY_HOPS 未設定時套用規格的預設值（rate-limit.md §7）', () => {
+    it('限流與 TRUST_PROXY_HOPS 未設定時套用規格的預設值', () => {
       // Arrange: an existing .env.prod without the new keys must still boot.
       for (const key of rateLimitEnvKeys) delete process.env[key];
       delete process.env.TRUST_PROXY_HOPS;
@@ -147,6 +159,8 @@ describe('config namespaces', () => {
         loginIp: { max: 50, windowSeconds: 900 },
         loginEmail: { max: 100, windowSeconds: 3600 },
         signupIp: { max: 20, windowSeconds: 3600 },
+        forgetPasswordIp: { max: 20, windowSeconds: 3600 },
+        forgetPasswordEmail: { max: 1, windowSeconds: 60 },
       });
       // 0 trusts no proxy header, so an unset value can never let clients spoof their IP.
       expect(app.trustProxyHops).toBe(0);
@@ -157,6 +171,13 @@ describe('config namespaces', () => {
       ['TRUST_PROXY_HOPS 不是整數', 'TRUST_PROXY_HOPS', '1.5'],
       ['限流上限為 0', 'RATE_LIMIT_LOGIN_IP_MAX', '0'],
       ['限流視窗不是數字', 'RATE_LIMIT_SIGNUP_IP_WINDOW_SECONDS', 'one-hour'],
+      ['密碼重設期限為 0', 'PASSWORD_RESET_EXPIRE_MINUTE', '0'],
+      ['忘記密碼 IP 上限為 0', 'RATE_LIMIT_FORGET_PASSWORD_IP_MAX', '0'],
+      [
+        '忘記密碼 Email 視窗不是整數',
+        'RATE_LIMIT_FORGET_PASSWORD_EMAIL_WINDOW_SECONDS',
+        '1.5',
+      ],
     ])('%s時 factory 丟出錯誤', (_case, key, value) => {
       // Arrange
       process.env[key] = value;

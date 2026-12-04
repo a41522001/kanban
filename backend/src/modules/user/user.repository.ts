@@ -56,4 +56,22 @@ export class UserRepository {
       },
     });
   }
+
+  async updatePasswordIfUnchanged(
+    userId: string,
+    expectedPasswordHash: string,
+    newPasswordHash: string,
+  ): Promise<boolean> {
+    const { count } = await this.prismaService.user.updateMany({
+      where: {
+        id: userId,
+        authProvider: 'LOCAL',
+        emailVerifiedAt: { not: null },
+        passwordHash: expectedPasswordHash,
+      },
+      data: { passwordHash: newPasswordHash },
+    });
+
+    return count === 1;
+  }
 }

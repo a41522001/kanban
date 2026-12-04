@@ -22,6 +22,21 @@ type RateLimitRefundScriptInput = {
   ipKey: string;
   emailKey: string;
 };
+
+type RateLimitForgetPasswordScriptInput = {
+  ipKey: string;
+  ipLimit: number;
+  ipWindowSeconds: number;
+  emailKey: string;
+  emailLimit: number;
+  emailWindowSeconds: number;
+};
+
+type ForgetPasswordLuaReply =
+  | [status: 'allowed', retryAfterMs: 0]
+  | [status: 'emailCooldown', retryAfterMs: 0]
+  | [status: 'ipLimited', retryAfterMs: number];
+
 export const RATE_LIMIT_LOGIN_SCRIPT = defineScript({
   SCRIPT: `
     local emailIpKey = KEYS[1]
@@ -155,8 +170,55 @@ export const RATE_LIMIT_LOGIN_REFUND_SCRIPT = defineScript({
   },
 });
 
+export const RATE_LIMIT_FORGET_PASSWORD_SCRIPT = defineScript({
+  SCRIPT: `
+    local ipKey = KEYS[1]
+    local emailKey = KEYS[2]
+
+    local ipLimit = tonumber(ARGV[1])
+    local ipWindowSeconds = tonumber(ARGV[2])
+    local emailLimit = tonumber(ARGV[3])
+    local emailWindowSeconds = tonumber(ARGV[4])
+
+    local ipCount = tonumber(redis.call('GET', ipKey) or '0') 
+    if ipCount >= ipLimit then
+      local retryAfterMs = math.max(redis.call('PTTL', ipKey), 1)
+      return {'ipLimited', retryAfterMs}
+    end
+
+    if redis.call('INCR', ipKey) == 1 then
+      redis.call('EXPIRE', ipKey, ipWindowSeconds)
+    end
+
+    local emailCount = tonumber(redis.call('GET', emailKey) or '0')
+    if emailCount >= emailLimit then
+      return {'emailCooldown', 0}
+    end
+
+    if redis.call('INCR', emailKey) == 1 then
+      redis.call('EXPIRE', emailKey, emailWindowSeconds)
+    end
+
+    return {'allowed', 0}
+  `,
+  NUMBER_OF_KEYS: 2,
+  parseCommand(parser, input: RateLimitForgetPasswordScriptInput) {
+    parser.pushKey(input.ipKey);
+    parser.pushKey(input.emailKey);
+
+    parser.push(input.ipLimit.toString());
+    parser.push(input.ipWindowSeconds.toString());
+    parser.push(input.emailLimit.toString());
+    parser.push(input.emailWindowSeconds.toString());
+  },
+  transformReply([status, retryAfterMs]: ForgetPasswordLuaReply) {
+    return { status, retryAfterMs };
+  },
+});
+
 export const RATE_LIMIT_SCRIPTS = {
   rateLimitLogin: RATE_LIMIT_LOGIN_SCRIPT,
   rateLimitSignup: RATE_LIMIT_SIGNUP_SCRIPT,
   rateLimitLoginRefund: RATE_LIMIT_LOGIN_REFUND_SCRIPT,
+  rateLimitForgetPassword: RATE_LIMIT_FORGET_PASSWORD_SCRIPT,
 };

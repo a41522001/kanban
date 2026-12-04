@@ -40,6 +40,67 @@ export type RotateSessionReply =
   | { status: 'CURRENT'; userId: string }
   | { status: 'ROTATED'; userId: string };
 
+type RevokeAllSessionsForUserInput = {
+  userSessionsKey: string;
+  userId: string;
+  sessionKeyPrefix: string;
+};
+
+const REVOKE_ALL_SESSIONS_FOR_USER_SCRIPT = defineScript({
+  SCRIPT: `
+    local userSessionsKey = KEYS[1]
+    local userId = ARGV[1]
+    local sessionKeyPrefix = ARGV[2]
+    local sessionIdHashes = redis.call('ZRANGE', userSessionsKey, 0, -1)
+    local sessionKeys = {}
+
+    -- 先讀取和核對所有候選 key。
+    for _, sessionIdHash in ipairs(sessionIdHashes) do
+      local currentKey = sessionKeyPrefix .. sessionIdHash
+      local current = redis.call('HMGET', currentKey,
+        'userId', 'state', 'familyId', 'previousSessionIdHash')
+
+      if current[1] then
+        if current[1] ~= userId or current[2] ~= 'current' then
+          return redis.error_reply('Invalid current session in user index')
+        end
+        table.insert(sessionKeys, currentKey)
+
+        local previousSessionIdHash = current[4]
+        if previousSessionIdHash then
+          local graceKey = sessionKeyPrefix .. previousSessionIdHash
+          local grace = redis.call('HMGET', graceKey,
+            'userId', 'state', 'familyId')
+
+          if grace[1] then
+            if grace[1] ~= userId or grace[2] ~= 'grace'
+              or grace[3] ~= current[3] then
+              return redis.error_reply('Invalid previous grace session')
+            end
+            table.insert(sessionKeys, graceKey)
+          end
+        end
+      end
+    end
+
+    -- 全部核對完才開始刪除。
+    for _, key in ipairs(sessionKeys) do
+      redis.call('DEL', key)
+    end
+    redis.call('DEL', userSessionsKey)
+
+    return 1
+  `,
+  NUMBER_OF_KEYS: 1,
+  parseCommand(parser, input: RevokeAllSessionsForUserInput) {
+    parser.pushKey(input.userSessionsKey);
+    parser.push(input.userId, input.sessionKeyPrefix);
+  },
+  transformReply(): void {
+    return;
+  },
+});
+
 const CREATE_CURRENT_SESSION_SCRIPT = defineScript({
   SCRIPT: `
     -- KEYS[1]: 新 Current Session Hash key
@@ -419,4 +480,5 @@ export const SESSION_SCRIPTS = {
   createCurrentSession: CREATE_CURRENT_SESSION_SCRIPT,
   rotateSession: ROTATE_SESSION_SCRIPT,
   revokeSession: REVOKE_SESSION_SCRIPT,
+  revokeAllSessionsForUser: REVOKE_ALL_SESSIONS_FOR_USER_SCRIPT,
 };
