@@ -1,8 +1,9 @@
-import { Test } from '@nestjs/testing';
+import { Test, type TestingModule } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import type { Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 import type { Server } from 'socket.io';
@@ -15,12 +16,16 @@ import type {
   ServerToClientEvents,
 } from '@kanban/contracts/socket';
 import type { ApiResponse } from '@kanban/contracts/api';
+import type { LoginRequest } from '@kanban/contracts/auth';
 import type { CardMutationResult } from '@kanban/contracts/board';
 import { AppModule } from '../src/app.module';
+import { EmailService } from '../src/infrastructure/email/email.service';
 import { PrismaService } from '../src/infrastructure/prisma/prisma.service';
 import { RedisService } from '../src/infrastructure/redis/redis.service';
 import { redisKeys } from '../src/infrastructure/redis/redis.keys';
+import { SessionService } from '../src/modules/session/session.service';
 import { SocketService } from '../src/modules/socket/socket.service';
+import { WorkerModule } from '../src/worker/worker.module';
 import { verifyTestUser } from './helpers/verify-test-user';
 
 type Client = ClientSocket<ServerToClientEvents, ClientToServerEvents>;
@@ -71,14 +76,17 @@ describe('Socket.IO (e2e)', () => {
 
   // ---- helpers ----
 
-  const login = async (key: UserKey): Promise<string> => {
-    const user = users[key];
+  const loginWithCredentials = async ({
+    email,
+    password,
+  }: LoginRequest): Promise<string> => {
     const response = await request(app.getHttpServer())
       .post('/auth/login')
-      .send({ email: user.email, password: user.password })
+      .send({ email, password })
       .expect(200);
     return sessionCookieFrom(response.headers['set-cookie']);
   };
+  const login = (key: UserKey) => loginWithCredentials(users[key]);
 
   const sessionCookieFrom = (header: string | string[] | undefined): string => {
     const cookies = Array.isArray(header) ? header : header ? [header] : [];
@@ -556,6 +564,183 @@ describe('Socket.IO (e2e)', () => {
       await expect(connect(cookieA)).rejects.toThrow();
       await expect(connect(cookieB)).rejects.toThrow();
       expect(otherSocket.connected).toBe(true);
+    });
+  });
+
+  describe('重設密碼撤銷 Socket', () => {
+    let worker: TestingModule;
+    const pendingResetLinks = new Map<string, (url: string) => void>();
+
+    const deferred = <T>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((settle) => {
+        resolve = settle;
+      });
+      return { promise, resolve };
+    };
+
+    const waitFor = async <T>(operation: Promise<T>, description: string) => {
+      const timer = new AbortController();
+      try {
+        return await Promise.race([
+          operation,
+          delay(5000, undefined, { signal: timer.signal }).then(() => {
+            throw new Error(`等候逾時：${description}`);
+          }),
+        ]);
+      } finally {
+        timer.abort();
+      }
+    };
+
+    beforeAll(async () => {
+      worker = await Test.createTestingModule({ imports: [WorkerModule] })
+        .overrideProvider(EmailService)
+        .useValue({
+          sendVerifyEmail: () => Promise.resolve(),
+          sendPasswordChangedEmail: () => Promise.resolve(),
+          sendPasswordResetEmail: (email: string, url: string) => {
+            pendingResetLinks.get(email)?.(url);
+            return Promise.resolve();
+          },
+        })
+        .compile();
+      await worker.init();
+    });
+
+    afterAll(async () => {
+      await worker?.close();
+    });
+
+    const prepareReset = async () => {
+      const credentials = {
+        email: `socket-reset-${randomUUID()}@example.com`,
+        password: 'test-password',
+      };
+      const http = request(app.getHttpServer());
+      await http
+        .post('/auth/signup')
+        .send({ ...credentials, name: 'Socket reset test' })
+        .expect(201);
+      await verifyTestUser(app, credentials.email);
+      const { id: userId } = await prisma.user.findUniqueOrThrow({
+        where: { email: credentials.email },
+        select: { id: true },
+      });
+      const link = deferred<string>();
+      pendingResetLinks.set(credentials.email, link.resolve);
+      try {
+        await http
+          .post('/auth/forgot-password')
+          .send({ email: credentials.email })
+          .expect(202);
+        const url = await waitFor(link.promise, 'Worker 寄出重設信');
+        const token = new URL(url).pathname.slice('/resetPassword/'.length);
+        return { credentials, token, userRoom: `user:${userId}`, userId };
+      } finally {
+        pendingResetLinks.delete(credentials.email);
+      }
+    };
+
+    const nextDisconnect = (client: Client) =>
+      new Promise<string>((resolve) => client.once('disconnect', resolve));
+
+    it('重設後同帳號的兩個裝置都斷線，新密碼登入後可重新連線', async () => {
+      // Arrange
+      const { credentials, token, userRoom } = await prepareReset();
+      const firstCookie = await loginWithCredentials(credentials);
+      const secondCookie = await loginWithCredentials(credentials);
+      expect(firstCookie).not.toBe(secondCookie);
+      const [first, second, otherAccount] = await Promise.all([
+        connect(firstCookie),
+        connect(secondCookie),
+        login('outsider').then(connect),
+      ]);
+      await Promise.all([
+        waitForRoom(first, userRoom, true),
+        waitForRoom(second, userRoom, true),
+      ]);
+      const disconnected = Promise.all([
+        nextDisconnect(first),
+        nextDisconnect(second),
+      ]);
+      const newPassword = 'new-password-123';
+
+      // Act
+      const response = await request(app.getHttpServer())
+        .post('/auth/reset-password')
+        .send({ token, password: newPassword });
+
+      // Assert
+      expect(response.status).toBe(200);
+      await expect(waitFor(disconnected, '兩個舊裝置斷線')).resolves.toEqual([
+        'io server disconnect',
+        'io server disconnect',
+      ]);
+      await expect(serverIo.in(userRoom).fetchSockets()).resolves.toHaveLength(
+        0,
+      );
+      expect(otherAccount.connected).toBe(true);
+
+      const newCookie = await loginWithCredentials({
+        email: credentials.email,
+        password: newPassword,
+      });
+      const reconnected = await connect(newCookie);
+      await waitForRoom(reconnected, userRoom, true);
+      expect(reconnected.connected).toBe(true);
+    });
+
+    it('重設拒絕已通過首次驗證、尚未登記的舊 Socket 握手', async () => {
+      // Arrange
+      const { credentials, token, userId, userRoom } = await prepareReset();
+      const cookie = await loginWithCredentials(credentials);
+      const sessionId = cookie.slice('sessionId='.length);
+      const sessionService = app.get(SessionService);
+      const authenticate =
+        sessionService.authenticateSocketSession.bind(sessionService);
+      const firstValidation = deferred<string | undefined>();
+      const finishHandshake = deferred<void>();
+      const validation = jest
+        .spyOn(sessionService, 'authenticateSocketSession')
+        .mockImplementationOnce(async (id) => {
+          const result = await authenticate(id);
+          firstValidation.resolve(result?.userId);
+          // 暫停在第一次 Redis 驗證完成後，Socket middleware 尚未登記連線。
+          await finishHandshake.promise;
+          return result;
+        });
+
+      try {
+        const outcome = connect(cookie).catch((error: unknown) => error);
+        await expect(
+          waitFor(firstValidation.promise, '首次 Socket 驗證'),
+        ).resolves.toBe(userId);
+        await expect(
+          serverIo.in(userRoom).fetchSockets(),
+        ).resolves.toHaveLength(0);
+
+        // Act
+        const response = await request(app.getHttpServer())
+          .post('/auth/reset-password')
+          .send({ token, password: 'new-password-123' });
+        finishHandshake.resolve();
+
+        // Assert
+        expect(response.status).toBe(200);
+        await expect(
+          waitFor(outcome, '舊 Socket 握手遭拒'),
+        ).resolves.toMatchObject({
+          message: '登入已失效，請重新登入',
+        });
+        expect(validation.mock.calls).toEqual([[sessionId], [sessionId]]);
+        await expect(
+          serverIo.in(userRoom).fetchSockets(),
+        ).resolves.toHaveLength(0);
+      } finally {
+        finishHandshake.resolve();
+        validation.mockRestore();
+      }
     });
   });
 });
