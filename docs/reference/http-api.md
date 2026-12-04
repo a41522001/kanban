@@ -22,6 +22,7 @@
 | POST `/auth/logout` | 不套 Guard | 無 body；可帶 Cookie | 200 / null；撤銷本次 token 並清 Cookie |
 | PATCH `/auth/verify/:token` | 公開，不需 Session | URL token；無 body | 200 / null；消耗 token，不建立 Session |
 | POST `/auth/resend-verification-email` | 公開，不需 Session | `{ email }` | 202 / `{ retryAfterSeconds }`；條件式受理 |
+| POST `/auth/reset-password` | 公開，憑有效重設 token | `{ token, password }` | 200 / null，更新密碼並撤銷原有 Session 與 Socket |
 | GET `/user/userInfo` | 有效 Session | 無 | 200 / PublicUser |
 | POST `/user/avatar` | 有效 Session，只能操作自己的頭像 | `multipart/form-data`，檔案欄位 `avatar`（≤ 5 MiB） | 200 / `AvatarImageSet`；同步產生 128px `mediumUrl`，`smallUrl`／`largeUrl` 為 null，數秒後由 Worker 補上。錯誤：缺檔 400 / ValidationError (1000)、無法解碼或格式不符 400 / AvatarInvalidImage (6001)、超過 5 MiB 413 / RequestError (4000)、MIME 不支援 415 / AvatarUnsupportedType (6003)、每 60 秒超過 5 次 429 / AvatarRateLimited (6004，`data.retryAfterSeconds`)、寫檔或 DB 失敗 503 / AvatarStorageUnavailable (6005)。見[頭像規格](../features/avatar.md) |
 | DELETE `/user/avatar` | 有效 Session，只能操作自己的頭像 | 無 | 200 / null；冪等，原本沒有頭像也回 200；刪除 DB 後刪除 media 與 temp 資料夾，刪檔失敗只記 log |
@@ -157,6 +158,20 @@ Request：`{ "email": "user@example.com" }`。
 倒數資訊固定放 `data`，沒有 Retry-After header。前端可自行算 `retryAt = Date.now() + retryAfterSeconds * 1000`；retryAt 不是 API 欄位。500／網路錯誤可能無倒數資料，不可視為冷卻已解除。
 
 Auth response 目前沒有 token、jobId、驗證到期時間或 SMTP 寄送狀態。登入 403 也不提供剩餘冷卻秒數；無本機暫存時可顯示寄送按鈕，提交遇到 429 再依回應校正倒數。精確的驗證期限顯示在信件中，前端先使用「請在信件標示的期限內完成驗證」。詳細 Worker 流程見[寄信規格](../features/email-verification-worker.md)。
+
+### POST /auth/reset-password
+
+送出 `ResetPasswordRequest` 型別的 JSON body，`token` 是重設連結中的 UUID v4，`password` 是 8–72 字元的新密碼。兩個欄位都保留輸入原樣。
+
+| 結果 | HTTP / code | data |
+| --- | --- | --- |
+| 密碼更新成功 | 200 / Success (1) | null |
+| Request body 格式不符 | 400 / ValidationError (1000) | null；`error` 提供欄位訊息，`token` 和 `password` 的錯誤值為 null |
+| 連結無效、過期、已使用、已被取代，或帳號已無法使用這條連結 | 400 / PasswordResetTokenInvalid (2011) | null |
+| 等待帳號鎖逾時 | 503 / RequestError (4000) | null；稍後可手動重試 |
+| Redis 或資料庫操作出現未處理例外 | 500 / InternalError (5000) | null |
+
+成功後使用者要用新密碼重新登入。此端點不簽發 Session Cookie。[忘記密碼規格](../features/forgot-password.md)
 
 ## Public data
 

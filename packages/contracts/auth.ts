@@ -16,6 +16,17 @@ export interface ResendVerificationEmailRequest {
   email: string;
 }
 
+/** 申請寄送密碼重設連結的請求。 */
+export interface ForgotPasswordRequest {
+  email: string;
+}
+
+/** 使用重設連結提交新密碼的請求。 */
+export interface ResetPasswordRequest {
+  token: string;
+  password: string;
+}
+
 /** 前端重寄按鈕的倒數；單位為秒。 */
 export interface VerificationEmailCooldown {
   retryAfterSeconds: number;

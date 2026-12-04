@@ -4,6 +4,9 @@ import { AppConfig } from '@/config';
 import { ConfigService } from '@nestjs/config';
 import { redisKeys } from './redis.keys';
 export type RateLimitResult = { allowed: boolean; retryAfterSeconds: number };
+export type ForgetPasswordRateLimitResult =
+  | { status: 'allowed' | 'emailCooldown' }
+  | { status: 'ipLimited'; retryAfterSeconds: number };
 @Injectable()
 export class RateLimitService {
   constructor(
@@ -48,6 +51,34 @@ export class RateLimitService {
       allowed: result.allowed,
       retryAfterSeconds: Math.ceil(result.retryAfterMs / 1000),
     };
+  }
+
+  async hitForgetPassword(
+    email: string,
+    ip: string,
+  ): Promise<ForgetPasswordRateLimitResult> {
+    const client = this.redisService.getClient();
+    const rateLimitConfig = this.configService.getOrThrow('auth.rateLimit', {
+      infer: true,
+    });
+    const payload = {
+      ipKey: redisKeys.rateLimitForgetPasswordIp(ip),
+      ipLimit: rateLimitConfig.forgetPasswordIp.max,
+      ipWindowSeconds: rateLimitConfig.forgetPasswordIp.windowSeconds,
+      emailKey: redisKeys.rateLimitForgetPasswordEmail(email),
+      emailLimit: rateLimitConfig.forgetPasswordEmail.max,
+      emailWindowSeconds: rateLimitConfig.forgetPasswordEmail.windowSeconds,
+    };
+    const { status, retryAfterMs } =
+      await client.rateLimitForgetPassword(payload);
+    if (status === 'ipLimited') {
+      return {
+        status,
+        retryAfterSeconds: Math.ceil(retryAfterMs / 1000),
+      };
+    }
+
+    return { status };
   }
 
   async refundLogin(email: string, ip: string): Promise<void> {

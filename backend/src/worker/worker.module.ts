@@ -12,6 +12,7 @@ import { StorageModule } from '@/infrastructure/storage/storage.module';
 import { ImageProcessingService } from '@/modules/avatar/image/imageProcessing.service';
 import { LoggerModule } from 'nestjs-pino';
 import { loggerFactory } from '@/infrastructure/logger/logger.factory';
+import { UserModule } from '@/modules/user/user.module';
 const envFilePath = process.env.E2E_ENV === 'true' ? '.env.e2e' : '.env';
 @Module({
   imports: [
@@ -30,6 +31,7 @@ const envFilePath = process.env.E2E_ENV === 'true' ? '.env.e2e' : '.env';
     EmailModule,
     PrismaModule,
     StorageModule,
+    UserModule,
   ],
   controllers: [],
   providers: [

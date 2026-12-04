@@ -25,6 +25,7 @@ export enum ApiCode {
   EmailVerificationCooldown = 2006,
   SignupEmailQueueFailed = 2007,
   VerificationEmailQueueFailed = 2008,
+  PasswordResetTokenInvalid = 2011,
   ResourceNotFound = 3001,
   RequestError = 4000,
   InternalError = 5000,
@@ -97,6 +98,7 @@ Validation response：
 | `2006` | `EmailVerificationCooldown` | 429 | 重寄冷卻中 | 讀取 data.retryAfterSeconds 更新倒數。 |
 | `2007` | `SignupEmailQueueFailed` | 201 | 帳號已建立，但驗證信未入列 | 在成功分支辨認，保留帳號建立結果並提供重寄。 |
 | `2008` | `VerificationEmailQueueFailed` | 503 | 重寄驗證信入列失敗 | 保留 Email，以 data.retryAfterSeconds 控制重試。 |
+| `2011` | `PasswordResetTokenInvalid` | 400 | 重設連結無效、過期、已使用或取代，或帳號已不符合重設條件 | 顯示連結不可用，提供重新申請重設連結的入口。 |
 | `3001` | `ResourceNotFound` | 404 | 找不到目前使用者可存取的資源 | 依情境顯示欄位錯誤或重新同步局部資料；不可用它判斷資源是否原本存在。 |
 | `4000` | `RequestError` | 預期的 4xx | 未以 `AppException` 明確分類的一般 `HttpException` | 顯示通用「請求失敗」或依頁面情境處理。 |
 | `5000` | `InternalError` | 500 | 未預期的 server error | 顯示本地化通用錯誤；不可顯示原始例外內容。 |

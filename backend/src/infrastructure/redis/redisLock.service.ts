@@ -2,6 +2,9 @@ import { Injectable, Logger } from '@nestjs/common';
 import { RedisService } from './redis.service';
 import { randomUUID } from 'node:crypto';
 import { LOG_EVENTS } from '@/common/constants/logEvents';
+import { performance } from 'node:perf_hooks';
+import { setTimeout as delay } from 'node:timers/promises';
+
 export type WithLockOutcome<T> =
   { acquired: true; result: T } | { acquired: false };
 
@@ -31,13 +34,29 @@ export class RedisLockService {
     key: string,
     ttlMs: number,
     fn: () => Promise<T>,
+    retry?: { waitMs: number; retryIntervalMs: number },
   ): Promise<WithLockOutcome<T>> {
     const token = randomUUID();
-    const acquired = await this.acquire(key, token, ttlMs);
+    const deadline = retry ? performance.now() + retry.waitMs : Infinity;
+    let acquired = await this.acquire(key, token, ttlMs);
+
+    while (!acquired && retry && performance.now() < deadline) {
+      const remainingMs = deadline - performance.now();
+      await delay(Math.min(retry.retryIntervalMs, remainingMs));
+
+      if (performance.now() >= deadline) {
+        break;
+      }
+      acquired = await this.acquire(key, token, ttlMs);
+    }
+
     if (!acquired) {
       return { acquired: false };
     }
     try {
+      if (performance.now() >= deadline) {
+        return { acquired: false };
+      }
       const result = await fn();
       return { acquired: true, result };
     } finally {
