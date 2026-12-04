@@ -1,5 +1,6 @@
 import api from './http';
 import type {
+  ForgotPasswordRequest,
   LoginRequest,
   SignupRequest,
   SignupResult,
@@ -28,6 +29,17 @@ export const logoutApi = async (): Promise<ApiResponse<null>> => {
   const res = await api<ApiResponse<null>>({
     url: '/auth/logout',
     method: 'post',
+  });
+  return res.data;
+};
+
+export const forgotPasswordApi = async (
+  data: ForgotPasswordRequest,
+): Promise<ApiResponse<null>> => {
+  const res = await api<ApiResponse<null>, ForgotPasswordRequest>({
+    url: '/auth/forgot-password',
+    method: 'post',
+    data,
   });
   return res.data;
 };

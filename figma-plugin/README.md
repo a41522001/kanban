@@ -28,7 +28,9 @@ npm run watch
 4. 選擇 `Plugins` → `Development` → `Flowboard Native Design Generator`。
 5. 本次 Board 階段 A+ 的類別與標籤畫面按 `Board Phase A+ · category, labels`；它只更新階段 A+ 區塊。Board 階段 A 的卡片畫面按 `Board Phase A · card dialogs, states`；它只更新階段 A 卡片區塊。頭像設定畫面按 `Avatar Settings · dialog, states, entry`；它只更新頭像區塊。驗證信畫面按 `Email Verification · 4 desktop screens`。`Generate All` 會重建全部 Generator 畫面，僅在要同步整個設計系統時使用。
 
-目前 UI 版本標記為 `v17`。新增 `Board Phase A+ · category, labels` 按鈕：更新 `01 · Foundations` 的共用 tokens／styles，並只替換 `02 · Components` 的 `Board Phase A+ components` 區塊與 `03 · Screens` 的 `Board / Phase A+ Category & Labels` 區塊；需要既有的 Button、Task Card 與 v16 的 `Card Form Field`（先執行過 `Board Phase A` 或 `Generate All` 即可）。`Generate All` 也包含這些畫面。
+目前 UI 版本標記為 `v18`。按 `Password Recovery · 8 screens` 可在既有 Flowboard 檔案中生成忘記密碼與重設密碼區塊。此指令沿用共用 Button、Input 和既有色彩變數，將品牌元件與狀態圖示 variants 放在 `02 · Components`，並在 `03 · Screens` 的 `Auth / Password Recovery` 建立八張畫面。同一區塊重跑時依 Plugin 的標記替換。`Generate All` 也包含這些畫面。
+
+v17 曾新增 `Board Phase A+ · category, labels` 按鈕：更新 `01 · Foundations` 的共用 tokens／styles，並只替換 `02 · Components` 的 `Board Phase A+ components` 區塊與 `03 · Screens` 的 `Board / Phase A+ Category & Labels` 區塊；需要既有的 Button、Task Card 與 v16 的 `Card Form Field`（先執行過 `Board Phase A` 或 `Generate All` 即可）。`Generate All` 也包含這些畫面。
 
 v16 曾新增 `Board Phase A · card dialogs, states` 按鈕：更新 `01 · Foundations` 的共用 tokens／styles，並只替換 `02 · Components` 的 `Board Phase A components` 區塊與 `03 · Screens` 的 `Board / Phase A Cards` 區塊；需要既有的 Button、Task Card、Notification Trigger、Avatar components（先前執行過 `Generate All` 即可）。`Generate All` 也包含這些畫面。
 
@@ -50,6 +52,23 @@ v12 新增 `Project Member Candidate`、`Project Role Option`、`Project Add Mem
 
 2026-09-20 已在 Figma Desktop 的既有 `Flowboard — Native Design System` 連續執行兩次 v13 `Generate All`；兩次皆完成 Foundations、Components 與 Screens，`Flowboard Screens` 未累積重複 generated roots。已確認 `Project Member Added Notification Detail Dialog` 有 Desktop／Mobile 兩個 variants，兩個 Screen 均使用 Instances，並完成 runtime／visual check。
 
+
+## v18 Password Recovery source-to-output manifest
+
+所有畫面位於 `03 · Screens` → `Auth / Password Recovery`，並沿用 [忘記密碼規格](../docs/features/forgot-password.md) 的 `/resetPassword/:token`。
+
+| SVG | Viewport | Figma 畫面狀態 |
+| --- | --- | --- |
+| [`auth-forgot-password.svg`](../design/auth-forgot-password.svg) | Desktop 1440 × 900 | Request |
+| [`auth-forgot-password-accepted.svg`](../design/auth-forgot-password-accepted.svg) | Desktop 1440 × 900 | Accepted |
+| [`auth-forgot-password-rate-limited.svg`](../design/auth-forgot-password-rate-limited.svg) | Desktop 1440 × 900 | Rate limited |
+| [`auth-reset-password.svg`](../design/auth-reset-password.svg) | Desktop 1440 × 900 | Reset |
+| [`auth-reset-password-invalid.svg`](../design/auth-reset-password-invalid.svg) | Desktop 1440 × 900 | Invalid link |
+| [`auth-reset-password-success.svg`](../design/auth-reset-password-success.svg) | Desktop 1440 × 900 | Success |
+| [`auth-forgot-password-mobile.svg`](../design/auth-forgot-password-mobile.svg) | Mobile 390 × 844 | Request |
+| [`auth-reset-password-mobile.svg`](../design/auth-reset-password-mobile.svg) | Mobile 390 × 844 | Reset |
+
+2026-12-04 在既有 `Flowboard — Native Design System` 執行 v18 的專用指令。Plugin 驗證六個桌面 Frame 與兩個手機 Frame 的名稱和尺寸，畫布上也已確認八張畫面齊全。
 
 ## v17 Board Phase A+ Category & Labels source-to-output manifest
 
