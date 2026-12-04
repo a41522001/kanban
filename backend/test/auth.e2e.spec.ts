@@ -67,12 +67,17 @@ describe('Auth + Queue + Worker (e2e)', () => {
         ([recipient]) => recipient === email,
       ),
     );
-  const preparePasswordReset = async () => {
+  const createVerifiedAccount = async (): Promise<SignupRequest> => {
     const user = newAccount();
     const http = request(app.getHttpServer());
     await http.post('/auth/signup').send(user).expect(201);
     const verificationToken = await waitForToken(user.email);
     await http.patch(`/auth/verify/${verificationToken}`).expect(200);
+    return user;
+  };
+  const preparePasswordReset = async () => {
+    const user = await createVerifiedAccount();
+    const http = request(app.getHttpServer());
     await http
       .post('/auth/forgot-password')
       .send({ email: user.email })
@@ -314,6 +319,88 @@ describe('Auth + Queue + Worker (e2e)', () => {
       data: null,
       error: null,
     });
+  });
+
+  it('重設密碼撤銷同帳號兩個裝置的 Current 與輪轉前的 Grace，保留其他帳號的 Session', async () => {
+    // Arrange
+    const { user, token } = await preparePasswordReset();
+    const otherUser = await createVerifiedAccount();
+    const account = await prisma.user.findUniqueOrThrow({
+      where: { email: user.email },
+      select: { id: true },
+    });
+    const http = request(app.getHttpServer());
+    const client = redis.getClient();
+    const cookiePrefix = 'sessionId=';
+    const sessionCookieFrom = (header: string | string[] | undefined) => {
+      const cookies = Array.isArray(header) ? header : header ? [header] : [];
+      const session = cookies.find((cookie) => cookie.startsWith(cookiePrefix));
+      if (!session) throw new Error('回應缺少 sessionId Cookie');
+      return session.split(';')[0];
+    };
+    const sessionHash = (cookie: string) =>
+      createHash('sha256')
+        .update(cookie.slice(cookiePrefix.length))
+        .digest('hex');
+    const login = async ({ email, password }: SignupRequest) => {
+      const response = await http
+        .post('/auth/login')
+        .send({ email, password })
+        .expect(200);
+      return sessionCookieFrom(response.headers['set-cookie']);
+    };
+    const userInfo = (cookie: string) =>
+      http.get('/user/userInfo').set('Cookie', cookie);
+
+    const deviceOneGrace = await login(user);
+    const deviceTwoCurrent = await login(user);
+    const otherUserCurrent = await login(otherUser);
+    const graceHash = sessionHash(deviceOneGrace);
+    const graceKey = redisKeys.session(graceHash);
+    const deviceTwoHash = sessionHash(deviceTwoCurrent);
+    const userSessionsKey = redisKeys.userSessions(account.id);
+    await client.hSet(graceKey, 'rotateAtMs', '1');
+    const rotation = await userInfo(deviceOneGrace).expect(200);
+    const deviceOneCurrent = sessionCookieFrom(rotation.headers['set-cookie']);
+    const deviceOneHash = sessionHash(deviceOneCurrent);
+    const deviceOneKey = redisKeys.session(deviceOneHash);
+
+    expect(await client.hGet(graceKey, 'state')).toBe('grace');
+    expect(await client.hGet(deviceOneKey, 'previousSessionIdHash')).toBe(
+      graceHash,
+    );
+    expect(new Set(await client.zRange(userSessionsKey, 0, -1))).toEqual(
+      new Set([deviceOneHash, deviceTwoHash]),
+    );
+    // 讓 Grace 在測試期間保持有效，確保 401 來自撤銷。
+    expect(await client.pExpire(graceKey, 60_000)).toBeTruthy();
+    const revokedCookies = [deviceOneCurrent, deviceOneGrace, deviceTwoCurrent];
+    for (const cookie of [...revokedCookies, otherUserCurrent]) {
+      await userInfo(cookie).expect(200);
+    }
+
+    // Act
+    const response = await http
+      .post('/auth/reset-password')
+      .send({ token, password: 'new-password-123' });
+
+    // Assert
+    expect(response.status).toBe(200);
+    for (const cookie of revokedCookies) {
+      await userInfo(cookie).expect(401);
+    }
+    expect(
+      await client.exists([
+        deviceOneKey,
+        graceKey,
+        redisKeys.session(deviceTwoHash),
+        userSessionsKey,
+      ]),
+    ).toBe(0);
+    const unaffected = await userInfo(otherUserCurrent).expect(200);
+    expect(
+      (unaffected.body as ApiResponse<{ email: string }>).data?.email,
+    ).toBe(otherUser.email);
   });
 
   it('重設 token 清理失敗時，Worker 仍寄出密碼變更通知', async () => {

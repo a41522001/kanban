@@ -24,7 +24,7 @@
 2. **重設前檢查。** 取得帳號鎖後重查帳號資格與目前密碼指紋，再用同一次 Redis 檢查確認 token 是最新、尚未到期，且指紋相符。檢查通過才開始撤銷。
 3. **批次刪除 Session。** 用一支 Redis Lua 從 `user:sessions:{userId}` 取得所有 Current，連同每筆 Current 的 `previousSessionIdHash` 指向的 Grace 與 ZSET 索引一起清除。這項操作和既有輪轉 Lua 在同一 Redis instance 上依序執行。HTTP 驗證與輪轉沿用既有 Session 資料格式。
 4. **主動斷開 Socket。** 在帳號鎖內斷開該帳號已登記在撤銷範圍內的所有連線。握手通過第一階段驗證後，先登記到可供撤銷的伺服器端範圍，再重新核對 Redis Session。二次驗證通過後才加入通知等業務 room、啟用業務事件。已登記的連線會被掃描斷開，晚登記的舊連線會在二次驗證被拒絕。新登入的 Session 簽發會等到此次重設釋放帳號鎖。
-5. **提交新密碼。** Redis 撤銷與 Socket 斷線完成後，在 PostgreSQL 更新 `passwordHash`。確認提交成功後釋放帳號鎖，再清理本次使用的 token。清理時須確認仍在操作同一 token，避免誤刪後續啟用的連結。最後排入密碼變更通知，引導使用者以新密碼手動登入。
+5. **提交新密碼。** Redis 撤銷與 Socket 斷線完成後，沿用 `updateMany()`，依帳號 ID、帳號資格與舊 `passwordHash` 更新密碼。更新筆數為 1 才視為成功。確認提交成功後釋放帳號鎖，再清理本次使用的 token。清理時須確認仍在操作同一 token，避免誤刪後續啟用的連結。最後排入密碼變更通知，引導使用者以新密碼手動登入。
 
 已通過 HTTP Guard 的請求可能在重設後完成。全裝置撤銷涵蓋新的 HTTP 驗證、建立中的 Socket 握手與已建立的 Socket。擴成多 API instance 前，需要跨程序的帳號操作協調與 Socket.IO 跨 instance 撤銷。
 
@@ -35,7 +35,6 @@
 | 等待帳號鎖超時 | 結束本次請求，給可重試的回饋。尚未取得鎖的請求不進入撤銷或密碼更新。 |
 | Redis 撤銷未確認成功 | 停止重設，保留舊密碼。Redis 回應逾時時，使用者可能已被登出。 |
 | Redis 撤銷成功，PostgreSQL 確認回滾 | 所有舊裝置可能已登出，舊密碼仍有效。原連結若仍是最新、尚未到期，可以重試。 |
-| PostgreSQL 提交結果不明 | 在允許該帳號簽發新 Session 前，確認前一筆 DB 寫入已結束。避免自動重跑整個重設流程。畫面引導使用者先試新密碼，必要時重新申請。第一版以密碼指紋防止重複使用，不保存重設操作收據。 |
 | PostgreSQL 已提交，Redis token 清理失敗 | 舊 token 帶的密碼指紋已不符，再次提交會在撤銷 Session 前被拒絕。 |
 | 密碼變更通知入列或寄送失敗 | 依既有寄信流程記錄與處理。密碼已更新，使用者仍可用新密碼登入。 |
 
@@ -45,11 +44,11 @@
 | --- | --- | --- |
 | 1 | 申請 endpoint、共用 contracts、Email 冷卻與獨立 IP 限流。路由提案為 `POST /auth/forgot-password`，一般受理回 `202`。 | 待實作 |
 | 2 | 重設信 job、Redis token 與 TTL、Worker 啟用最新連結、寄送重試及 token 遮蔽。先用既有 E2E 的 SMTP 測試替身驗證。 | QueueService 去重與 BullMQ 重試已驗證，Worker token 待實作 |
-| 3 | 帳號鎖、等待上限、登入簽發前重查 hash、重設後端流程。`POST /auth/reset-password` 接收 `{ token, password }`。 | API 與密碼更新已接線。提交後清理與 DB 提交結果不明的查核待補。 |
+| 3 | 帳號鎖、等待上限、登入簽發前重查 hash、重設後端流程。`POST /auth/reset-password` 接收 `{ token, password }`。 | API、密碼更新與提交後清理已接線，競態驗收待補。 |
 | 4 | Redis Lua 全裝置撤銷、Socket 握手二次驗證及主動斷線。此步與步驟 3 一起交付，驗收登入、輪轉及握手的併發行為。 | 待實作 |
 | 5 | 前端申請與重設頁、成功後前往登入、其他裝置確認 Session 失效，以及密碼變更通知。 | 待實作 |
 
-重設 API 的 request 與回應見 [HTTP API](../reference/http-api.md#post-authreset-password)。Decision pending 保留 DB 提交結果不明的查核機制與前端連結的 token 傳遞格式。
+重設信連結沿用 `/resetPassword/<token>`。重設 API 的 request 與回應見 [HTTP API](../reference/http-api.md#post-authreset-password)。
 
 ## 6. 驗收案例
 
@@ -61,5 +60,5 @@
 | 全裝置 Session | 同一帳號至少兩個裝置，其中一個已輪轉。重設後舊 Current 和 Previous Grace 都被拒絕，Redis 不殘留相應的索引或 Hash。另一帳號的 Session 可繼續使用。 |
 | Socket 握手與斷線 | 舊裝置已連線的 Socket 被斷開。令另一個舊 Socket 在初次驗證後、登記前暫停，等重設掃描完成才繼續，驗證它無法加入業務 room。使用新密碼登入後可建立新的 Socket 連線。 |
 | 登入與重設競態 | 讓舊密碼登入在 bcrypt 通過後暫停，等重設完成再繼續，確認無法簽發 Session。同帳號等待鎖達上限時回可重試結果，其他帳號仍可登入。 |
-| 失敗與恢復 | 驗證 Redis 撤銷失敗時密碼未更新、DB 明確回滾時原連結可以重試、DB 結果不明時不會補發舊 Session，以及 DB 成功但 token 清理失敗時，重送舊連結不會影響新 Session。 |
+| 失敗與恢復 | 驗證 Redis 撤銷失敗時密碼未更新、DB 明確回滾時原連結可以重試，以及 DB 成功但 token 清理失敗時，重送舊連結不會影響新 Session。 |
 | 使用者回饋與 log | 成功畫面引導手動登入，變更通知送出。通知失敗時新密碼仍可用。API、Worker 與反向代理 log 都不含原始 token 或密碼。 |
