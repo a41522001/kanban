@@ -1,6 +1,6 @@
 # Production VM 初始化 Runbook
 
-最後更新：2026-10-06。依第一台 VM（e2-micro、asia-east1、Ubuntu 26.04）實際操作整理。新建 production VM 時依序執行本文件；部署架構與 CD 流程見[部署現況](deployment.md#0-目前實作現況cicd-mvp)。
+最後更新：2026-11-27。依第一台 VM（e2-micro、asia-east1、Ubuntu 26.04，已刪除）實際操作整理；2026-11-27 起依[部署計畫 §0.1](deployment.md) 重建（e2-medium、靜態 IP、`kanban-app`、部署帳號 `deploy`）。新建 production VM 時依序執行本文件；部署架構與 CD 流程見[部署現況](deployment.md#0-目前實作現況cicd-mvp)。
 
 本文件不得放入真實密碼、Token 或私鑰。
 
@@ -30,11 +30,12 @@ GCP Console → Compute Engine → 建立 VM 執行個體。
 | 設定 | 建議值 | 說明 |
 | --- | --- | --- |
 | 區域 | `asia-east1`（台灣） | 延遲最低。此區域不在 e2-micro 免費額度內 |
-| 機型 | 先用 `e2-medium`（2 vCPU 共用核心、4 GB）或 `e2-small`（2 GB）；實際負載上升後再升級 `e2-standard-2`（2 vCPU、8 GB） | `e2-standard-2` 在 asia-east1 預估約 US$49.92／月（2026-10-06 GCP 建立頁面顯示）。機型可在 VM 停止後直接變更，磁碟、資料與靜態 IP 皆保留，因此依 `docker stats` 觀察到的實際用量再升級即可 |
+| 機型 | **`e2-medium`**（2 vCPU 共用核心、4 GB；部署計畫 Q1）。負載上升後再升級 `e2-standard-2`（2 vCPU、8 GB） | 同一台 VM 執行 Postgres、Redis、backend、worker 與 Nginx，e2-small（2 GB、無 swap）容易被 OOM。機型可在 VM 停止後直接變更，磁碟、資料與靜態 IP 皆保留，依 `docker stats` 的實際用量調整 |
 | 作業系統 | Ubuntu LTS（前一台為 26.04） | Docker 官方 apt repository 支援 |
 | 開機磁碟 | 30 GB 以上 | 每次部署會下載新 image，舊版由 `docker image prune -af` 清除 |
 | 防火牆 | 勾選「允許 HTTP 流量」與「允許 HTTPS 流量」 | 未勾選時外部連不到 80／443 |
-| 外部 IP | **建立時即保留靜態 IP** | 臨時 IP 在 VM 停止再啟動後會改變，連帶需要更新 Secret 與 `FRONTEND_URL` |
+| 外部 IP | **建立時即保留靜態 IP**：網路介面 → 外部 IPv4 位址 → 保留靜態外部 IP 位址（區域與 VM 相同，`asia-east1`） | 臨時 IP 在 VM 停止再啟動後會改變，連帶需要更新 `SSH_HOST` Secret 與 `FRONTEND_URL` |
+| 安全殼層金鑰 | 貼上 `~/.ssh/kanban_deploy.pub` 整行（§3） | 公鑰註解 `deploy` 會成為 VM 登入帳號 |
 | 服務帳號 | `kanban-app`（先依 §10.1 建立） | 頭像存取 GCS 用；不使用預設的 Compute 服務帳號。變更服務帳號必須先停機，建立時就要選好 |
 | 存取範圍（scope） | `cloud-platform`（完整存取所有 Cloud API） | 預設 scope 的 storage 只有唯讀，即使 IAM 已授權仍無法上傳；實際權限由 IAM 控制 |
 
@@ -42,22 +43,20 @@ GCP Console → Compute Engine → 建立 VM 執行個體。
 
 ## 3. 設定 SSH 金鑰
 
-部署專用金鑰已存在於開發機 `~/.ssh/kanban_deploy`（私鑰）與 `kanban_deploy.pub`（公鑰），私鑰也存在 GitHub Secret `SSH_PRIVATE_KEY`。沿用同一組時只需重新加入公鑰。
+2026-11-27 起部署金鑰改在 Mac 產生（部署計畫 Q4）；Windows 上的舊金鑰隨舊 VM 作廢。passphrase 兩次直接 Enter（CD 使用，不能有 passphrase）：
 
-若需重新產生（Windows PowerShell，passphrase 兩次直接 Enter）：
-
-```powershell
-ssh-keygen -t ed25519 -C "<VM 使用者名稱>" -f "$HOME\.ssh\kanban_deploy"
+```bash
+ssh-keygen -t ed25519 -C "deploy" -f ~/.ssh/kanban_deploy
 ```
 
-`-C` 的值會被 GCP 當作 VM 登入帳號。重新產生後需同步更新 `SSH_PRIVATE_KEY` Secret。
+`-C` 的值會被 GCP 當作 VM 登入帳號（部署計畫 Q11：`deploy`），也是 GitHub Secret `SSH_USER` 的值。私鑰 `~/.ssh/kanban_deploy` 的完整內容貼到 GitHub Secret `SSH_PRIVATE_KEY`；私鑰不放進 repo、不傳給他人。
 
-加入公鑰：VM 詳細資料 → 編輯 → 安全殼層金鑰 → 新增項目 → 貼上 `kanban_deploy.pub` 整行 → 儲存。
+加入公鑰：建立 VM 時在「安全殼層金鑰」貼上 `~/.ssh/kanban_deploy.pub` 整行；VM 已建立時改從 VM 詳細資料 → 編輯 → 安全殼層金鑰 → 新增項目。
 
 驗證：
 
-```powershell
-ssh -i "$HOME\.ssh\kanban_deploy" <VM 使用者名稱>@<靜態 IP>
+```bash
+ssh -i ~/.ssh/kanban_deploy deploy@<靜態 IP>
 ```
 
 中繼資料中的金鑰不會過期。只用 GCP 網頁 SSH 時，臨時金鑰過期後 guest agent 可能把帳號移出 `google-sudoers`，出現 `sudo: I'm sorry ... I'm afraid I can't do that`；`getent group google-sudoers` 看不到帳號時，關閉 SSH 視窗重新連線即可。
@@ -123,34 +122,16 @@ nano /app/backend/.env.prod
 chmod 600 /app/backend/.env.prod
 ```
 
-範本（`<>` 連同括號替換為實際值）：
+範本為 repo 的 [`backend/.env.prod.example`](../../backend/.env.prod.example)：VM 上沒有 repo，把範本內容貼進 `nano` 後填入留空的值。第一階段（部署計畫 §0.1）的值：
 
-```env
-NODE_ENV=production
-PORT=4001
-FRONTEND_URL=<https://網域，或暫用 http://靜態IP>
-
-POSTGRES_USER=kanban
-POSTGRES_PASSWORD=<openssl 產生的密碼>
-POSTGRES_DB=kanban
-DATABASE_URL=postgresql://kanban:<同一組密碼>@postgres:5432/kanban?schema=public
-
-REDIS_URL=redis://redis:6379
-
-SALT_ROUNDS=10
-SESSION_EXPIRE_DAY=7
-SESSION_ROTATE_MINUTE=15
-MAX_DEVICE=5
-
-EMAIL_TRANSPORT=smtp
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=465
-SMTP_USER=<Gmail>
-SMTP_PASSWORD=<Gmail 應用程式密碼>
-MAIL_FROM=<Gmail>
-VERIFY_MAIL_EXPIRE_MINUTE=30
-RATE_LIMIT_VERIFY_EMAIL_SECONDS=60
-```
+| 變數 | 第一階段的值 |
+| --- | --- |
+| `FRONTEND_URL` | `http://<靜態 IP>`（Q8；第二階段改為 `https://nagareboard.com`） |
+| `POSTGRES_PASSWORD`／`DATABASE_URL` | `openssl rand -hex 24` 產生的同一組密碼 |
+| `SMTP_USER`／`MAIL_FROM` | 專用寄信 Gmail 帳號（Q9），兩者相同 |
+| `SMTP_PASSWORD` | 該帳號的應用程式密碼（需先開啟兩步驟驗證） |
+| `AVATAR_*` | 照範本：`gcs`、`flowboard-prod-avatar-media`、`flowboard-prod-avatar-temp`、`https://media.nagareboard.com`（Q2） |
+| `TRUST_PROXY_HOPS` | `1`（只有 Nginx 一層；第二階段加上 Cloudflare 後改為 `2`） |
 
 | 變數 | 注意事項 |
 | --- | --- |
@@ -160,13 +141,15 @@ RATE_LIMIT_VERIFY_EMAIL_SECONDS=60
 | `POSTGRES_*` | 只在 postgres volume 第一次初始化時生效，之後修改不會變更資料庫密碼。第一次部署前就要決定 |
 | `SMTP_PORT` | 必須 `465`。`email.service.ts` 寫死 `secure: true`，587 會 TLS 握手失敗 |
 | `SMTP_PASSWORD` | Gmail 應用程式密碼，不是登入密碼 |
+| `GCS_CLIENT_EMAIL`／`GCS_PRIVATE_KEY` | **不可設定**：正式環境以 VM 附加的 `kanban-app` 存取 GCS，設定了會啟動失敗（`env.ts` 規則 4） |
+| `AVATAR_STORAGE_DRIVER` | 必須是 `gcs`；`local` 在 `NODE_ENV=production` 會啟動失敗（`env.ts` 規則 1） |
 | 格式 | `=` 前後不可有空格，行首不可有空白，值不加 `<>` |
 
 `.env.prod` 不進 git、不進 image，請另存於密碼管理工具，刪除 VM 前先備份。
 
 ## 7. 接上 CD
 
-1. GitHub repo → Settings → Secrets and variables → Actions，更新 `SSH_HOST` 為新的靜態 IP；`SSH_USER` 與 VM 使用者名稱一致。
+1. GitHub repo → Settings → Secrets and variables → Actions，更新三個 Secret：`SSH_HOST`＝靜態 IP、`SSH_USER`＝`deploy`、`SSH_PRIVATE_KEY`＝`~/.ssh/kanban_deploy` 私鑰全文（§3）。
 2. 若先前停用了 cd workflow：Actions → cd → 右上角「⋯」→ Enable workflow。
 3. 觸發部署：push 到 `main`，或在 Actions 找到最近一次成功的 cd 執行紀錄，按 Re-run all jobs（部署同一個 commit）。
 
@@ -206,7 +189,7 @@ Worker log 會印出 job 資料（含驗證 token），分享 log 前先移除 t
 ## 10. 尚未完成、建立新 VM 時一併處理
 
 - 網域與 HTTPS：規劃使用 Cloudflare（Proxy、SSL 模式 Full (strict)、Origin Certificate 裝在 Nginx），compose 開放 443，`FRONTEND_URL` 改為 `https://`。未完成前，以 `http://IP` 存取時 secure Cookie 不會被儲存，無法登入。
-- `compose.prod.yml` 加入 `restart: unless-stopped`，否則 VM 重開機後容器不會自動啟動。
+- ~~`compose.prod.yml` 加入 `restart: unless-stopped`~~：2026-11-27 已加入五個服務（部署計畫 Q6）；驗收時以 `sudo reboot` 確認。
 - Avatar 上線前（見 [avatar 規格 §0.4](../features/avatar.md) 步驟 11–12）：正式環境使用 GCP Cloud Storage，backend 與 worker 都直接存取 GCS，**不需共用 volume**，Nginx 也不需 `/media`。GCS 設定見 §10.1；Cloudflare `media.<網域>` 以 Worker 代理到 media bucket，需在網域與 HTTPS 完成後進行，細節待定。
 
 ### 10.1 Avatar 的 GCS 設定清單（Console 手動建立）
@@ -249,4 +232,4 @@ AVATAR_PUBLIC_BASE_URL=https://media.<網域>
 3. 刪除 VM（磁碟、volume 中的資料庫資料一併刪除）。
 4. 釋放靜態 IP。
 
-GHCR image、GitHub Secrets 與開發機上的 `kanban_deploy` 金鑰保留，重建時沿用。
+GHCR image 與 GitHub Secrets 保留。若部署金鑰只存在於下線的那台開發機或已無法取得，依 §3 重新產生並更新 `SSH_PRIVATE_KEY`（2026-11-27 即是如此）。
