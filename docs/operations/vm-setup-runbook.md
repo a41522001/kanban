@@ -11,6 +11,7 @@
 ├── compose.prod.yml          CD 以 scp 傳入，與 repo 同步
 ├── compose.yml               CD 以 cp 從 compose.prod.yml 複製，docker compose 預設讀取此檔
 ├── .env                      CD 寫入 IMAGE_TAG=<commit SHA>，只供 compose 變數替換
+├── .env.seq                  手動建立，chmod 600；只注入 Seq 容器
 └── backend/
     └── .env.prod             手動建立，chmod 600；注入 backend／worker／postgres 容器
 ```
@@ -19,9 +20,10 @@
 | --- | --- | --- |
 | Volume | `kanban-prod_kanban-postgres` | PostgreSQL 資料 |
 | Volume | `kanban-prod_kanban-redis` | Redis 資料（Session、BullMQ） |
-| Network | `kanban-prod_default` | 五個容器的內部網路 |
+| Volume | `kanban-prod_kanban-seq` | Seq 設定與日誌 |
+| Network | `kanban-prod_default` | 正式環境容器的內部網路 |
 
-只有 `/app/backend/.env.prod` 需要手動維護；其餘檔案由 CD 產生或覆蓋。
+`/app/backend/.env.prod` 和 `/app/.env.seq` 由部署者維護。Compose 檔案和 `/app/.env` 由 CD 產生或覆蓋。
 
 ## 2. 建立 VM
 
@@ -147,6 +149,31 @@ chmod 600 /app/backend/.env.prod
 
 `.env.prod` 不進 git、不進 image，請另存於密碼管理工具，刪除 VM 前先備份。
 
+### 6.1 初始化 Seq
+
+第一次部署包含 Seq 的版本前，以 `deploy` 登入 VM，執行下列指令。輸入 Seq 專用的管理員密碼後，指令會將雜湊寫入權限為 `600` 的 `/app/.env.seq`。既有檔案會保留。
+
+```bash
+(
+  set -eC -o pipefail
+  umask 077
+  read -rs -p 'Seq admin password: ' seq_admin_password
+  printf '\n'
+  test -n "$seq_admin_password"
+  seq_admin_hash=$(printf '%s\n' "$seq_admin_password" | docker run --rm -i datalust/seq:2026.1 config hash)
+  test -n "$seq_admin_hash"
+  printf 'SEQ_FIRSTRUN_ADMINPASSWORDHASH=%s\n' "$seq_admin_hash" > /app/.env.seq
+)
+```
+
+Seq 啟動後，在 Mac 本機開啟 SSH tunnel，將 `VM_STATIC_IP` 換成 VM 的靜態 IP。
+
+```bash
+ssh -N -L 15341:127.0.0.1:5341 -i ~/.ssh/kanban_deploy deploy@VM_STATIC_IP
+```
+
+瀏覽器開啟 `http://127.0.0.1:15341`，用 `admin` 和剛才設定的密碼登入。觸發一個 API 請求，再到 Seq 確認能查到 `service = 'api'` 與 `service = 'worker'` 的日誌。Seq 以獨立 volume 保存日誌，與應用程式共用 VM，記憶體上限為 1 GiB。
+
 ## 7. 接上 CD
 
 1. GitHub repo → Settings → Secrets and variables → Actions，更新三個 Secret：`SSH_HOST`＝靜態 IP、`SSH_USER`＝`deploy`、`SSH_PRIVATE_KEY`＝`~/.ssh/kanban_deploy` 私鑰全文（§3）。
@@ -161,7 +188,7 @@ VM 上：
 
 ```bash
 cd /app
-docker compose ps        # 五個容器皆為 Up，postgres／redis 為 healthy
+docker compose ps        # 含 Seq 時六個容器皆為 Up，postgres／redis 為 healthy
 cat .env                 # IMAGE_TAG 等於本次部署的 commit SHA
 docker compose images    # frontend／backend／worker 的 TAG 皆為同一個 SHA
 docker compose logs backend --tail 50
