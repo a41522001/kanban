@@ -120,9 +120,9 @@
               @blur="validateField('password')"
             />
           </FormField>
-          <button type="button" class="login__forgot-password">
+          <RouterLink :to="{ name: 'forgotPassword' }" class="login__forgot-password">
             {{ t('auth.login.forgotPassword') }}
-          </button>
+          </RouterLink>
           <Button
             type="submit"
             :disabled="isSubmitDisabled"

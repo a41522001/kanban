@@ -20,6 +20,12 @@ Current 表示目前採用的視覺參考，不代表畫面中的每項操作都
 | Email verification cooldown | `auth-email-notice-verification-required-cooldown.svg` | — | — | Current · Desktop ready |
 | Email verification loading | `auth-email-verify-loading.svg` | — | — | Current · Desktop ready |
 | Email verification success | `auth-email-verify-success.svg` | — | — | Current · Desktop ready |
+| Forgot password · 申請表單 | [`auth-forgot-password.svg`](auth-forgot-password.svg) | — | [`auth-forgot-password-mobile.svg`](auth-forgot-password-mobile.svg) | Current · Figma v18 |
+| Forgot password · 申請受理 | [`auth-forgot-password-accepted.svg`](auth-forgot-password-accepted.svg) | — | — | Current · Figma v18 |
+| Forgot password · 限流倒數 | [`auth-forgot-password-rate-limited.svg`](auth-forgot-password-rate-limited.svg) | — | — | Current · Figma v18 |
+| Reset password · 重設表單 | [`auth-reset-password.svg`](auth-reset-password.svg) | — | [`auth-reset-password-mobile.svg`](auth-reset-password-mobile.svg) | Current · Figma v18 |
+| Reset password · 連結失效 | [`auth-reset-password-invalid.svg`](auth-reset-password-invalid.svg) | — | — | Current · Figma v18 |
+| Reset password · 重設成功 | [`auth-reset-password-success.svg`](auth-reset-password-success.svg) | — | — | Current · Figma v18 |
 | Workspace project overview | `workspace-overview.svg` | `workspace-overview-tablet.svg` | `workspace-overview-mobile.svg` | Current |
 | Workspace invitation | `workspace-invite-member-dialog.svg` | — | `workspace-invite-member-dialog-mobile.svg` | Current |
 | Project add member | `project-add-member-dialog.svg` | — | `project-add-member-dialog-mobile.svg` | Current |
