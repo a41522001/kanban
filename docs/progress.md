@@ -1,131 +1,111 @@
-# 學習與實作進度
+# 進度
 
-最後靜態檢視：2026-09-28。以目前原始碼核對驗證信前後端流程；本輪只更新文件，歷史 build／測試結果保留於下方。
+最後更新：2026-12-04。本文是**唯一**記錄整體狀態的地方；各功能的細部步驟寫在 `features/` 對應的文件。2026-09 至 10-06 的歷史驗收紀錄已刪除，可從 git 歷史查看 `docs/progress.md` 的舊版本。
 
-## Native WebSocket
+## 分支與上線限制
 
-| 章節 | 主題 | 狀態 |
-| --- | --- | --- |
-| 01 | Connection lifecycle | 已完成 |
-| 02 | JSON protocol | 已完成 |
-| 03 | Broadcast 與 server push | 已完成 |
-| 04 | Presence／online count | 已完成 |
-| 05 | Application heartbeat | 已完成 |
-| 06 | Basic reconnect | 已完成 |
-| 07 | Runtime validation | 已完成 |
-| 08 | Heartbeat timeout | 已完成 |
-| 09 | Reconnect policy | 下一章 |
-| 10 | Backpressure | 尚未開始 |
+- 目前開發分支：`feature/windows`（Mac 為 `feature/mac`，兩者經 `dev` 合併）。`dev` 已包含頭像、logging 與忘記密碼／重設密碼第一版。
+- 依[部署計畫 §0.1](operations/deployment.md)，第一階段在 VM 與 GitHub Secrets 就緒後，先將 `feature/mac` 的部署改動合進 `dev`，再合進 `main` 觸發 CD。網域、HTTPS 與頭像 Cloudflare Worker 留到第二階段。
+- 與頭像無關、又要先上線的功能，從 `main` 另開分支開發。
 
-## Flowboard Kanban
+## 功能狀態
 
-| 項目 | 狀態 | 說明 |
-| --- | --- | --- |
-| pnpm monorepo、NestJS、PostgreSQL、Redis | 已完成 | frontend、backend、contracts 已建立 |
-| Auth HTTP API | LOCAL 驗證流程已完成 | signup／排信、verify、resend、未驗證登入限制、userInfo、logout；Google／忘記密碼未實作 |
-| Session 建立與 Hash schema | 已完成 | Raw ID 只在 Cookie，Redis 使用 SHA-256 Hash key |
-| Session 輪轉 | 已完成核心流程 | 15 分鐘 request-driven rotation、20 秒 Grace、Lua 原子競爭 |
-| 5 裝置限制 | 已完成核心流程 | ZSET + create Lua 原子清理與淘汰 |
-| Session revoke／logout | 已完成最小版本 | `revokeSession` Lua 原子刪除請求攜帶的 Session Hash 與使用者 ZSET member；Controller 一律清除 Cookie |
-| 統一 API response 與錯誤 | 已完成 | ValidationPipe、AppException、全域 Filter、欄位錯誤遮蔽；`Unauthenticated` 與 `ResourceNotFound` 為前端可判斷的穩定 code |
-| Pino HTTP log 與 Swagger | 已完成基礎 | Controller class 已有 tags／Cookie auth，多數既有 handlers 有 operation 與成功／錯誤描述，request DTO 有欄位 metadata；新 pin handler 尚缺 endpoint-specific Swagger metadata，共用 response envelope decorator、FieldError schema 與 application lifecycle logging tests 待補 |
-| Workspace 基礎 API | 已完成部分 | 建立、列出、成員清單已完成；Workspace 成員角色調整、移除與離開尚未補，Project create／addMember 已由獨立 Controller 提供 |
-| Frontend Workspace／Project overview | 已完成第一版 | 工作區列表、建立／切換與成員摘要保留在同一 overview；Project list、置頂／取消置頂、搜尋／狀態篩選、建立 Project、desktop master-detail、mobile／tablet accordion、按 Project ID lazy-load 成員及明確進入 Project 已串接。Project 頁使用 `ProjectView` 與 `/projects/:projectId`；Workspace View 仍會管理 Socket room 並同步 Workspace 成員 |
-| Workspace Invitation | 已完成發送、詳細資訊、接受與拒絕 Backend API 及前端回覆 | Controller 提供 invite／detail／accept／decline；接受流程以條件式 ACCEPTED 更新與建立 membership 同 transaction 執行，拒絕流程條件式更新為 DECLINED。Owner 取消及並行唯一性尚未完成 |
-| Invitation expiration scheduler | 已實作，驗收待補 | `@nestjs/schedule` 每分鐘把 `status=PENDING AND expiresAt<=now` 批次更新為 EXPIRED；單一 instance 以 `waitForCompletion` 防止 job 重疊 |
-| Frontend Invitation／Notification | 已完成第一版 | 邀請 Dialog、通知列表、邀請詳細 Dialog、未讀 badge、單筆／全部已讀、接受／婉拒、處理中鎖定與成功／錯誤狀態已完成；接受成功後同時刷新通知與 Workspace read model。Socket 通知透過集中式 notification effect／resource sync handler 分派 domain 更新；Notification resource 只有 WorkspaceInvitation／Workspace／Project／Card，不保留 Board |
-| Socket.IO Session handshake 與通知推播 | 已完成第一版 | Socket middleware 以 HttpOnly Session Cookie 驗證，將 userId 寫入 `socket.data` 並加入 user room；Workspace `workspace:into` 會驗證 membership／archivedAt 後加入 `workspace:{workspaceId}`，`workspace:leave` 負責離開；接受邀請 transaction commit 後推送 `workspace:memberChanged`，邀請通知則推送 `notification:created`；重連、快速切換競速與更完整 lifecycle 測試尚待補 |
-| Frontend Auth vertical slice | 驗證信流程已串接 | signup／login、HttpOnly Cookie、userInfo、protected route、logout；註冊結果、未驗證登入、重寄倒數、信件連結驗證、成功與錯誤 Dialog 均已串接 |
-| 前端共用 UI 基礎 | 已完成基礎 | shadcn-vue Button／AlertDialog／DropdownMenu、共用 Input、Avatar、UserMenu；持續隨功能擴充 |
-| Notification read model 與即時推播 | 已完成第一版 | Notification schema、migration、shared contract、收件者列表、未讀數、單筆／全部已讀、Workspace invitation detail 與 Project member added detail API 已完成；兩種 domain flow 都在同一 transaction 建立通知，commit 後由 Socket.IO 推送 `notification:created` 摘要，前端依 notification type 導向對應 Dialog |
-| Project domain | 建置中，read／create／member notification／pin 已形成前端 vertical slice | Project、ProjectMember schema／migration、shared contracts、Repository 與 runtime DTO validation 已建立；`POST /project` 在既有 transaction 建立 Project、四個預設 Columns 與 OWNER membership。pin 與 member flows 已串接；13 migrations E2E 已通過，負向授權、四欄直接 assertion、rollback 與真實併行仍待補 |
-| BoardColumn／Card domain | Columns 讀取與新增已實作，尚有授權缺口 | GET /board/:projectId 已由前端使用，但未檢查 Project membership；addColumn 已寫 DB／revision。moveColumn 仍佔位，前端拖曳只改本機；完整 snapshot、Card 與協作未完成 |
-| Ack、retry、idempotency、concurrency | 尚未開始 | Socket command 階段導入 |
-| Recovery／resync | 尚未開始 | Board revision 與 snapshot/replay |
-
-## 2026-09-28 驗證信前後端完成
-
-- 後端完成 LOCAL 帳號註冊入列、Worker 寄信、Redis token 與 TTL、驗證、重寄冷卻、未驗證登入限制；前端完成 `/checkEmail`、`/verifyEmail/:token` 與缺 token 的 `/verifyEmail`。信件連結由 Worker 指向 `/verifyEmail/:token`，驗證頁呼叫 `PATCH /auth/verify/:token`，成功後由使用者前往登入。
-- 使用者已回報真實驗證信前後端流程實測成功；本次文件更新未重新操作 SMTP、資料庫或瀏覽器。最近一次前端 `pnpm run test:unit -- --run` 為 15 files／57 tests 通過，`pnpm run type-check` 通過。後端與 E2E 的舊結果保留如下，不視為本次重跑。
-- 仍未包含寄信失敗自動 retry／backoff、SMTP 投遞狀態查詢、免寄信開發模式、Google OAuth 或忘記密碼。
-
-## 2026-09-27 驗證信與設計前盤點（歷史紀錄）
-
-- Auth 已完成五項後端工作：驗證消耗 token／保留首次時間、重寄條件與冷卻、註冊排信失敗的部分成功結果、未驗證登入限制、contracts 與測試。
-- 上一輪以 Node 24.13 執行後端 Jest：21 suites 通過、5 suites skipped；169 tests 通過、5 tests skipped。隔離 E2E 為 4 suites／13 tests 通過，使用真正 DB／Redis／BullMQ Worker，SMTP 為替身。後端／前端 TypeScript 檢查通過。
-- 本輪只作文件與原始碼靜態核對，未重跑測試；同步 http-api、api-contract、frontend-auth、Board 現況、驗證信設計提案與文件索引。
-- Frontend signup 回應型別已同步，但視圖未分流 201 / 2007；LoginView 未分流 403 / 2005，驗證／重寄 pages、services、public routes 皆待實作。
-- 新增 [設計前功能盤點](feature-readiness.md)，列出 Board GET 授權、Project members 封存檢查、SMTP 狀態追蹤／免寄信模式與其他未完成事項。SVG／Figma 仍待使用者審查。
-
-## 測試現況
-
-- Backend 目前有 Auth、User、Workspace、WorkspaceInvitation、Notification、Project、Validation、Filter 與 Session schema 的 unit／integration-style specs；WorkspaceInvitation 成功接受案例驗證 transaction 後的 `emitWorkspaceMemberChanged`，ProjectService 覆蓋 create／list／members／candidates／addMember／notification detail／pin 的主要成功與失敗分支。SocketService 本身尚無有效 room lifecycle integration test。
-- SessionService、SessionRepository、Lua 輪轉、5 裝置限制與 revoke 尚未有足夠測試。
-- Backend E2E 使用獨立 PostgreSQL、Redis、migration 與 `.env.e2e`；目前案例覆蓋 Auth lifecycle、邀請接受／拒絕、通知單筆／全部已讀，以及 Project 建立、候選人、addMember、member-added notification detail 與重複加入 409。
-- runner 結束後會移除 E2E containers、network 與暫存 volumes；專案以 `.nvmrc` 與 CI 的 `node-version-file` 固定 Node 24.13，避免 Jest 30 在 Node 22 載入 `@nestjs/schedule` 12 ESM 時失敗。
-- Frontend unit tests 目前覆蓋 signup／login pure form validation、驗證信提示與結果路由／元件、User／Notification／Project Store、Project／WorkspaceInvitation services、Project pin request／optimistic sort、通知副作用 handler、邀請回覆卡、Project add-member／notification detail Dialog，以及共用 Alert／Loading；尚未覆蓋完整真實寄信的瀏覽器流程、Socket lifecycle 或瀏覽器 Cookie 行為。
-- 2026-09-12 以專案本機執行檔執行 `vue-tsc --build`、Vitest、ESLint 與 Vite build：8 個 frontend test files、25 個 tests 全數通過，type-check／lint／production build 亦通過。Playwright CLI 以攔截的本機 API 假資料驗證桌面邀請卡、接受成功、工作區清單更新及 375px 響應式畫面。
-- 2026-09-12 變更 frontend HTTP error handling 後，使用 Node 24.13 執行 `pnpm --filter frontend type-check` 與 `pnpm --filter frontend test:unit --run`：8 個 test files、25 個 tests 全數通過。Vite 顯示既有 `configLoader: 'native'` 未來相容性提醒，與測試結果及本次修改無關。
-- 2026-09-12 手動驗收前端通知流程：單筆已讀、全部已讀、接受工作區邀請、婉拒工作區邀請皆通過；列表狀態與未讀 badge 會即時更新，邀請回覆成功後同步標記該通知為已讀。
-- 尚未有 Playwright Auth flow；瀏覽器層的 signup → login → refresh → logout 仍是待辦。
-- 2026-09-15 以 Node 24.13／pnpm 11.25 執行 `pnpm build`：contracts ESM／CJS、Frontend type-check／Vite production build、Backend Nest build 全部通過。Vite 唯一警告是 main chunk 541.55 kB，超過 500 kB 建議值。
-- 2026-09-15 執行 Frontend Vitest：8 個 test files、26 tests 全部通過；仍顯示 `vitest.config.ts` extensionless import 不相容於未來 `configLoader: native` 的既有提醒。本次未重跑 ESLint 或 Playwright，兩者只保留 2026-09-12 的歷史驗收紀錄。
-- 2026-09-15 執行 `pnpm test:backend:cov`：17 suites、86 tests 通過，Project 2 suites／2 tests skipped；整體 coverage 為 statements 50.09%、branches 56.7%、functions 32.94%、lines 48.86%。Project Service／Repository 幾乎沒有有效行為測試，新增程式碼使整體 coverage 較先前下降。
-- 2026-09-15 執行 `pnpm test:backend:e2e`：3 suites、5 tests 全部通過。當時 runner 套用 7 個 migrations，覆蓋 Auth lifecycle、Workspace Invitation 接受／拒絕，以及 Notification 單筆／全部已讀，完成後移除 containers、network 與 volumes；這筆是歷史紀錄，2026-09-20 已增至 10 migrations／4 suites，目前 11 migrations 結果見下方 2026-09-21 紀錄。
-- 2026-09-16 執行完整 `pnpm build`：contracts、Frontend type-check／Vite build、Backend Nest build 全部通過；Vite 仍只有 main chunk 541.55 kB 警告。補齊所有現有 Controller 的 Swagger metadata 後再次執行 Backend build，結果通過。
-- 2026-09-16 重新執行 Backend unit tests：17 suites、86 tests 通過，Project Service／Controller 2 suites／2 tests skipped；本輪未重跑 coverage、Playwright 或隔離 E2E。
-- 2026-09-16 加入集中式 notification effect／resource sync handler 與 Workspace room lifecycle 後執行 Frontend `vue-tsc --build` 與 Vitest：type-check 通過，9 個 test files／30 tests 全部通過；測試確認 Workspace resource 會刷新 Store、邀請到達時不會提早刷新，以及 Project handler 目前維持無副作用佔位。Workspace View 的 room listener 尚未有 component／real Socket.IO client test。
-- 2026-09-18 完成 Frontend Project overview vertical slice後，以專案本機執行檔執行 `vue-tsc --build`、Vitest、ESLint 與 Vite production build：10 個 test files／32 tests 全部通過，type-check／lint／build 亦通過。新增測試覆蓋 Workspace 快速切換時忽略舊 Project response、Project member request 去重與快取，以及 Project 通知的 read model／成員重新同步。Vite 仍只有 main chunk 超過 500 kB 的既有警告；Codex runtime 的 PATH 指到 pnpm 11.19，因此本次未用該 binary 執行 package scripts，使用者本機與專案仍固定 pnpm 11.25.0。
-- 2026-09-18 Project member candidate／addMember contract 改為 `workspaceMemberId` 後，Backend type-check、ESLint 與完整 unit tests 通過：18 suites passed、1 Controller scaffold suite skipped，89 tests passed、1 skipped；Frontend type-check 亦通過。新增 Service tests 覆蓋 OWNER 候選清單、封存 Workspace 與跨 Workspace membership 拒絕。
-- 2026-09-18 Figma Generator 升至 v12，新增 `Project Member Candidate`、`Project Role Option`、`Project Add Member Dialog` 原生 Component Sets，並建立 Desktop／Mobile 與 Loading／Empty／Error／Processing 畫面；Plugin TypeScript type-check、bundle 與 28 份 Current SVG audit 通過。Figma Desktop runtime／visual check 仍需執行 `Reload` → `Generate All` 後確認。
-- 2026-09-18 完成 Frontend 新增 Project member vertical slice：Workspace OWNER 可從 Project 詳情開啟 responsive Dialog，搜尋 Workspace member、辨識已加入者、選擇 EDITOR／VIEWER 並以 `workspaceMemberId` 送出；成功後強制刷新 Project member cache。Frontend type-check、production build、scoped ESLint 與 12 個 Vitest files／36 tests 通過。
-- 2026-09-19 以目前專案本機執行檔重新驗證 Frontend Vitest：12 個 test files／36 tests 通過。Backend 排除 sandbox 無法 bind HTTP listener 的 `validationException.integration.spec.ts` 後，17 suites／88 tests 通過，另有 1 個 Project Controller scaffold suite skipped；完整 Backend test 的唯一失敗是環境 `listen EPERM`，不應當作業務 assertion 失敗。
-- 2026-09-20 完成 Project member added notification detail vertical slice：Backend 提供以 notification id 與 recipient 驗證的 `GET /project/notificationDetail/:notificationId`；Frontend 通知選單依 `PROJECT_MEMBER_ADDED` 開啟詳細 Dialog，支援 Loading／Error retry／Loaded、角色與加入時間顯示，以及前往 Project。Frontend 13 個 test files／39 tests 通過，type-check、production build、ESLint、Oxlint 與 `git diff --check` 亦通過；瀏覽器驗證確認 Desktop `520 × 544px`、Mobile `358 × 648px` 與當時的 Board query navigation（後於 2026-09-21 改為 ProjectView route）。
-- 2026-09-20 收緊公開識別碼邊界：`MemberCandidate`、候選人 SQL 與前端 fixtures 移除內部 userId，ProjectService 明確投影 `workspaceMemberId`、displayName、avatarUrl、projectRole；新增 Service／Controller 測試防止 Repository 的額外 userId 洩漏至公開 response。Contracts ESM／CJS、Backend build、Frontend type-check／39 tests／production build、Backend 排除無法在 sandbox bind listener 的既有 HTTP integration spec 後 18 suites／91 tests 均通過；完整 Backend suite 的唯一失敗仍是環境 `listen EPERM`。文件規定所有瀏覽器公開 contract 不得包含內部 `User.id`／`userId`。
-- 2026-09-20 新增並實測 Project 測試：Node 24.13 下 Backend 19 suites／114 tests 全部通過；coverage 為 statements 53.55%、branches 60.03%、functions 37.01%、lines 52.75%，其中 ProjectService 為 97.36% statements／90.27% branches。隔離 PostgreSQL／Redis E2E 套用 10 個 migrations 後，4 suites／9 tests 全部通過；新增 Project suite 串起建立 Project、候選人、addMember、member-added notification detail 與重複加入 409，結束後 containers、network 與 volumes 已清除。
-- 2026-09-20 同輪驗證 contracts ESM／CJS、Backend Nest build、Frontend `vue-tsc --build`、13 個 Vitest files／39 tests、Vite production build 與兩端 ESLint 皆通過。Vite main chunk 為 576.34 kB；read-only Oxlint 回報 12 個錯誤（9 個 `vi.fn` 缺明確函式型別、3 個未使用 type import），因此 frontend 完整 lint pipeline 尚未全綠。Frontend coverage 尚未配置，Playwright 仍只有 Vue starter scaffold。
-- 2026-09-21 完成 Project pin vertical slice：`ProjectMember.pinnedAt`、第 11 個 migration、shared request／list contract、Repository／Service／Controller、Frontend service／Store／Workspace UI 均已串接。Backend Project Service／Controller 2 suites／36 tests 通過；Frontend Project service／store 2 files／8 tests 通過，涵蓋 pin request、optimistic `pinnedAt` 更新與排序。Pin endpoint 的 HTTP E2E 尚未補。
-- 2026-09-21 將前端頁面由 `boardView/BoardView.vue` 更名為 `projectView/ProjectView.vue`，route 由 `/board` 改為 `/projects/:projectId`；Workspace overview 與 Project member added notification 導頁均改用 route param。`vue-tsc --build` 通過；Board components 與本機假資料未改。
-- 2026-09-21 重新執行隔離 Backend E2E：4 suites／9 tests 全部通過，並確認包含 `20260921024927_add_project_pinned_feature` 在內的 11 個 migrations 可從空資料庫套用；runner 最後已移除 containers、network 與 volumes。
-- 2026-09-21 確立 Project 為 Board aggregate root，不建立 Board table；新增 Project `version`／`boardRevision`、BoardColumn schema 與四個預設 Columns。其後將 colorKey 統一為 `coral／mint／amber／violet` shared runtime whitelist，新增 data migration、DTO validation／Swagger 與 6 個 AAA tests。contracts build、Backend build、Frontend type-check，以及套用 13 個 migrations 的隔離 E2E 4 suites／9 tests 通過；預設四欄內容／順序的直接 assertion 與 rollback E2E 尚未補。
-- 根目錄新增 `.nvmrc` 固定 Node 24.13.0；CI 改為讀取此檔案，並移除與 `packageManager` 重複且會觸發 pnpm 警告的 `devEngines.packageManager` 設定。
-- 2026-09-08 執行 `pnpm --filter backend exec tsc -p tsconfig.build.json --noEmit` 通過；僅有目前 Node／pnpm 版本與 package 宣告不一致的警告。
-- 2026-09-08 執行 `pnpm --filter frontend type-check` 與根目錄 `pnpm build` 通過；Vite production build 完成，backend Nest build 完成。
-- CI 目前配置後端 E2E 與 unit tests，未配置前端 tests、type-check、lint 或 build；本次未查詢 CI 執行結果。
-- 上述較早的 2026-09-04／09-08／09-11／09-12／09-15／09-16／09-19 結果是歷史紀錄；完整 build／unit／coverage baseline 仍以 2026-09-20 為準，13 migrations 的隔離 E2E、Project／BoardColumn scoped tests 與 Frontend type-check 則以 2026-09-21 紀錄為準。
-- 進度只在實際跑過對應指令後標記完成，不以「已有 spec 檔」代替通過結果。
+| 領域             | 狀態        | 已完成                                                                                                                                                                                                                                                                                                                      | 未完成                                                                                                                                                                                                                                                                   |
+| ---------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Auth（LOCAL）    | ✅          | 註冊、登入、登出、驗證信、重寄冷卻、未驗證登入限制、登入與註冊 rate limit（2026-11-19，[規格](features/rate-limit.md)：login 三個維度只算失敗、signup 以 IP 計數，Redis Lua 原子檢查，前端倒數）                                                                                                                            | Google OAuth、修改 Email；開發環境以 `devAutoVerifyEmail` 跳過驗證信                                                                                                                                                                                           |
+| 忘記密碼 | ✅ 第一版完成 | 單一 API instance 的申請、寄重設信、重設密碼、全裝置撤銷與變更通知已完成。使用者已收到實際重設信並驗證重設頁。申請限流、去重與寄信重試、登入／輪轉／新連結啟用與重設交錯、故障恢復及通知失敗 E2E 均通過，已量測不同帳號資格的回應時間。[忘記密碼驗收](features/forgot-password.md#6-驗收案例) | — |
+| Session          | ✅ 核心     | HttpOnly Cookie、Redis SHA-256 hash、15 分鐘輪轉、20 秒 Grace、5 裝置上限、logout 撤銷本次 Session 與其 Previous Grace（2026-11-06）                                                                                                                                                                                        | 以 Grace Cookie 登出時無法撤銷 Current；idle timeout                                                                                                                                                                                                                     |
+| Workspace        | 🔄          | 建立、列表、切換、成員清單（含頭像）                                                                                                                                                                                                                                                                                        | 修改、封存、成員角色調整、移除、離開                                                                                                                                                                                                                                     |
+| Workspace 邀請   | 🔄          | 發送、詳情、接受、拒絕、每分鐘過期排程、PENDING 唯一性（部分唯一索引，並行發送 E2E 驗收）                                                                                                                                                                                                                                   | Owner 取消邀請                                                                                                                                                                                                                                                           |
+| 通知             | 🔄          | 列表、未讀數、單筆／全部已讀、Socket 即時推送                                                                                                                                                                                                                                                                               | cursor／filters（目前只回最新 20 筆）、重連後補抓、跨分頁同步                                                                                                                                                                                                            |
+| Project          | 🔄          | 建立、列表、置頂、成員清單、候選人、新增成員、成員加入通知（成員與候選人含頭像）                                                                                                                                                                                                                                            | 詳情、編輯、封存、角色調整、移除成員                                                                                                                                                                                                                                     |
+| Board            | 🔄          | 欄位讀取（2026-10-30 補上讀取權限）、新增欄位、Card 新增／編輯／封存（階段 A）、類別、拖曳卡片並存檔（階段 B，2026-11-06：`moveCard` API、把手拖曳、「移動至…」）、多人即時同步（階段 C，2026-11-09：project room、6 種事件廣播、前端佇列與漏號重新載入、對話框衝突、斷線提示）、欄位拖曳與卡片拖曳鎖（階段 D，2026-11-16） | B-2 手機長按未實機測試；其餘見 [Board 規格](features/board.md) §9                                                                                                                                                                                                        |
+| 頭像             | 🔄 本機完成 | 步驟 0–10：上傳、裁切、錯誤處理、刪除、次數限制、背景 Worker 產生 sm／lg、成員清單顯示                                                                                                                                                                                                                                      | 步驟 11 GCP Cloud Storage（2026-11-03 規格已確認，見 [頭像規格](features/avatar.md) §0.4；11-1～11-3 完成（2026-11-26，本機以 gcloud ADC 模擬 `kanban-dev`），11-4 的 prod bucket 與 `kanban-app` 已建立（2026-11-27），Cloudflare Worker 等網域與 HTTPS）、步驟 12 部署 |
+| Logging          | ✅ 開發環境 | API 與 worker 共用 pino、`event` 欄位、`requestId`、5xx 由 Filter 統一記錄、Worker job 記錄、本機 Seq（[Logging 規格](architecture/logging.md)）                                                                                                                                                                            | 正式環境的 Seq；上線前待辦見該文件 §9.1                                                                                                                                                                                                                                  |
+| Config Namespace | ✅          | 2026-11-03：8 個 namespace（`src/config/namespaces/`）、`getValidatedEnv()`、`ConfigService<AppConfig, true>` 點路徑讀值；19 個使用端與 7 個 spec 已遷移（含 `socket.service.ts`），新增 `namespaces.spec.ts`                                                                                                               | `gcs` namespace 於頭像 GCS 步驟 11-2 新增                                                                                                                                                                                                                                |
+| Socket.IO        | 🔄          | Session Cookie handshake、user／family／workspace／project room、通知與成員異動推送、重連後重新加入 Workspace room 並重新載入成員、快速切換 Workspace 競速、輪轉後登出斷開同一 family 的 Socket（2026-11-06）                                                                                                               | 成員移除後清理 room；7.2 真實 client 驗證與握手競態；多 instance 需 Redis adapter                                                                                                                                                                                        |
+| 部署與 CI/CD | 🔄 MVP | Docker 化、CI 測試 `dev`／`feature/*`、CD 於 `main` 推 GHCR 並部署到 GCP VM、`IMAGE_TAG` 版本。2026-12-04 第一階段 P1-1～P1-5 已完成：新 VM、靜態 IP、SSH、Docker、正式環境設定和 GitHub Secrets（[部署計畫](operations/deployment.md) §0.1） | P1-6～P1-8 合併、部署與驗收；第二階段網域、HTTPS 與頭像 Worker；CI 未跑前端測試 |
+| API 測試         | ✅          | Bruno collection 移入 repo（`bruno/`），涵蓋全部 API 與頭像錯誤案例                                                                                                                                                                                                                                                         | —                                                                                                                                                                                                                                                                        |
 
 ## 下一步
 
-1. 補 Project pin endpoint-specific Swagger metadata 與 HTTP E2E，驗證 pin → list 排序、unpin、validation、非成員與封存狀態。
-2. 補 CreateProject 預設四欄內容／順序與 rollback E2E，再完成 Board snapshot；GET /board/:projectId 已讀 DB，需優先補授權，Card 與拖曳仍未持久化。
-3. 建立 Card／Category／Label schema 與 Column／Card commands，改用 `projectId` contract 與 `project:{projectId}` room。
-4. 補 Project 未登入／非 OWNER／跨 Workspace／他人通知存取 E2E、transaction rollback 與重複加入真實併行測試。
-5. 補 expiration job unit test 與真實資料庫過期批次更新測試。
-6. 完成邀請取消；補 PENDING 邀請的資料庫唯一性、錯誤授權 E2E 與併發衝突處理。
-7. 補 Notification 列表 query filters，以及通知收件匣隔離／transaction rollback E2E；已讀 E2E 已完成。
-8. 補 Socket.IO handshake 的 Session rotation／過期策略、`connect_error` 處理與 Origin／連線 lifecycle 測試。
-9. 補 Workspace room 的 reconnect rejoin、快速切換競速、membership 移除後清理與真實 client integration tests。
-10. 補通知 Socket.IO 的 reconnect／漏收 HTTP resync、跨分頁同步與真實 client integration tests。
+1. **Rate limit 收尾**：R-1～R-7 已完成（[規格](features/rate-limit.md) §10）。第一階段使用 `TRUST_PROXY_HOPS=1`，部署後確認 log 的 `ip` 為使用者 IP。接上 Cloudflare 後依 [部署計畫](operations/deployment.md) 調整並重新驗證。
+2. **頭像上線**：GCP Cloud Storage 的 11-1～11-3 已完成，11-4 的 prod bucket 與 `kanban-app` 已建立。第一階段在 VM 上驗收 GCS 讀寫，Cloudflare Worker 留到網域與 HTTPS 就緒後設定。[頭像規格](features/avatar.md) §0.4.5
+3. **重建正式環境**：[部署計畫 §0.1](operations/deployment.md) 的 P1-1～P1-5 已完成。接續 P1-6 合併 `feature/mac` → `dev`、P1-7 合併 `dev` → `main` 觸發 CD、P1-8 以靜態 IP 驗收。第二階段接上 `nagareboard.com`、HTTPS 與頭像 Worker。`restart: unless-stopped` 已加入，logging §9.1 的上線前待辦仍在。
 
-## 已知限制
+## 已知缺口
 
-- 邀請前置查詢與過期更新位於新增 transaction 外；並行發送可能產生重複 PENDING 邀請，詳見[邀請與通知](workspace-invitation-notification.md)。
-- `waitForCompletion` 只避免單一 Nest instance 的排程重疊；多 instance 部署仍可能同時掃描，雖然條件式 `updateMany` 是冪等的。
-- Logout 只撤銷本次 token，尚未完整撤銷 Current／Grace family。
-- User／Workspace／Notification Store reset 尚未阻止舊 in-flight response 回寫。
-- Notification HTTP 尚未接 cursor／filters，預設只回最新 20 筆；過期但未讀通知仍計入未讀數。
-- Notification 列表只回傳 type、resource pointer 與 read state；Workspace invitation detail API 已由 Controller 提供，前端點擊邀請通知時先標記已讀，再取得邀請狀態。Socket.IO 已提供第一版 `notification:created` 推送，但重連後重新同步、事件遺失補償與跨分頁同步仍未完成。
-- Workspace View 已透過 `workspace:into`／`workspace:leave` 管理目前 Workspace room，後端加入前會驗證 membership 與 archivedAt；目前尚未處理 Socket reconnect 後 rejoin、快速切換造成的非同步 room 競速，以及成員被移除後既有 Socket 的 room 清理。`workspace:memberChanged` 只傳 Workspace ID，前端收到後重新呼叫成員清單 API。
-- Project create／list／member list／addMember／pin 已有 HTTP route 並完成第一版 Workspace overview 串接；create 仍只回 `null`，因此前端建立後重新取得 list 並選取第一筆。建立時後端已寫入四個 BoardColumns；前端已呼叫 GET /board/:projectId，但仍缺完整 snapshot，Card 尚無資料，拖曳順序僅保存在本機。置頂成功後前端以本機時間 optimistic 更新，重新載入時才以 Server 時間校正。
-- Project member candidate read model 與 Frontend Dialog 已改以 `workspaceMemberId` 銜接 addMember command，shared `AssignableProjectRole` 與 runtime DTO 都只允許 EDITOR／VIEWER；Service／Controller／Frontend component／service tests 與第一版隔離 E2E 已補。Project E2E 的四個案例會沿用前一個案例建立的 `projectId`／candidate，仍應重構為自給自足的情境，並補負向授權、rollback 與真實併行驗收。
-- `20260915080141_add_project_member_id` 只適用當時沒有 ProjectMember rows 的建置流程。本專案沒有需保留的舊版資料，環境已清除重建，且目前 13 個 migrations 已由隔離 E2E 從空資料庫驗證；因此不再把 legacy upgrade 視為 blocker。若未來新增保留舊資料的部署來源，必須另建 forward-only migration。
+### 正確性與併發
+
+- 沒有 Socket.IO Redis adapter：多 instance 時 `socket.to(room)`／`io.to(room)` 只送到同一台的連線（所有 board 事件與拖曳提示）；拖曳鎖本身存在 Redis，多 instance 仍互斥。部署多台前加 `@socket.io/redis-adapter`。
+- 前端 User／Workspace／Notification store reset 後，尚未阻止舊的 in-flight response 回寫。
+- 過期但未讀的通知仍計入未讀數。
+- Project 成員清單無權限時回一般 `NotFoundException`（404 / 4000），不是 `ResourceNotFound`（3001），且未檢查 Workspace 封存。
+- Project 建立 API 回傳 `null`，前端建立後要重新取得列表。
+
+### 驗證信
+
+- 入列成功不等於已寄出；沒有寄送狀態 API 或推播，畫面使用「申請已受理、請查看信箱」。
+- API 不提供驗證期限；畫面引用信件中的期限。
+- 登入回 403 / 2005 時沒有剩餘冷卻秒數，提交後以 429 校正。
+- `EMAIL_TRANSPORT` 目前沒有作用，開發用的 console 寄信模式尚未實作。
+- 驗證信 job 尚未設定 `removeOnComplete`／`removeOnFail`，完成的驗證信 job 會留在 Redis。
+
+### 測試
+
+- 尚未有 Playwright 的產品流程測試（目前只有 scaffold）。
+- Session repository、Lua 輪轉、裝置上限與 revoke 的測試不足。
+- Project create／addMember／pin 的未登入、非 OWNER、跨 Workspace、rollback 與真實併發 E2E 尚未補齊。
+- E2E 直接打無前綴路徑（global prefix 只在 `main.ts` 設定，未進 `configureApp`），與正式環境路由不一致。
+
+### API 文件
+
+- Swagger metadata 不完整：Auth 驗證 handler、Project members／notification detail／pin、Board handlers 缺 endpoint-specific metadata；驗證／重寄的錯誤 data schema、signup 的 201 / 2007 分支尚未列出；共用 FieldError／response schema 尚未完成。以 [HTTP API](reference/http-api.md)、contracts 與程式碼共同核對。
+
+### 安全
+
+逐項清單見 [安全檢查清單](guides/security-checklist.md)；尚未勾選的項目即為目前缺口。
+
+## 最近一次驗證
+
+| 日期       | 範圍                                                                                                                                                                                                                                                         | 結果                                                                                                                                                                                                                                                                                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-04 | 忘記密碼前端（Windows）與使用者實測 | 使用者確認實際收得到重設信，並回報重設頁實測可用。忘記密碼頁交付時 29 個相關測試通過，重設頁交付時 12 個相關測試通過。兩次 Vue 型別檢查、ESLint 與 production build 通過。Chrome 以 mock API 驗證桌面／手機、申請受理、限流倒數、連結失效、重設成功與 503 重試。 |
+| 2026-12-04 | 忘記密碼後端驗收（Windows，隔離 PostgreSQL／Redis、SMTP mock） | 後端 E2E 7 個 suites、81 個案例通過，含 Auth 28 個與 Socket 20 個。後端單元測試 602 個通過、2 個略過，`tsc --noEmit` 通過。逐項驗收涵蓋限流與去重、寄信重試、連結到期、新舊連結交錯、同 token 並行重設、登入與鎖逾時、Session 與 Socket 撤銷、故障恢復及通知失敗。[驗收結果](features/forgot-password.md#6-驗收案例) |
+| 2026-12-04 | 忘記密碼申請回應時間（本機隔離 API） | 兩輪各量測每組 120 筆，五組都回相同的 `202`。四種帳號資格的中位數第一輪為 3.007–3.064 ms、第二輪為 3.202–3.349 ms。Email 冷卻兩輪的中位數分別為 2.110 ms 和 2.348 ms。[分組結果](features/forgot-password.md#申請回應時間實測) |
+| 2026-11-06 | Backend socket／session／auth unit tests、ESLint、`tsc --noEmit`（7.2）                                                                                                                                                                                      | 7 suites、76 tests 通過；revoke Lua 以暫時 spec 對本機 Redis 驗證 3 個情境通過（spec 未保留）                                                                                                                                                                                                                                          |
+| 2026-11-06 | Backend `jest src/modules/socket`、ESLint、`tsc --noEmit`（快速切換競速）                                                                                                                                                                                    | 7 tests 通過；修改前的程式跑同一份 spec 為 5 failed／2 passed；ESLint、`tsc` 通過                                                                                                                                                                                                                                                      |
+| 2026-11-12 | Board service 拆分（純搬移）：board unit tests、ESLint、`tsc`、啟動 Nest、Bruno                                                                                                                                                                              | `BoardService`（根目錄）與 `column/`、`card/`、`category/` 三個子資料夾的 service（DTO 留在 `dto/`）；同樣 79 個測試標題、161 tests 通過；9 個方法逐字相同、2 個只差呼叫 `cardCategoryService`；Bruno 35 個請求／56 tests 通過                                                                                                         |
+| 2026-11-20 | `withLock` 與邀請過期排程（Windows）：backend unit tests、E2E（CI 步驟）、ESLint、`tsc`                                                                                                                                                                      | 534 tests 通過、3 skipped（新增 `redisLock.service.spec` 8、`workspaceInvitation.job.spec` 6）；故意改壞兩處（`release` 錯誤未接住、只在成功時釋放）分別 2、5 個測試失敗；E2E 7 suites／55 tests 通過（新增真 Redis `withLock` 4：5 個同時呼叫只有 1 個執行且最多 1 個同時在跑、完成與丟錯後鎖被刪除、超過 TTL 不刪別人的鎖並記 warn） |
+| 2026-11-26 | 邀請 PENDING 唯一性（Windows）：backend unit tests、E2E（隔離 PostgreSQL／Redis）、ESLint、`tsc`、migration 清理                                                                                                                                             | 592 tests 通過、3 skipped；E2E 7 suites／56 tests 通過（新增同時送出 10 個相同邀請：1 個 201、9 個 409，DB 1 筆 PENDING、1 則通知）；移除索引後該測試出現兩個 201；migration 在預先放入 3 筆重複 PENDING 的 DB 上只保留最新一筆、其餘 CANCELED，其他資料不變；`migrate diff` 與 schema 無差異                                          |
+| 2026-11-19 | CI 修正：`rateLimit.e2e` 同時送出 20 個請求在 Linux CI 出現 `ECONNRESET`（app 只 `init()`，supertest 由第一個請求 `listen(0)` 並在結束時關閉 server）；`rateLimit`、`auth` E2E 改為 `app.listen(0)`；`email-verification.spec.ts` mock 圖檔修正 Windows 失敗 | 本機以 CI 步驟跑 backend E2E 連續 3 次皆 7 suites／51 tests 通過；Node 小程式重現同時 200 個請求時原寫法 104 個 `ECONNRESET`、修正後全部成功；CI 單元測試 520 通過；前端 `email-verification.spec.ts` 14 tests 通過                                                                                                                    |
+| 2026-11-19 | Rate limit 前端 R-6（Windows）：Vitest、`vue-tsc`、ESLint、Chrome                                                                                                                                                                                            | 217 tests 通過（失敗為既有 `email-verification.spec.ts`；新 spec 以 `vi.mock` 圖檔避開同一問題）；Chrome 以開發後端連續登入失敗 5 次後，第 6 次顯示倒數並停用送出、無對話框，Redis IP 計數停在 5                                                                                                                                       |
+| 2026-11-19 | Rate limit 後端 R-3～R-5（Windows）：backend unit tests、E2E（隔離 PostgreSQL／Redis）、ESLint、`tsc`；3 支 Lua 以臨時 Redis 直接驗證                                                                                                                        | 520 tests 通過、3 skipped；E2E 7 suites／51 tests 通過（新增 `rateLimit.e2e.spec.ts` 11：門檻、退回、403 退回、IP／email 維度、20 個同時送出只有 3 個進到比對密碼、signup、trust proxy 0 與 1、退回時 key 已過期）；ESLint 剩既有 `withLock` 3 個錯誤                                                                                  |
+| 2026-11-16 | Board D-4 卡片拖曳鎖前端（Windows）：Vitest、`vue-tsc`、ESLint、Chrome 兩個分頁                                                                                                                                                                              | 197 tests 通過（失敗為既有 `email-verification.spec.ts`）；Chrome 驗證提示與停用、結束解除、開始 → 移動 → 結束順序、`locked` 恢復原位不存檔、斷線釋放                                                                                                                                                                                  |
+| 2026-11-16 | Board D-3 卡片拖曳鎖後端（Windows）：backend unit tests、E2E（隔離 PostgreSQL／Redis）、ESLint、`tsc`                                                                                                                                                        | 496 tests 通過、3 skipped；E2E 6 suites／40 tests 通過（新增 `RedisLockService` 9、Socket 拖曳鎖 4）；故意改壞四處各有測試失敗                                                                                                                                                                                                         |
+| 2026-11-12 | Board D-2 欄位拖曳前端（Windows）：Vitest、`vue-tsc`、ESLint、Chrome 兩個分頁                                                                                                                                                                                | 179 tests 通過（失敗為既有 `email-verification.spec.ts`）；Chrome 驗證同步、重新整理保留、重新編號、409 重新載入                                                                                                                                                                                                                       |
+| 2026-11-12 | Board D-1 `moveColumn` 後端（Windows）：board unit tests、ESLint、`tsc`、Bruno、開發 DB                                                                                                                                                                      | 161 tests 通過、1 skipped（新增 35）；Bruno 35 個請求／56 tests 通過；重新編號 SQL 於 transaction 內驗證後 rollback                                                                                                                                                                                                                    |
+| 2026-11-09 | Backend E2E（Windows，隔離 PostgreSQL／Redis）                                                                                                                                                                                                               | 5 suites／27 tests 通過；新增 Socket 真實 client 14 tests；故意改壞兩處時對應 3 個測試失敗                                                                                                                                                                                                                                             |
+| 2026-11-09 | Board C-3 前端（Windows）：Vitest、`type-check`、ESLint、Chrome 兩個分頁                                                                                                                                                                                     | 28 files 通過、169 tests 通過（失敗為既有 `email-verification.spec.ts`）；Chrome 驗證即時更新、斷線背景重新載入、拖曳一致、斷線提示、對話框 Q7 三種情況                                                                                                                                                                                |
+| 2026-11-07 | Board C-2 後端：board unit tests、ESLint、`tsc`、Chrome                                                                                                                                                                                                      | 126 tests 通過、1 skipped；看板頁收到 `board:cardUpdated`（revision 16、17）                                                                                                                                                                                                                                                           |
+| 2026-11-06 | Socket 重連（Windows）                                                                                                                                                                                                                                       | `socket.spec.ts` 10 tests 通過；前端全部 28 files 中 27 通過、139 tests 通過（失敗為既有 `email-verification.spec.ts`）；手動重啟後端，重連後 polling POST 送出 `workspace:into`、重新呼叫成員 API                                                                                                                                     |
+| 2026-11-06 | Frontend Vitest、`type-check`、ESLint（Windows，B-2 完成後）                                                                                                                                                                                                 | 27 files 中 26 通過、129 tests 通過；失敗的是既有 Windows 問題 `email-verification.spec.ts`；`type-check` 與 ESLint 通過                                                                                                                                                                                                               |
+| 2026-11-06 | Chrome 實際操作 B-2（seed「行銷活動」專案）                                                                                                                                                                                                                  | 跨欄、空欄、同欄、「移動至…」畫面與 DB 一致；409 重新載入；VIEWER 無把手；651px 高視窗對話框在畫面內                                                                                                                                                                                                                                   |
+| 2026-11-06 | Backend `pnpm test -- src/modules/board`、`tsc --noEmit`、board ESLint（Windows，B-1 完成後）                                                                                                                                                                | 7 suites 通過、1 skipped；116 tests 通過、1 skipped；`tsc` 與 ESLint 通過                                                                                                                                                                                                                                                              |
+| 2026-11-06 | Bruno CLI：Auth/Login、Workspaces、Project、Board                                                                                                                                                                                                            | 30 個請求、42 個測試全部通過（含 MoveCard 15–18）                                                                                                                                                                                                                                                                                      |
+| 2026-11-03 | Backend `pnpm test`（Mac，Config Namespace 遷移後）                                                                                                                                                                                                          | 34 suites／352 tests 通過，3 skipped                                                                                                                                                                                                                                                                                                   |
+| 2026-11-03 | Backend `tsc --noEmit`、ESLint                                                                                                                                                                                                                               | `tsc` 通過；ESLint 剩 3 個既有錯誤（`common/utils/index.ts:109`）                                                                                                                                                                                                                                                                      |
+| 2026-11-03 | `nest build` 後啟動 API 與 worker                                                                                                                                                                                                                            | 兩個 process 皆正常啟動                                                                                                                                                                                                                                                                                                                |
+| 2026-10-28 | Backend `pnpm test`（Windows）                                                                                                                                                                                                                               | 29 suites／294 tests 通過，4 skipped                                                                                                                                                                                                                                                                                                   |
+| 2026-10-28 | Backend `tsc --noEmit`                                                                                                                                                                                                                                       | 通過；ESLint 剩 5 個既有錯誤（`board.controller.ts`、`common/utils`）                                                                                                                                                                                                                                                                  |
+| 2026-10-24 | Frontend Vitest                                                                                                                                                                                                                                              | 20 files 中 19 通過、77 tests 通過；`email-verification.spec.ts` 為上述既有 Windows 問題                                                                                                                                                                                                                                               |
+| 2026-10-30 | Board service 單元測試                                                                                                                                                                                                                                       | 3 tests 通過                                                                                                                                                                                                                                                                                                                           |
+
+Backend E2E（`pnpm test:backend:e2e`）2026-11-09 重跑：5 suites／27 tests 通過（含新的 `socket.e2e.spec.ts`）。
 
 ## 更新方式
 
-每個里程碑完成後：
-
-1. 更新狀態與仍存在的限制。
-2. 寫下驗收指令、日期與結果。
-3. 失敗或 skipped 的測試不能記為完成。
+1. 一個功能步驟完成並實際驗證後，更新「功能狀態」與該功能文件的步驟表。
+2. 「最近一次驗證」只記錄實際跑過的指令；失敗或 skipped 不能記為完成。
+3. 缺口修好時從「已知缺口」刪除，不保留已完成項目。
 4. 規格與程式有差異時，先指出差異，再決定修改哪一側。

@@ -73,9 +73,11 @@ enum AvatarVariantStatus {
 }
 
 generator client {
-  provider     = "prisma-client"
-  output       = "../src/generated/prisma"
-  moduleFormat = "cjs"
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  moduleFormat    = "cjs"
+  // WorkspaceInvitation 的「同一組只能有一筆 PENDING」需要部分唯一索引（@@unique 的 where）。
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
@@ -115,6 +117,7 @@ model User {
   createdProjects          Project[]             @relation("ProjectCreatedBy")
   projectMemberships       ProjectMember[]
   avatar                   Avatar?
+  createdCards             Card[]                @relation("CardCreatedBy")
 
   @@map("users")
 }
@@ -267,6 +270,8 @@ model WorkspaceInvitation {
   @@index([workspaceId, status, createdAt(sort: Desc)])
   // 未來批次處理過期邀請時使用。
   @@index([expiresAt])
+  // 同一工作區對同一使用者最多只有一筆 PENDING；擋住並行建立邀請時兩邊都通過預檢的情況。
+  @@unique([workspaceId, inviteeUserId], where: raw("status = 'PENDING'"))
   @@map("workspace_invitations")
 }
 
@@ -285,10 +290,11 @@ model Project {
   // Column／Card domain mutation 的連續序號。
   boardRevision BigInt        @default(0) @map("board_revision")
 
-  workspace    Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
-  createdBy    User            @relation("ProjectCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  members      ProjectMember[]
-  boardColumns BoardColumn[]
+  workspace      Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  createdBy      User            @relation("ProjectCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  members        ProjectMember[]
+  boardColumns   BoardColumn[]
+  cardCategories CardCategory[]
 
   @@index([workspaceId, archivedAt, updatedAt(sort: Desc)])
   @@index([workspaceId, status, archivedAt])
@@ -326,7 +332,48 @@ model BoardColumn {
   updatedAt  DateTime  @updatedAt @map("updated_at")
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  cards   Card[]
 
   @@index([projectId, archivedAt, position, id])
   @@map("board_columns")
+}
+
+model Card {
+  id          String    @id @default(uuid()) @db.Uuid
+  columnId    String    @map("column_id") @db.Uuid
+  title       String    @db.VarChar(200)
+  description String?   @db.Text
+  position    Int
+  // 編輯內容時 +1；移動卡片不改變（Board 規格 §5.3）。
+  version     Int       @default(1)
+  createdById String    @map("created_by_id") @db.Uuid
+  archivedAt  DateTime? @map("archived_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  column     BoardColumn   @relation(fields: [columnId], references: [id], onDelete: Cascade)
+  createdBy  User          @relation("CardCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  category   CardCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  categoryId String?       @map("category_id") @db.Uuid
+
+  @@index([columnId, archivedAt, position, id])
+  @@index([createdById])
+  @@index([categoryId])
+  @@map("cards")
+}
+
+model CardCategory {
+  id             String   @id @default(uuid()) @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  name           String   @db.VarChar(20)
+  normalizedName String   @map("normalized_name") @db.VarChar(20)
+  colorKey       String   @map("color_key") @db.VarChar(30)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  cards   Card[]
+
+  @@unique([projectId, normalizedName])
+  @@map("card_categories")
 }

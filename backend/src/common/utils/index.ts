@@ -1,19 +1,21 @@
-import { Env } from '@/config/env';
+import type { AppConfig } from '@/config';
 import bcrypt from 'bcrypt';
 import { ConfigService } from '@nestjs/config';
 import type { FieldErrors } from '@kanban/contracts/api';
 import type { ValidationError } from 'class-validator';
+import type { Request } from 'express';
+
 /**
  * 對密碼進行加鹽hash處理。
  * @param {string} password - 需要hash處理的純文字密碼。
- * @param {ConfigService<Env>} configService - 用來取得 bcrypt salt rounds 的設定服務。
+ * @param {ConfigService<AppConfig, true>} configService - 用來取得 bcrypt salt rounds 的設定服務。
  * @returns {Promise<string>} hash過的密碼字串。
  */
 export const saltPassword = async (
   password: string,
-  configService: ConfigService<Env>,
+  configService: ConfigService<AppConfig, true>,
 ): Promise<string> => {
-  const saltRounds: number = configService.getOrThrow('SALT_ROUNDS', {
+  const saltRounds: number = configService.get('auth.saltRounds', {
     infer: true,
   });
   const bcryptPassword = await bcrypt.hash(password, saltRounds);
@@ -105,5 +107,10 @@ export const formatValidationErrors = (
   return result;
 };
 
-/** 鎖 */
-export const withLock = (lockKey: string, redis: any, callback: any) => {};
+/** 取得 trust proxy 處理後的 client IP；拿不到時丟錯，避免限流以 undefined 計數。 */
+export const getClientIp = (req: Request): string => {
+  if (!req.ip) {
+    throw new Error('客戶端IP無效');
+  }
+  return req.ip;
+};

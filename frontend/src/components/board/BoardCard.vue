@@ -1,20 +1,34 @@
 <template>
-  <div class="p-4 bg-white rounded-xl flex flex-col gap-3">
-    <Clip
-      :content="card.category.name"
-      :background-class="cardCategoryColorMap[card.category.colorKey].backgroundClass"
-      :text-class="cardCategoryColorMap[card.category.colorKey].textClass"
+  <div class="board-card">
+    <CategoryChip
+      v-if="category"
+      :name="category.name"
+      :color-key="category.colorKey"
+      data-testid="card-category"
     />
-    <p class="font-bold text-content-primary">{{ card.title }}</p>
-    <span class="text-content-secondary text-sm">{{ card.labels.join(', ') }}</span>
+    <p class="board-card__title">{{ card.title }}</p>
   </div>
 </template>
-<script setup lang="ts">
-import Clip from '@/components/shared/Clip/Clip.vue';
-import { cardCategoryColorMap } from '@/constants/cardCategoryColors';
-import type { BoardCardData } from '@/types/board';
 
+<script setup lang="ts">
+import type { BoardCardSnapshot, CardCategorySnapshot } from '@kanban/contracts/board';
+import CategoryChip from './CategoryChip.vue';
+
+// The parent resolves card.categoryId against BoardSnapshot.categories (Board spec Q10).
 defineProps<{
-  card: BoardCardData;
+  card: BoardCardSnapshot;
+  category?: CardCategorySnapshot | null;
 }>();
 </script>
+
+<style scoped>
+@reference '../../styles/index.css';
+
+.board-card {
+  @apply flex flex-col gap-2 rounded-xl bg-white p-4;
+}
+
+.board-card__title {
+  @apply font-bold text-content-primary;
+}
+</style>

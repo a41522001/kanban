@@ -5,7 +5,7 @@ const FONT_MEDIUM = { family: 'Noto Sans TC', style: 'Medium' } as FontName;
 const FONT_BOLD = { family: 'Noto Sans TC', style: 'Bold' } as FontName;
 let resolvedFonts = { regular: FONT, medium: FONT_MEDIUM, bold: FONT_BOLD };
 
-type GeneratorAction = 'all' | 'foundations' | 'components' | 'screens' | 'email-verification';
+type GeneratorAction = 'all' | 'foundations' | 'components' | 'screens' | 'email-verification' | 'password-recovery' | 'avatar-settings' | 'board-phase-a' | 'board-phase-a-plus';
 type Direction = 'HORIZONTAL' | 'VERTICAL';
 type ColorMap = Record<string, string>;
 type NotificationViewport = 'Desktop' | 'Mobile';
@@ -48,6 +48,7 @@ const colors: ColorMap = {
   'text/tertiary': '#8B95A8',
   'text/on-dark': '#F7F8FA',
   'text/on-dark-muted': '#BFC7D7',
+  'text/on-coral': '#172033',
   'border/default': '#D7DCE5',
   'border/strong': '#CDD3DE',
   'action/primary': '#DF6E51',
@@ -1848,10 +1849,14 @@ async function buildComponents(replace = true): Promise<FrameNode> {
   root.appendChild(buttonRow);
   componentSets.Button = componentSet('Button', ['Primary', 'Secondary', 'Outline', 'Ghost', 'Danger'].map(buttonVariant), buttonRow);
   createEmailVerificationComponents(root);
+  createAvatarSettingsComponents(root);
+  createBoardPhaseAComponents(root);
+  createBoardPhaseAPlusComponents(root);
 
   const inputRow = auto('Input', 'HORIZONTAL', { gap: 24 });
   root.appendChild(inputRow);
   componentSets.Input = componentSet('Input', ['Default', 'Focused', 'Filled', 'Error'].map(inputVariant), inputRow);
+  createPasswordRecoveryComponents(root);
 
   const avatarRow = auto('Avatar', 'HORIZONTAL', { gap: 24 });
   root.appendChild(avatarRow);
@@ -2554,6 +2559,359 @@ async function generateEmailVerificationOnly(): Promise<FrameNode> {
   const signupIndex = screensRoot.children.findIndex((child) => child.name === 'Section / Auth / Signup');
   screensRoot.insertChild(signupIndex < 0 ? screensRoot.children.length : signupIndex + 1, emailVerificationSection());
   return screensRoot;
+}
+
+type RecoveryState = 'Request' | 'Accepted' | 'Rate limited' | 'Reset' | 'Invalid link' | 'Success';
+type RecoveryViewport = 'Desktop' | 'Mobile';
+
+const recoverySectionName = 'Auth / Password Recovery';
+const recoveryScreensTag = 'password-recovery-screens';
+const recoveryComponentsTag = 'password-recovery-components';
+const recoveryBrandName = 'Password Recovery Brand';
+const recoveryStatusName = 'Password Recovery Status';
+const recoveryIconPaths = {
+  Mail: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="m3.5 7 8.5 6 8.5-6"/>',
+  Lock: '<path d="M8 10V7a4 4 0 0 1 8 0v3"/><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M12 14.5v2"/>',
+  Clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5l3 1.5"/>',
+  Warning: '<path d="M10.3 4.5a2 2 0 0 1 3.4 0l7.6 13a2 2 0 0 1-1.7 3H4.4a2 2 0 0 1-1.7-3z"/><path d="M12 9v4m0 3.5h.01"/>',
+  Check: '<path d="m5 12 4 4L19 6"/>',
+} as const;
+
+const recoveryStates = {
+  Request: { title: '忘記密碼', status: 'Mail' },
+  Accepted: { title: '申請已受理', status: 'Accepted' },
+  'Rate limited': { title: '忘記密碼', status: 'Mail' },
+  Reset: { title: '設定新密碼', status: 'Lock' },
+  'Invalid link': { title: '此重設連結已無法使用', status: 'Warning' },
+  Success: { title: '密碼已重設', status: 'Check' },
+} as const;
+
+const recoveryResults = {
+  Accepted: { copy: '若此信箱符合重設條件，我們會寄送重設連結。\n請查看收件匣與垃圾郵件。', action: '返回登入', secondary: '修改電子郵件' },
+  'Invalid link': { copy: '連結可能已過期、使用過，或已被新的連結取代。', action: '重新申請重設連結', secondary: '返回登入' },
+  Success: { copy: '請使用新密碼重新登入。', action: '前往登入', secondary: null },
+} as const;
+
+function recoveryIcon(name: keyof typeof recoveryIconPaths, size: number, color: string): FrameNode {
+  return icon(`${name} icon`, `<g stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${recoveryIconPaths[name]}</g>`, size, color);
+}
+
+function recoveryRectangle(name: string, width: number, height: number, fill: string, radius: number): RectangleNode {
+  const rect = figma.createRectangle();
+  rect.name = name;
+  rect.resize(width, height);
+  rect.cornerRadius = radius;
+  applyFill(rect, fill);
+  return rect;
+}
+
+function recoveryLogo(dark: boolean): FrameNode {
+  const logo = auto('Flowboard logo', 'HORIZONTAL', { gap: 6 });
+  logo.counterAxisAlignItems = 'MAX';
+  logo.appendChild(recoveryRectangle('Coral mark', 18, 25, 'action/primary', 4));
+  logo.appendChild(recoveryRectangle('Mint mark', 18, 17, 'flow/active', 4));
+  const wordmark = auto('Wordmark', 'HORIZONTAL', { padding: [0, 0, 0, 8] });
+  wordmark.appendChild(text('Flowboard', 'Flowboard', 'Heading / H2', dark ? 'text/on-dark' : 'text/primary'));
+  logo.appendChild(wordmark);
+  return logo;
+}
+
+function recoveryBrandComponent(): ComponentNode {
+  const brand = figma.createComponent();
+  brand.name = recoveryBrandName;
+  brand.description = 'Desktop brand panel for account recovery. Illustration uses editable rectangles and icon vectors.';
+  brand.layoutMode = 'VERTICAL';
+  fixed(brand, 506, 900);
+  setPadding(brand, 60, 0, 0, 72);
+  applyFill(brand, 'bg/dark');
+  brand.appendChild(recoveryLogo(true));
+  brand.appendChild(emailSpacer(225));
+
+  const artwork = figma.createFrame();
+  artwork.name = 'Account recovery illustration';
+  artwork.resize(370, 258);
+  artwork.fills = [];
+  brand.appendChild(artwork);
+
+  const place = (node: SceneNode, x: number, y: number): void => {
+    artwork.appendChild(node);
+    node.x = x;
+    node.y = y;
+  };
+  const shadow = recoveryRectangle('Board shadow', 362, 246, 'text/on-coral', 18);
+  shadow.opacity = 0.26;
+  place(shadow, 8, 12);
+  const board = recoveryRectangle('Board', 362, 246, 'bg/auth-card', 18);
+  board.strokes = [solid('#54617C')];
+  place(board, 0, 0);
+  place(recoveryRectangle('Toolbar divider', 362, 1, 'bg/dark-raised', 0), 0, 46);
+  (['action/primary', 'flow/active', 'text/tertiary'] as const).forEach((color, index) => {
+    place(recoveryRectangle('Toolbar status', 8, 8, color, 4), 20 + index * 16, 19);
+  });
+  place(recoveryRectangle('Toolbar handle', 46, 6, 'bg/dark-raised', 3), 292, 20);
+  for (const [x, y] of [[22, 184], [206, 69]]) {
+    const outline = recoveryRectangle('Empty task', 134, 32, 'bg/auth-card', 9);
+    outline.strokes = [solid('#54617C')];
+    place(outline, x, y);
+  }
+  place(icon('Dotted connection', '<path d="M0 3h16a12 12 0 0 1 12 12v31a12 12 0 0 0 12 12h10" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 6" stroke-linecap="round"/>', 50, 'flow/active', '0 0 50 58'), 156, 112);
+  const tasks = [
+    { name: 'Mail', x: 22, y: 69, fill: 'action/primary-soft', color: 'category/coral' },
+    { name: 'Lock', x: 206, y: 119, fill: 'flow/active-soft', color: 'category/mint' },
+  ] as const;
+  for (const task of tasks) {
+    const card = auto(`${task.name} task`, 'VERTICAL', { gap: 8, padding: [14], fill: 'bg/auth', radius: 'radius/md' });
+    fixed(card, 134, 97);
+    const marker = auto(`${task.name} marker`, 'HORIZONTAL', { fill: task.fill, radius: 'radius/sm' });
+    fixed(marker, 37, 36);
+    marker.primaryAxisAlignItems = marker.counterAxisAlignItems = 'CENTER';
+    marker.appendChild(recoveryIcon(task.name, 24, task.color));
+    card.appendChild(marker);
+    const lines = auto('Task text illustration', 'VERTICAL', { gap: 7, padding: [4, 0, 0] });
+    lines.appendChild(recoveryRectangle('Title line', 87, 5, 'text/tertiary', 2.5));
+    lines.appendChild(recoveryRectangle('Detail line', 56, 4, 'border/strong', 2));
+    card.appendChild(lines);
+    place(card, task.x, task.y);
+  }
+  return brand;
+}
+
+function createPasswordRecoveryComponents(root: FrameNode): FrameNode {
+  const group = auto('Password Recovery components', 'VERTICAL', { gap: 24 });
+  tag(group, recoveryComponentsTag);
+  root.appendChild(group);
+  group.appendChild(text('Section title', 'Password Recovery', 'Heading / H2'));
+  const brand = recoveryBrandComponent();
+  tag(brand, 'component');
+  group.appendChild(brand);
+  standaloneComponents[recoveryBrandName] = brand;
+
+  const indicators = [
+    { state: 'Mail', icon: 'Mail', fill: 'action/primary-soft', color: 'category/coral' },
+    { state: 'Accepted', icon: 'Mail', fill: 'flow/active-soft', color: 'category/mint' },
+    { state: 'Lock', icon: 'Lock', fill: 'action/primary-soft', color: 'category/coral' },
+    { state: 'Warning', icon: 'Warning', fill: 'feedback/danger-soft', color: 'feedback/danger' },
+    { state: 'Check', icon: 'Check', fill: 'flow/active-soft', color: 'category/mint' },
+  ] as const;
+  const statusVariants = indicators.map(({ state, icon: symbol, fill, color }) => {
+    const marker = figma.createComponent();
+    marker.name = `State=${state}`;
+    marker.layoutMode = 'HORIZONTAL';
+    fixed(marker, 56, 56);
+    marker.primaryAxisAlignItems = marker.counterAxisAlignItems = 'CENTER';
+    setRadius(marker, 'radius/lg');
+    applyFill(marker, fill);
+    marker.appendChild(recoveryIcon(symbol, 24, color));
+    return marker;
+  });
+  const row = auto('Status indicators', 'HORIZONTAL', { gap: 24 });
+  group.appendChild(row);
+  componentSets[recoveryStatusName] = componentSet(recoveryStatusName, statusVariants, row);
+  return group;
+}
+
+function recoveryField(panel: FrameNode, width: number, label: string, options: { value?: string; helper?: string; filled?: boolean } = {}): void {
+  const variant = componentVariant('Input', options.filled ? 'State=Filled' : 'State=Default');
+  if (!variant) throw new Error('Password Recovery requires the shared Input component.');
+  const field = variant.createInstance();
+  field.name = label;
+  panel.appendChild(field);
+  overrideText(field, 'Label', label);
+  const value = field.findOne((node) => node.type === 'TEXT' && node.name === 'Value') as TextNode | null;
+  if (value) {
+    value.visible = options.value !== undefined;
+    if (options.value !== undefined) value.characters = options.value;
+    value.fontSize = 16;
+    value.lineHeight = { unit: 'PIXELS', value: 22 };
+    applyFill(value, options.filled ? 'text/primary' : 'text/secondary');
+  }
+  const helper = field.findOne((node) => node.type === 'TEXT' && node.name === 'Helper') as TextNode | null;
+  if (helper) {
+    helper.visible = options.helper !== undefined;
+    if (options.helper !== undefined) helper.characters = options.helper;
+    helper.fontSize = 14;
+  }
+  field.resize(width, field.height);
+  field.layoutSizingVertical = 'HUG';
+}
+
+function recoveryButton(panel: FrameNode, width: number, label: string, disabled = false): void {
+  const source = componentVariant('Button', disabled ? 'Style=Outline' : 'Style=Primary');
+  if (!source) throw new Error('Password Recovery requires the shared Button component.');
+  const button = source.createInstance();
+  button.name = disabled ? `${label} / Disabled` : label;
+  fixed(button, width, 52);
+  if (disabled) applyFill(button, 'bg/canvas');
+  const caption = button.findOne((node) => node.type === 'TEXT' && node.name === 'Label') as TextNode | null;
+  if (caption) {
+    caption.characters = label;
+    caption.fontSize = 16;
+    caption.lineHeight = { unit: 'PIXELS', value: 22 };
+    applyFill(caption, disabled ? 'text/secondary' : 'text/on-coral');
+  }
+  panel.appendChild(button);
+}
+
+function recoveryLink(panel: FrameNode, width: number, label: string): void {
+  const link = auto(`${label} / Link`, 'HORIZONTAL');
+  fixed(link, width, 44);
+  link.primaryAxisAlignItems = link.counterAxisAlignItems = 'CENTER';
+  const caption = text('Label', label, 'Label / Medium');
+  caption.fontSize = 15;
+  caption.textDecoration = 'UNDERLINE';
+  link.appendChild(caption);
+  panel.appendChild(link);
+}
+
+function recoveryMessage(content: string, symbol: 'Clock' | 'Lock', width: number): FrameNode {
+  const limited = symbol === 'Clock';
+  const row = auto(limited ? 'Rate limit notice' : 'All-device sign-out notice', 'HORIZONTAL', { gap: limited ? 12 : 8 });
+  row.counterAxisAlignItems = 'CENTER';
+  if (limited) {
+    fixed(row, width, 48);
+    setPadding(row, 0, 14);
+    applyFill(row, 'flow/review-soft');
+    setRadius(row, 'radius/md');
+  }
+  const color = limited ? 'category/amber' : 'text/secondary';
+  row.appendChild(recoveryIcon(symbol, limited ? 20 : 16, color));
+  row.appendChild(text('Notice', content, limited ? 'Label / Medium' : 'Body / Medium', color));
+  return row;
+}
+
+function recoveryScreen(state: RecoveryState, viewport: RecoveryViewport): FrameNode {
+  const mobile = viewport === 'Mobile';
+  const [screenWidth, screenHeight] = mobile ? [390, 844] : [1440, 900];
+  const width = mobile ? 342 : 450;
+  const screen = auto(`Auth / Password Recovery / ${state} / ${viewport} / ${screenWidth}×${screenHeight}`, mobile ? 'VERTICAL' : 'HORIZONTAL', { fill: 'bg/auth' });
+  fixed(screen, screenWidth, screenHeight);
+  tag(screen, 'screen');
+  if (mobile) {
+    setPadding(screen, 36, 24, 0, 24);
+    screen.appendChild(recoveryLogo(false));
+    screen.appendChild(emailSpacer(50));
+  } else {
+    const brand = localComponent(recoveryBrandName);
+    if (!brand) throw new Error('Password Recovery brand component is unavailable.');
+    screen.appendChild(brand.createInstance());
+  }
+  const content = auto('Recovery content', 'VERTICAL');
+  if (!mobile) setPadding(content, 170, 0, 0, 208);
+  screen.appendChild(content);
+  const status = componentVariant(recoveryStatusName, `State=${recoveryStates[state].status}`);
+  if (!status) throw new Error(`Password Recovery status component is unavailable for ${state}.`);
+  const marker = status.createInstance();
+  if (mobile) fixed(marker, 48, 48);
+  content.appendChild(marker);
+  content.appendChild(emailSpacer(mobile ? 10 : 12));
+  const heading = text('Title', recoveryStates[state].title, mobile ? 'Heading / H1' : 'Heading / Auth Display');
+  if (mobile) heading.fontSize = 30;
+  content.appendChild(heading);
+
+  if (state === 'Request' || state === 'Rate limited') {
+    const limited = state === 'Rate limited';
+    content.appendChild(emailSpacer(mobile ? 4 : 6));
+    content.appendChild(text('Instructions', '輸入帳號的電子郵件，申請密碼重設連結。', 'Body / Large', 'text/secondary'));
+    content.appendChild(emailSpacer(mobile ? 38 : 43));
+    recoveryField(content, width, '電子郵件', { value: 'you@example.com', filled: limited });
+    if (limited) {
+      content.appendChild(emailSpacer(18));
+      content.appendChild(recoveryMessage('申請次數過多，請在 00:42 後再試。', 'Clock', width));
+    }
+    content.appendChild(emailSpacer(limited ? 22 : 26));
+    recoveryButton(content, width, '申請重設連結', limited);
+    content.appendChild(emailSpacer(14));
+    recoveryLink(content, width, '返回登入');
+  } else if (state === 'Reset') {
+    content.appendChild(emailSpacer(mobile ? 30 : 29));
+    recoveryField(content, width, '新密碼', { helper: '8–72 個字元' });
+    content.appendChild(emailSpacer(8));
+    recoveryField(content, width, '確認新密碼');
+    content.appendChild(emailSpacer(18));
+    content.appendChild(recoveryMessage('重設後，所有裝置都需要重新登入。', 'Lock', width));
+    content.appendChild(emailSpacer(16));
+    recoveryButton(content, width, '重設密碼');
+    content.appendChild(emailSpacer(14));
+    recoveryLink(content, width, '返回登入');
+  } else {
+    const result = recoveryResults[state];
+    content.appendChild(emailSpacer(6));
+    content.appendChild(text('Result details', result.copy, 'Body / Large', 'text/secondary'));
+    content.appendChild(emailSpacer(60));
+    recoveryButton(content, width, result.action);
+    if (result.secondary) {
+      content.appendChild(emailSpacer(14));
+      recoveryLink(content, width, result.secondary);
+    }
+  }
+  return screen;
+}
+
+function passwordRecoverySection(): FrameNode {
+  const section = auto(`Section / ${recoverySectionName}`, 'VERTICAL', { gap: 48 });
+  tag(section, recoveryScreensTag);
+  section.appendChild(text('Section title', recoverySectionName, 'Heading / H2'));
+  const groups = [
+    { viewport: 'Desktop', states: ['Request', 'Reset'] },
+    { viewport: 'Desktop', states: ['Accepted', 'Invalid link'] },
+    { viewport: 'Desktop', states: ['Rate limited', 'Success'] },
+    { viewport: 'Mobile', states: ['Request', 'Reset'] },
+  ] as const;
+  for (const { viewport, states } of groups) {
+    const row = auto(`${viewport} / ${states.join(' + ')}`, 'HORIZONTAL', { gap: 48 });
+    section.appendChild(row);
+    for (const state of states) row.appendChild(recoveryScreen(state, viewport));
+  }
+  return section;
+}
+
+async function hydrateRecoveryTokens(): Promise<void> {
+  const colorCollection = await findCollection('Flowboard / Color');
+  const layoutCollection = await findCollection('Flowboard / Layout');
+  const primitives = await findCollection('Flowboard / Primitives');
+  for (const variable of await figma.variables.getLocalVariablesAsync()) {
+    if (variable.variableCollectionId === colorCollection?.id) tokenStore.colors[variable.name] = variable;
+    if (variable.variableCollectionId === layoutCollection?.id && variable.name.startsWith('radius/')) tokenStore.radii[variable.name] = variable;
+  }
+  if (colorCollection && primitives && !tokenStore.colors['text/on-coral']) {
+    const primitive = await getOrCreateVariable(primitives, 'color/text/on-coral', 'COLOR', hex(colors['text/on-coral']), []);
+    tokenStore.colors['text/on-coral'] = await getOrCreateVariable(colorCollection, 'text/on-coral', 'COLOR', { type: 'VARIABLE_ALIAS', id: primitive.id }, ['TEXT_FILL']);
+  }
+}
+
+async function generatePasswordRecoveryOnly(): Promise<FrameNode> {
+  const screensRoot = await existingGeneratedRoot('03 · Screens', 'Flowboard Screens');
+  const componentsRoot = await existingGeneratedRoot('02 · Components', 'Flowboard Components');
+  if (!screensRoot || !componentsRoot) throw new Error('Open the Flowboard file with existing Screens and Components.');
+  await hydrateComponentCache();
+  if (!componentSets.Button || !componentSets.Input) throw new Error('Password Recovery requires existing Button and Input components.');
+  await hydrateRecoveryTokens();
+  const oldComponents = componentsRoot.children.find((child) => child.getPluginData(PLUGIN_KEY) === recoveryComponentsTag);
+  const oldScreens = screensRoot.children.find((child) => child.getPluginData(PLUGIN_KEY) === recoveryScreensTag);
+  const components = createPasswordRecoveryComponents(componentsRoot);
+  await figma.setCurrentPageAsync(screensRoot.parent as PageNode);
+  let section: FrameNode | undefined;
+  try {
+    section = passwordRecoverySection();
+    const frames = section.findAll((node) => node.getPluginData(PLUGIN_KEY) === 'screen');
+    const desktops = frames.filter((node) => node.width === 1440 && node.height === 900);
+    const mobiles = frames.filter((node) => node.width === 390 && node.height === 844);
+    if (frames.length !== 8 || desktops.length !== 6 || mobiles.length !== 2 || new Set(frames.map((node) => node.name)).size !== 8) {
+      throw new Error('Expected six distinct desktop frames and two distinct mobile frames.');
+    }
+    const verificationIndex = screensRoot.children.findIndex((child) => child.getPluginData(PLUGIN_KEY) === 'email-verification-screens');
+    const index = oldScreens ? screensRoot.children.indexOf(oldScreens) : verificationIndex + 1;
+    screensRoot.insertChild(index > 0 ? index : screensRoot.children.length, section);
+  } catch (error) {
+    section?.remove();
+    components.remove();
+    throw error;
+  }
+  oldScreens?.remove();
+  await figma.setCurrentPageAsync(componentsRoot.parent as PageNode);
+  oldComponents?.remove();
+  await figma.setCurrentPageAsync(screensRoot.parent as PageNode);
+  return section;
 }
 
 function authScreen(kind: 'Login' | 'Signup'): FrameNode {
@@ -3480,6 +3838,1645 @@ function deleteConfirmationScreen(): FrameNode {
   return canvas;
 }
 
+// ── v15 · Account / Avatar Settings ─────────────────────────────────────────
+// Sources: design/avatar-settings-dialog.svg, avatar-settings-dialog-mobile.svg,
+// avatar-settings-dialog-states.svg, account-avatar-entry.svg (design/README.md "Avatar settings contract").
+
+type AvatarSize = 32 | 40 | 64 | 128;
+type AvatarViewport = 'Desktop' | 'Mobile';
+type AvatarDialogState = 'Crop' | 'IdleWithAvatar' | 'IdleEmpty' | 'Uploading' | 'Error' | 'RateLimited' | 'Removing';
+
+const AVATAR_SIZES: readonly AvatarSize[] = [32, 40, 64, 128];
+const AVATAR_STATES_ON_SPEC: readonly AvatarDialogState[] = ['IdleWithAvatar', 'IdleEmpty', 'Uploading', 'Error', 'RateLimited', 'Removing'];
+
+// Sample photo standing in for the user's uploaded image (600 × 420 source).
+const AVATAR_PHOTO_BODY = '<defs><linearGradient id="avatar-photo-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E8B8AB"/><stop offset="1" stop-color="#FFF1D8"/></linearGradient></defs>'
+  + '<rect width="600" height="420" fill="url(#avatar-photo-sky)"/>'
+  + '<circle cx="460" cy="96" r="44" fill="#FFF9F4" fill-opacity=".8"/>'
+  + '<path d="M0 300 140 210 250 270 380 190 600 300v120H0z" fill="#6EA99E"/>'
+  + '<path d="M0 350 180 290 330 340 470 300 600 350v70H0z" fill="#31665D"/>'
+  + '<circle cx="300" cy="182" r="58" fill="#E6B960"/>'
+  + '<path d="M200 420c0-120 44-186 100-186s100 66 100 186z" fill="#DF6E51"/>';
+
+const AVATAR_ICONS = {
+  close: '<path d="M5 5l14 14M19 5 5 19" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="2"/><circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/><path d="m21 16-5-5-9 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  minus: '<path d="M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  plus: '<path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  alert: '<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"/><path d="M12 7.5v5M12 16h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  clock: '<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  spinner: '<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="2.5"/><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>',
+  settings: '<circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="2"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+};
+
+/** Photo cropped to a viewBox window; the window is the visible part of the 600 × 420 source. */
+function avatarPhoto(name: string, viewBox: string, width: number, height: number): FrameNode {
+  const node = figma.createNodeFromSvg(`<svg width="${width}" height="${height}" viewBox="${viewBox}" xmlns="http://www.w3.org/2000/svg">${AVATAR_PHOTO_BODY}</svg>`);
+  node.name = name;
+  node.resize(width, height);
+  return node;
+}
+
+function avatarInitialStyle(size: AvatarSize): keyof typeof typeScale {
+  if (size === 128) return 'Heading / Auth Display';
+  if (size === 64) return 'Heading / H2';
+  if (size === 40) return 'Heading / H3';
+  return 'Label / Medium';
+}
+
+function sharedAvatarVariant(size: AvatarSize, content: 'Image' | 'Initial'): ComponentNode {
+  const avatar = figma.createComponent();
+  avatar.name = `Size=${size}, Content=${content}`;
+  avatar.description = `shared/Avatar · size ${size}px · ${size <= 40 ? 'smallUrl ?? mediumUrl' : size === 64 ? 'mediumUrl' : 'largeUrl ?? mediumUrl'} · @error and null fall back to the displayName initial · alt = displayName`;
+  avatar.layoutMode = 'HORIZONTAL';
+  avatar.primaryAxisAlignItems = 'CENTER';
+  avatar.counterAxisAlignItems = 'CENTER';
+  fixed(avatar, size, size);
+  avatar.cornerRadius = size / 2;
+  avatar.clipsContent = true;
+  if (content === 'Image') {
+    avatar.fills = [];
+    // The circle crop maps to the 260 × 260 window centred on the subject.
+    avatar.appendChild(avatarPhoto('Avatar image', '170 80 260 260', size, size));
+  } else {
+    applyFill(avatar, 'flow/active');
+    avatar.appendChild(text('Initial', 'J', avatarInitialStyle(size)));
+  }
+  return avatar;
+}
+
+function avatarCropperVariant(viewport: AvatarViewport): ComponentNode {
+  const mobile = viewport === 'Mobile';
+  const width = mobile ? 326 : 456;
+  const height = mobile ? 300 : 320;
+  const radius = mobile ? 120 : 130;
+  const cx = width / 2;
+  const cy = height / 2;
+  const cropper = figma.createComponent();
+  cropper.name = `Viewport=${viewport}`;
+  cropper.description = 'vue-advanced-cropper · CircleStencil · aspectRatio 1 · drag to move, wheel / pinch / slider to zoom · exports 512×512 PNG';
+  cropper.resize(width, height);
+  cropper.clipsContent = true;
+  setRadius(cropper, 'radius/lg');
+  cropper.fills = [solid('#182033')];
+
+  const sourceX = 300 - cx;
+  const sourceY = 210 - cy;
+  const source = avatarPhoto('Source image', `${sourceX} ${sourceY} ${width} ${height}`, width, height);
+  cropper.appendChild(source);
+
+  const scrim = figma.createNodeFromSvg(`<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg"><path fill="#182033" fill-opacity=".62" fill-rule="evenodd" d="M0 0h${width}v${height}H0z M${cx} ${cy - radius}a${radius} ${radius} 0 1 0 0.01 0z"/></svg>`);
+  scrim.name = 'Outside crop scrim';
+  cropper.appendChild(scrim);
+
+  const stencil = figma.createEllipse();
+  stencil.name = 'Crop stencil';
+  stencil.resize(radius * 2, radius * 2);
+  stencil.x = cx - radius;
+  stencil.y = cy - radius;
+  stencil.fills = [];
+  applyStroke(stencil, 'border/default', 2);
+  stencil.strokes = [solid(colors['bg/surface'])];
+  cropper.appendChild(stencil);
+
+  ([
+    ['Top', cx, cy - radius],
+    ['Right', cx + radius, cy],
+    ['Bottom', cx, cy + radius],
+    ['Left', cx - radius, cy],
+  ] as const).forEach(([position, x, y]) => {
+    const handle = figma.createEllipse();
+    handle.name = `Resize handle / ${position}`;
+    handle.resize(12, 12);
+    handle.x = x - 6;
+    handle.y = y - 6;
+    applyFill(handle, 'bg/surface');
+    cropper.appendChild(handle);
+  });
+  return cropper;
+}
+
+function avatarIconButton(name: string, iconBody: string, size: number): FrameNode {
+  const button = auto(name, 'HORIZONTAL', { fill: 'bg/subtle', radius: 'radius/md' });
+  fixed(button, size, size);
+  button.primaryAxisAlignItems = 'CENTER';
+  button.counterAxisAlignItems = 'CENTER';
+  button.appendChild(icon(`${name} icon`, iconBody, 18, 'text/primary'));
+  return button;
+}
+
+function avatarZoomControlVariant(viewport: AvatarViewport): ComponentNode {
+  const mobile = viewport === 'Mobile';
+  const buttonSize = mobile ? 44 : 40;
+  const trackWidth = mobile ? 206 : 344;
+  const control = figma.createComponent();
+  control.name = `Viewport=${viewport}`;
+  control.description = 'Zoom slider (Reka Slider) + −/+ buttons · keyboard and touch accessible alternative to wheel / pinch';
+  control.layoutMode = 'HORIZONTAL';
+  control.primaryAxisSizingMode = 'AUTO';
+  control.counterAxisSizingMode = 'AUTO';
+  control.counterAxisAlignItems = 'CENTER';
+  control.itemSpacing = 16;
+  control.fills = [];
+  control.appendChild(avatarIconButton('Zoom out', AVATAR_ICONS.minus, buttonSize));
+
+  const track = figma.createFrame();
+  track.name = 'Zoom slider';
+  track.resize(trackWidth, 22);
+  track.fills = [];
+  const rail = figma.createRectangle(); rail.name = 'Track'; rail.resize(trackWidth, 4); rail.y = 9; rail.cornerRadius = 2; applyFill(rail, 'border/default');
+  const range = figma.createRectangle(); range.name = 'Range'; range.resize(Math.round(trackWidth * 0.4), 4); range.y = 9; range.cornerRadius = 2; applyFill(range, 'action/primary');
+  const thumb = figma.createEllipse(); thumb.name = 'Thumb'; thumb.resize(20, 20); thumb.x = Math.round(trackWidth * 0.4) - 10; thumb.y = 1; applyFill(thumb, 'bg/surface'); applyStroke(thumb, 'action/primary', 2);
+  track.appendChild(rail); track.appendChild(range); track.appendChild(thumb);
+  control.appendChild(track);
+
+  control.appendChild(avatarIconButton('Zoom in', AVATAR_ICONS.plus, buttonSize));
+  return control;
+}
+
+function avatarAvatarInstance(size: AvatarSize, content: 'Image' | 'Initial'): InstanceNode | FrameNode {
+  return instance(componentVariant('Shared Avatar', `Size=${size}, Content=${content}`), `Avatar ${size}`);
+}
+
+function avatarButton(style: 'Primary' | 'Outline', label: string, width: number, height: number, options: { disabled?: boolean; danger?: boolean; muted?: boolean } = {}): InstanceNode | FrameNode {
+  const button = instance(componentVariant('Button', style), `${label} button`);
+  overrideText(button, 'Label', label);
+  fixed(button, width, height);
+  if ('primaryAxisAlignItems' in button) {
+    button.primaryAxisAlignItems = 'CENTER';
+    button.counterAxisAlignItems = 'CENTER';
+  }
+  const labelNode = (button as any).findOne((node: SceneNode) => node.type === 'TEXT' && node.name === 'Label') as TextNode | null;
+  if (options.danger && labelNode) applyFill(labelNode, 'category/coral');
+  if (options.muted) {
+    applyFill(button as GeometryMixin, 'bg/canvas');
+    (button as GeometryMixin).strokes = [];
+    if (labelNode) applyFill(labelNode, 'text/secondary');
+  }
+  if (options.disabled) button.opacity = 0.5;
+  return button;
+}
+
+function avatarRechooseButton(width?: number, height = 44): FrameNode {
+  const button = auto('Rechoose button', 'HORIZONTAL', { gap: 8, padding: [12, 12], radius: 'radius/md' });
+  button.counterAxisAlignItems = 'CENTER';
+  button.primaryAxisAlignItems = 'CENTER';
+  if (width) {
+    applyFill(button, 'bg/surface');
+    applyStroke(button, 'border/default');
+    fixed(button, width, height);
+  }
+  button.appendChild(icon('Refresh icon', AVATAR_ICONS.refresh, 16, 'text/secondary'));
+  button.appendChild(text('Label', '重新選擇', 'Label / Medium', 'text/secondary'));
+  return button;
+}
+
+function avatarNotice(kind: 'Error' | 'RateLimited', width: number): FrameNode {
+  const error = kind === 'Error';
+  const notice = auto(error ? 'Error notice' : 'Rate limit notice', 'HORIZONTAL', { gap: 12, padding: [14, 16], fill: error ? 'action/primary-soft' : 'flow/review-soft', radius: 'radius/lg' });
+  notice.counterAxisSizingMode = 'AUTO';
+  notice.primaryAxisSizingMode = 'FIXED';
+  notice.resize(width, notice.height);
+  notice.counterAxisSizingMode = 'AUTO';
+  const tone = error ? 'category/coral' : 'category/amber';
+  notice.appendChild(icon(error ? 'Alert icon' : 'Clock icon', error ? AVATAR_ICONS.alert : AVATAR_ICONS.clock, 18, tone));
+  const copy = auto('Notice copy', 'VERTICAL', { gap: 2 });
+  copy.appendChild(text('Notice title', error ? '圖片超過 5 MB' : '上傳太頻繁，請稍後再試', 'Label / Medium', tone));
+  if (error) copy.appendChild(text('Notice detail', '請選擇較小的圖片後再試一次。', 'Body / Small', tone));
+  notice.appendChild(copy);
+  return notice;
+}
+
+function avatarDivider(width: number): RectangleNode {
+  const divider = figma.createRectangle();
+  divider.name = 'Divider';
+  divider.resize(width, 1);
+  applyFill(divider, 'border/default');
+  return divider;
+}
+
+function avatarFooter(width: number, children: SceneNode[], spaceBetween = false): FrameNode {
+  const footer = auto('Dialog footer', 'HORIZONTAL', { gap: 12 });
+  fixed(footer, width, 44);
+  footer.counterAxisAlignItems = 'CENTER';
+  footer.primaryAxisAlignItems = spaceBetween ? 'SPACE_BETWEEN' : 'MAX';
+  children.forEach((child) => footer.appendChild(child));
+  return footer;
+}
+
+function avatarCropperWithOverlay(): FrameNode {
+  const wrapper = figma.createFrame();
+  wrapper.name = 'Cropper / Uploading';
+  wrapper.resize(456, 320);
+  wrapper.fills = [];
+  wrapper.clipsContent = true;
+  wrapper.cornerRadius = radii['radius/lg'];
+  wrapper.appendChild(instance(componentVariant('Avatar Cropper', 'Viewport=Desktop'), 'Avatar cropper'));
+  const veil = figma.createRectangle();
+  veil.name = 'Uploading veil';
+  veil.resize(456, 320);
+  applyFill(veil, 'bg/surface');
+  veil.opacity = 0.55;
+  wrapper.appendChild(veil);
+  const spinner = icon('Uploading spinner', AVATAR_ICONS.spinner, 32, 'text/primary');
+  spinner.x = 212;
+  spinner.y = 144;
+  wrapper.appendChild(spinner);
+  return wrapper;
+}
+
+function avatarSettingsDialogVariant(viewport: AvatarViewport, state: AvatarDialogState): ComponentNode {
+  const mobile = viewport === 'Mobile';
+  const width = mobile ? 358 : 520;
+  const padding = mobile ? 16 : 32;
+  const contentWidth = width - padding * 2;
+  const dialog = figma.createComponent();
+  dialog.name = `Viewport=${viewport}, State=${state}`;
+  dialog.description = 'account/AvatarSettingsDialog · shadcn-vue/DialogContent · errors map ApiCode → copy: 6002 >5 MB, 6003 type, 6001 unreadable/too large, 6005 storage; 429/6004 counts down data.retryAfterSeconds';
+  dialog.layoutMode = 'VERTICAL';
+  dialog.primaryAxisSizingMode = 'AUTO';
+  dialog.counterAxisSizingMode = 'FIXED';
+  dialog.itemSpacing = 20;
+  dialog.resize(width, 400);
+  // resize() switches Auto Layout sizing to FIXED; restore Hug so content is not clipped.
+  dialog.primaryAxisSizingMode = 'AUTO';
+  setPadding(dialog, mobile ? 16 : 24, padding, mobile ? 16 : 24, padding);
+  applyFill(dialog, 'bg/surface');
+  setRadius(dialog, 'radius/xl');
+  dialog.effects = [{ type: 'DROP_SHADOW', color: { ...hex('#111827'), a: 0.2 }, offset: { x: 0, y: 16 }, radius: 24, spread: 0, visible: true, blendMode: 'NORMAL' }];
+
+  const titleRow = auto('Title row', 'HORIZONTAL');
+  fixed(titleRow, contentWidth, 40);
+  titleRow.primaryAxisAlignItems = 'SPACE_BETWEEN';
+  titleRow.counterAxisAlignItems = 'CENTER';
+  titleRow.appendChild(text('Title', '更換頭像', 'Heading / H2'));
+  titleRow.appendChild(avatarIconButton('Close button', AVATAR_ICONS.close, 40));
+  dialog.appendChild(titleRow);
+
+  const hint = 'JPG、PNG、WebP，5 MB 以內';
+  const actionHeight = mobile ? 48 : 44;
+
+  if (state === 'IdleWithAvatar' || state === 'IdleEmpty' || state === 'Removing') {
+    const preview = auto('Current avatar', 'VERTICAL', { gap: 16 });
+    fixed(preview, contentWidth, 172);
+    preview.primaryAxisAlignItems = 'CENTER';
+    preview.counterAxisAlignItems = 'CENTER';
+    const avatar = avatarAvatarInstance(128, state === 'IdleEmpty' ? 'Initial' : 'Image');
+    if (state === 'Removing') avatar.opacity = 0.5;
+    preview.appendChild(avatar);
+    preview.appendChild(text('Format hint', hint, 'Body / Small', 'text/secondary'));
+    dialog.appendChild(preview);
+    dialog.appendChild(avatarButton('Primary', state === 'IdleEmpty' ? '選擇圖片' : '選擇新圖片', contentWidth, actionHeight, { disabled: state === 'Removing' }));
+    if (state !== 'IdleEmpty') dialog.appendChild(avatarButton('Outline', state === 'Removing' ? '移除中…' : '移除頭像', contentWidth, actionHeight, { danger: true }));
+    return dialog;
+  }
+
+  if (state === 'Error') {
+    dialog.appendChild(avatarNotice('Error', contentWidth));
+    dialog.appendChild(avatarDivider(contentWidth));
+    dialog.appendChild(avatarFooter(contentWidth, [
+      avatarButton('Outline', '取消', 96, 44),
+      avatarButton('Primary', '重新選擇', 120, 44),
+    ]));
+    return dialog;
+  }
+
+  if (state === 'RateLimited') dialog.appendChild(avatarNotice('RateLimited', contentWidth));
+  else {
+    const description = text('Description', mobile ? '拖曳調整位置，雙指或滑桿縮放。' : '拖曳圖片調整位置，用滑桿或滾輪縮放，圓形範圍內就是頭像。', 'Body / Medium', 'text/secondary');
+    description.textAutoResize = 'HEIGHT';
+    description.resize(contentWidth, 22);
+    dialog.appendChild(description);
+  }
+
+  dialog.appendChild(state === 'Uploading' ? avatarCropperWithOverlay() : instance(componentVariant('Avatar Cropper', `Viewport=${viewport}`), 'Avatar cropper'));
+
+  if (state === 'Crop') {
+    dialog.appendChild(instance(componentVariant('Avatar Zoom Control', `Viewport=${viewport}`), 'Zoom control'));
+    const preview = auto('Size preview', 'HORIZONTAL', { gap: 16 });
+    preview.counterAxisAlignItems = 'CENTER';
+    if (!mobile) preview.appendChild(text('Preview label', '實際顯示', 'Body / Small', 'text/secondary'));
+    preview.appendChild(avatarAvatarInstance(64, 'Image'));
+    preview.appendChild(avatarAvatarInstance(32, 'Image'));
+    const copy = auto('Preview copy', 'VERTICAL', { gap: 2 });
+    if (mobile) copy.appendChild(text('Preview label', '實際顯示', 'Body / Small', 'text/secondary'));
+    copy.appendChild(text('Format hint', hint, 'Body / Small', 'text/secondary'));
+    preview.appendChild(copy);
+    dialog.appendChild(preview);
+  }
+
+  dialog.appendChild(avatarDivider(contentWidth));
+
+  if (mobile) {
+    const secondary = auto('Secondary actions', 'HORIZONTAL', { gap: 12 });
+    secondary.appendChild(avatarRechooseButton((contentWidth - 12) / 2, 48));
+    secondary.appendChild(avatarButton('Outline', '取消', (contentWidth - 12) / 2, 48));
+    dialog.appendChild(secondary);
+    dialog.appendChild(avatarButton('Primary', '上傳', contentWidth, 48));
+    return dialog;
+  }
+
+  if (state === 'Crop') {
+    const group = auto('Primary actions', 'HORIZONTAL', { gap: 12 });
+    group.appendChild(avatarButton('Outline', '取消', 96, 44));
+    group.appendChild(avatarButton('Primary', '上傳', 110, 44));
+    dialog.appendChild(avatarFooter(contentWidth, [avatarRechooseButton(), group], true));
+  } else if (state === 'Uploading') {
+    dialog.appendChild(avatarFooter(contentWidth, [
+      avatarButton('Outline', '取消', 96, 44, { disabled: true }),
+      avatarButton('Primary', '上傳中…', 144, 44, { disabled: true }),
+    ]));
+  } else {
+    dialog.appendChild(avatarFooter(contentWidth, [
+      avatarButton('Outline', '取消', 96, 44),
+      avatarButton('Primary', '42 秒後可上傳', 144, 44, { muted: true }),
+    ]));
+  }
+  return dialog;
+}
+
+function userMenuItem(label: string, iconBody: string, colorName: string, highlighted = false): FrameNode {
+  const item = auto(`Menu item / ${label}`, 'HORIZONTAL', { gap: 12, padding: [10, 12], radius: 'radius/sm' });
+  fixed(item, 276, 40);
+  item.counterAxisAlignItems = 'CENTER';
+  if (highlighted) applyFill(item, 'bg/subtle');
+  item.appendChild(icon(`${label} icon`, iconBody, 16, colorName));
+  item.appendChild(text('Label', label, 'Body / Medium', colorName));
+  return item;
+}
+
+function userMenuComponent(): ComponentNode {
+  const menu = figma.createComponent();
+  menu.name = 'User Menu';
+  menu.description = 'account/UserMenu · shadcn-vue/DropdownMenuContent w-72 · "更換頭像" opens AvatarSettingsDialog; focus returns to the header avatar on close';
+  menu.layoutMode = 'VERTICAL';
+  menu.primaryAxisSizingMode = 'AUTO';
+  menu.counterAxisSizingMode = 'FIXED';
+  menu.counterAxisAlignItems = 'CENTER';
+  menu.itemSpacing = 4;
+  menu.resize(288, 240);
+  menu.primaryAxisSizingMode = 'AUTO';
+  setPadding(menu, 6);
+  applyFill(menu, 'bg/surface');
+  applyStroke(menu, 'border/default');
+  setRadius(menu, 'radius/lg');
+  menu.effects = [{ type: 'DROP_SHADOW', color: { ...hex('#29324A'), a: 0.14 }, offset: { x: 0, y: 10 }, radius: 32, spread: 0, visible: true, blendMode: 'NORMAL' }];
+
+  const label = auto('Menu label', 'HORIZONTAL', { gap: 12, padding: [8, 6] });
+  fixed(label, 276, 56);
+  label.counterAxisAlignItems = 'CENTER';
+  label.appendChild(avatarAvatarInstance(40, 'Image'));
+  const identity = auto('Identity', 'VERTICAL', { gap: 2 });
+  identity.appendChild(text('Display name', 'Jeffery', 'Label / Medium'));
+  identity.appendChild(text('Email', '111@111.com', 'Body / Small', 'text/secondary'));
+  label.appendChild(identity);
+  menu.appendChild(label);
+  menu.appendChild(avatarDivider(276));
+  menu.appendChild(userMenuItem('更換頭像', AVATAR_ICONS.image, 'text/primary', true));
+  menu.appendChild(userMenuItem('帳號設定', AVATAR_ICONS.settings, 'text/on-dark-muted'));
+  menu.appendChild(avatarDivider(276));
+  menu.appendChild(userMenuItem('登出', AVATAR_ICONS.logout, 'feedback/danger'));
+  return menu;
+}
+
+function createAvatarSettingsComponents(root: FrameNode): void {
+  const section = auto('Avatar Settings components', 'VERTICAL', { gap: 24 });
+  tag(section, 'avatar-settings-components');
+  section.appendChild(text('Section title', 'Account / Avatar Settings', 'Heading / H2'));
+
+  const avatarRow = auto('Shared Avatar', 'HORIZONTAL', { gap: 24 });
+  section.appendChild(avatarRow);
+  componentSets['Shared Avatar'] = componentSet(
+    'Shared Avatar',
+    AVATAR_SIZES.flatMap((size) => (['Image', 'Initial'] as const).map((content) => sharedAvatarVariant(size, content))),
+    avatarRow,
+  );
+
+  const cropperRow = auto('Avatar Cropper', 'HORIZONTAL', { gap: 24 });
+  section.appendChild(cropperRow);
+  componentSets['Avatar Cropper'] = componentSet('Avatar Cropper', (['Desktop', 'Mobile'] as const).map(avatarCropperVariant), cropperRow);
+
+  const zoomRow = auto('Avatar Zoom Control', 'HORIZONTAL', { gap: 24 });
+  section.appendChild(zoomRow);
+  componentSets['Avatar Zoom Control'] = componentSet('Avatar Zoom Control', (['Desktop', 'Mobile'] as const).map(avatarZoomControlVariant), zoomRow);
+
+  const dialogRow = auto('Avatar Settings Dialog', 'HORIZONTAL', { gap: 24 });
+  section.appendChild(dialogRow);
+  const desktopStates: AvatarDialogState[] = ['Crop', ...AVATAR_STATES_ON_SPEC];
+  componentSets['Avatar Settings Dialog'] = componentSet(
+    'Avatar Settings Dialog',
+    [
+      ...desktopStates.map((state) => avatarSettingsDialogVariant('Desktop', state)),
+      avatarSettingsDialogVariant('Mobile', 'Crop'),
+    ],
+    dialogRow,
+  );
+
+  const menuRow = auto('User Menu row', 'HORIZONTAL', { gap: 24 });
+  section.appendChild(menuRow);
+  const menu = userMenuComponent();
+  tag(menu, 'component');
+  standaloneComponents[menu.name] = menu;
+  menuRow.appendChild(menu);
+
+  root.appendChild(section);
+}
+
+function avatarSettingsDialogScreen(mobile = false): FrameNode {
+  const width = mobile ? 390 : 1440;
+  const height = mobile ? 844 : 900;
+  const screen = auto(`Avatar Settings / ${mobile ? 'Mobile / 390×844' : 'Desktop / 1440×900'}`, 'VERTICAL', { fill: 'bg/canvas' });
+  fixed(screen, width, height);
+  screen.clipsContent = true;
+
+  const background = mobile ? workspaceProjectOverviewMobileScreen() : workspaceProjectOverviewDesktopScreen();
+  background.name = 'Workspace backdrop';
+  screen.appendChild(background);
+  background.layoutPositioning = 'ABSOLUTE';
+  background.x = 0;
+  background.y = 0;
+
+  const scrim = auto('Dialog scrim', 'VERTICAL', { fill: 'bg/dark' });
+  fixed(scrim, width, height);
+  scrim.opacity = 0.58;
+  screen.appendChild(scrim);
+  scrim.layoutPositioning = 'ABSOLUTE';
+  scrim.x = 0;
+  scrim.y = 0;
+
+  const dialog = instance(componentVariant('Avatar Settings Dialog', `Viewport=${mobile ? 'Mobile' : 'Desktop'}, State=Crop`), 'Avatar settings dialog');
+  screen.appendChild(dialog);
+  dialog.layoutPositioning = 'ABSOLUTE';
+  dialog.x = mobile ? 16 : (width - dialog.width) / 2;
+  dialog.y = Math.max(16, Math.round((height - dialog.height) / 2));
+  return screen;
+}
+
+function avatarSettingsStatesScreen(): FrameNode {
+  const notes: Record<AvatarDialogState, string> = {
+    Crop: '',
+    IdleWithAvatar: '預覽使用 largeUrl ?? mediumUrl',
+    IdleEmpty: '沒有頭像時顯示名稱首字，不提供「移除頭像」',
+    Uploading: '鎖定關閉、重新選擇與上傳，避免重複送出',
+    Error: '保留 Dialog；文案依 ApiCode：6002 超過 5 MB／6003 格式不支援／6001 無法讀取或尺寸超限／6005 暫時無法上傳',
+    RateLimited: '倒數來自 data.retryAfterSeconds；歸零後恢復「上傳」',
+    Removing: '成功後 avatar 設為 null，切換為 IdleEmpty',
+  };
+  const screen = auto('Avatar Settings / States', 'VERTICAL', { gap: 24, padding: [40], fill: 'bg/canvas' });
+  screen.counterAxisSizingMode = 'FIXED';
+  screen.resize(1440, screen.height);
+  screen.primaryAxisSizingMode = 'AUTO';
+  screen.appendChild(text('Title', 'ACCOUNT / AVATAR SETTINGS DIALOG / STATES', 'Heading / H2'));
+  screen.appendChild(text('Description', '由 UserMenu「更換頭像」開啟；成功上傳後關閉 Dialog，以 Toast「頭像已更新」回饋。', 'Body / Medium', 'text/secondary'));
+  const rows = auto('Avatar settings states', 'VERTICAL', { gap: 40 });
+  for (let index = 0; index < AVATAR_STATES_ON_SPEC.length; index += 2) {
+    const row = auto(`State row ${index / 2 + 1}`, 'HORIZONTAL', { gap: 40 });
+    AVATAR_STATES_ON_SPEC.slice(index, index + 2).forEach((state) => {
+      const panel = auto(`State / ${state}`, 'VERTICAL', { gap: 12 });
+      panel.appendChild(text('State label', state, 'Heading / H3'));
+      panel.appendChild(instance(componentVariant('Avatar Settings Dialog', `Viewport=Desktop, State=${state}`), `Avatar settings ${state}`));
+      const note = text('State note', notes[state], 'Body / Small', 'text/secondary');
+      note.textAutoResize = 'HEIGHT';
+      note.resize(520, 18);
+      panel.appendChild(note);
+      row.appendChild(panel);
+    });
+    rows.appendChild(row);
+  }
+  screen.appendChild(rows);
+  return screen;
+}
+
+function accountAvatarEntryScreen(): FrameNode {
+  const screen = auto('Account / Avatar Entry & Shared Avatar / 1440×900', 'VERTICAL', { gap: 24, padding: [40], fill: 'bg/canvas' });
+  fixed(screen, 1440, 900);
+  screen.appendChild(text('Title', 'ACCOUNT / AVATAR ENTRY & SHARED AVATAR', 'Heading / H2'));
+  screen.appendChild(text('Description', 'Header 的 Avatar 開啟 UserMenu；「更換頭像」開啟 AvatarSettingsDialog。共用 Avatar 統一處理圖片與首字 fallback。', 'Body / Medium', 'text/secondary'));
+
+  const columns = auto('Spec columns', 'HORIZONTAL', { gap: 80 });
+
+  const entry = auto('UserMenu entry', 'VERTICAL', { gap: 12 });
+  entry.counterAxisAlignItems = 'MAX';
+  const header = auto('Header strip', 'HORIZONTAL', { gap: 16, padding: [12, 24], fill: 'bg/dark', radius: 'radius/xl' });
+  fixed(header, 640, 64);
+  header.primaryAxisAlignItems = 'MAX';
+  header.counterAxisAlignItems = 'CENTER';
+  header.appendChild(avatarIconButton('Create button', AVATAR_ICONS.plus, 40));
+  header.appendChild(avatarAvatarInstance(32, 'Image'));
+  entry.appendChild(header);
+  entry.appendChild(instance(localComponent('User Menu'), 'User Menu'));
+  const rules = auto('Entry rules', 'VERTICAL', { gap: 6 });
+  [
+    '• Header Trigger 使用共用 Avatar 32px；有頭像顯示圖片，沒有顯示首字。',
+    '• Menu 標頭使用 40px Avatar，與名稱、Email 同列。',
+    '• 「更換頭像」位於 disabled 的「帳號設定」上方。',
+    '• 選取後關閉 Menu 再開啟 Dialog；關閉時焦點回到 Header Avatar。',
+  ].forEach((line, index) => rules.appendChild(text(`Rule ${index + 1}`, line, 'Body / Medium')));
+  entry.appendChild(rules);
+  stretch(rules);
+  columns.appendChild(entry);
+
+  const table = auto('Shared Avatar variants', 'VERTICAL', { gap: 16, padding: [24], fill: 'bg/surface', radius: 'radius/xl' });
+  table.appendChild(text('Table title', 'shared/Avatar · size prop 以像素命名（32 / 40 / 64 / 128）', 'Heading / H3'));
+  const urls: Record<AvatarSize, string> = { 32: 'smallUrl ?? mediumUrl', 40: 'smallUrl ?? mediumUrl', 64: 'mediumUrl', 128: 'largeUrl ?? mediumUrl' };
+  const usage: Record<AvatarSize, string> = { 32: 'Header、成員清單', 40: 'UserMenu 標頭', 64: '候選人、通知詳情', 128: '頭像設定預覽' };
+  AVATAR_SIZES.forEach((size) => {
+    const row = auto(`Size row / ${size}`, 'HORIZONTAL', { gap: 24 });
+    row.counterAxisAlignItems = 'CENTER';
+    const label = auto('Size label', 'VERTICAL', { gap: 2 });
+    fixed(label, 140, 44);
+    label.appendChild(text('Size', `${size} px`, 'Heading / H3'));
+    label.appendChild(text('Usage', usage[size], 'Body / Small', 'text/tertiary'));
+    row.appendChild(label);
+    row.appendChild(avatarAvatarInstance(size, 'Image'));
+    row.appendChild(avatarAvatarInstance(size, 'Initial'));
+    row.appendChild(text('URL rule', urls[size], 'Body / Small', 'text/secondary'));
+    table.appendChild(row);
+  });
+  table.appendChild(text('Fallback rule', '圖片載入失敗（@error）或 avatar 為 null 時顯示 displayName 首字；alt 使用 displayName；網址只含 uploadId，不含 userId。', 'Body / Small', 'text/secondary'));
+  columns.appendChild(table);
+
+  screen.appendChild(columns);
+  return screen;
+}
+
+function avatarSettingsScreenFactories(): Array<() => FrameNode> {
+  return [() => avatarSettingsDialogScreen(false), () => avatarSettingsDialogScreen(true), avatarSettingsStatesScreen, accountAvatarEntryScreen];
+}
+
+function avatarSettingsSection(): FrameNode {
+  const section = auto('Section / Account / Avatar Settings', 'VERTICAL', { gap: 24 });
+  tag(section, 'avatar-settings-screens');
+  section.appendChild(text('Section title', 'Account / Avatar Settings', 'Heading / H2'));
+  const row = auto('Screens / Account / Avatar Settings', 'HORIZONTAL', { gap: 48 });
+  avatarSettingsScreenFactories().forEach((create) => {
+    const screen = create();
+    tag(screen, 'screen');
+    row.appendChild(screen);
+  });
+  section.appendChild(row);
+  return section;
+}
+
+async function generateAvatarSettingsOnly(): Promise<FrameNode> {
+  const screensRoot = await existingGeneratedRoot('03 · Screens', 'Flowboard Screens');
+  const componentsRoot = await existingGeneratedRoot('02 · Components', 'Flowboard Components');
+  if (!screensRoot || !componentsRoot) throw new Error('Existing Flowboard Screens and Components are required; run Generate All first.');
+  await buildFoundations();
+  await hydrateComponentCache();
+  if (!componentSets.Button || !componentSets['Project Card']) throw new Error('Button and Project Card components are required; run Generate All first.');
+
+  await figma.setCurrentPageAsync(screensRoot.parent as PageNode);
+  screensRoot.children.find((child) => child.getPluginData(PLUGIN_KEY) === 'avatar-settings-screens')?.remove();
+  await figma.setCurrentPageAsync(componentsRoot.parent as PageNode);
+  componentsRoot.children.find((child) => child.getPluginData(PLUGIN_KEY) === 'avatar-settings-components')?.remove();
+  createAvatarSettingsComponents(componentsRoot);
+
+  await figma.setCurrentPageAsync(screensRoot.parent as PageNode);
+  const anchorIndex = screensRoot.children.findIndex((child) => child.getPluginData(PLUGIN_KEY) === 'email-verification-screens');
+  screensRoot.insertChild(anchorIndex < 0 ? screensRoot.children.length : anchorIndex + 1, avatarSettingsSection());
+  return screensRoot;
+}
+
+// ── v16 · Board / Phase A Cards ─────────────────────────────────────────────
+// Sources: design/card-create-dialog-phase-a.svg, card-detail-dialog-phase-a.svg,
+// card-states-phase-a.svg (docs/features/board.md §2 phase A: title + description only).
+
+type CardFieldKind = 'Title' | 'Description';
+type CardFieldState = 'Default' | 'Focused' | 'Error';
+type CardDialogMode = 'Create' | 'Detail';
+type CardDialogState = 'Default' | 'TitleError' | 'Conflict' | 'ReadOnly';
+
+const CARD_DIALOG_VARIANTS: ReadonlyArray<[CardDialogMode, CardDialogState]> = [
+  ['Create', 'Default'],
+  ['Create', 'TitleError'],
+  ['Detail', 'Default'],
+  ['Detail', 'Conflict'],
+  ['Detail', 'ReadOnly'],
+];
+
+const CARD_ICONS = {
+  close: AVATAR_ICONS.close,
+  plus: AVATAR_ICONS.plus,
+  alert: AVATAR_ICONS.alert,
+  archive: '<rect x="3" y="4" width="18" height="5" rx="1" stroke="currentColor" stroke-width="2"/><path d="M5 9v10h14V9M10 13h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="2"/>',
+};
+
+/** Fixed width with Hug height; resize() would otherwise lock both axes. */
+function hugHeight(node: FrameNode | ComponentNode, width: number): void {
+  node.resize(width, Math.max(node.height, 1));
+  node.counterAxisSizingMode = node.layoutMode === 'VERTICAL' ? 'FIXED' : 'AUTO';
+  node.primaryAxisSizingMode = node.layoutMode === 'VERTICAL' ? 'AUTO' : 'FIXED';
+}
+
+function wrappedText(name: string, content: string, width: number, style: keyof typeof typeScale = 'Body / Medium', colorName = 'text/primary'): TextNode {
+  const node = text(name, content, style, colorName);
+  node.textAutoResize = 'HEIGHT';
+  node.resize(width, node.height);
+  return node;
+}
+
+function cardFieldVariant(kind: CardFieldKind, state: CardFieldState): ComponentNode {
+  const width = 536;
+  const field = figma.createComponent();
+  field.name = `Kind=${kind}, State=${state}`;
+  field.description = kind === 'Title'
+    ? 'board/CardTitleField · required · trim 後 1–200 字；有送時不可為空'
+    : 'board/CardDescriptionField · optional · 最多 5000 字；空字串代表清空（存成 null）';
+  field.layoutMode = 'VERTICAL';
+  field.itemSpacing = 8;
+  field.fills = [];
+  hugHeight(field, width);
+
+  const label = auto('Label row', 'HORIZONTAL', { gap: 8 });
+  label.appendChild(text('Label', kind === 'Title' ? '卡片標題' : '描述', 'Label / Medium'));
+  label.appendChild(kind === 'Title' ? text('Required mark', '＊', 'Label / Medium', 'action/primary-hover') : text('Hint', '選填', 'Body / Small', 'text/secondary'));
+  field.appendChild(label);
+
+  const control = auto(kind === 'Title' ? 'Input control' : 'Textarea control', 'VERTICAL', { padding: [14, 16], fill: 'bg/surface', radius: 'radius/md' });
+  fixed(control, width, kind === 'Title' ? 52 : 144);
+  stretch(control);
+  const strokeColor = state === 'Focused' ? 'action/primary' : state === 'Error' ? 'action/primary-hover' : 'border/strong';
+  applyStroke(control, strokeColor, state === 'Default' ? 1 : 2);
+  const placeholder = kind === 'Title' ? '例如：建立使用者註冊 API' : '補充背景、驗收條件或相關連結';
+  const value = state === 'Error' ? '' : kind === 'Title' ? '建立使用者註冊 API' : placeholder;
+  const valueNode = text('Value', value || placeholder, 'Body / Medium', state === 'Error' || (kind === 'Description' && state === 'Default') ? 'text/tertiary' : 'text/primary');
+  if (kind === 'Description') {
+    valueNode.textAutoResize = 'HEIGHT';
+    valueNode.resize(width - 32, valueNode.height);
+  }
+  appendStretched(control, valueNode);
+  field.appendChild(control);
+
+  const meta = auto('Meta row', 'HORIZONTAL', { gap: 12 });
+  meta.counterAxisAlignItems = 'CENTER';
+  meta.primaryAxisAlignItems = 'SPACE_BETWEEN';
+  hugHeight(meta, width);
+  stretch(meta);
+  const helper = state === 'Error'
+    ? text('Helper', '卡片標題不可為空', 'Body / Small', 'action/primary-hover')
+    : text('Helper', kind === 'Title' ? '請用一句可執行、方便團隊理解的工作名稱。' : '', 'Body / Small', 'text/secondary');
+  meta.appendChild(helper);
+  meta.appendChild(text('Counter', kind === 'Title' ? (state === 'Error' ? '0 / 200' : '11 / 200') : '0 / 5000', 'Label / Small', 'text/secondary'));
+  field.appendChild(meta);
+  return field;
+}
+
+function cardDialogButton(style: 'Primary' | 'Outline', label: string, width: number, disabled = false): InstanceNode | FrameNode {
+  return avatarButton(style, label, width, 48, disabled ? { muted: true } : {});
+}
+
+function archiveCardButton(): FrameNode {
+  const button = auto('Archive card button', 'HORIZONTAL', { gap: 8, padding: [12, 16], fill: 'action/primary-soft', radius: 'radius/md' });
+  button.counterAxisAlignItems = 'CENTER';
+  button.appendChild(icon('Archive icon', CARD_ICONS.archive, 18, 'category/coral'));
+  button.appendChild(text('Label', '封存卡片', 'Label / Medium', 'category/coral'));
+  return button;
+}
+
+function cardConflictNotice(width: number): FrameNode {
+  const notice = auto('Version conflict notice', 'HORIZONTAL', { gap: 12, padding: [16, 16], fill: 'flow/review-soft', radius: 'radius/md' });
+  applyStroke(notice, 'flow/review');
+  notice.counterAxisAlignItems = 'CENTER';
+  hugHeight(notice, width);
+  notice.appendChild(icon('Alert icon', CARD_ICONS.alert, 20, 'category/amber'));
+  const copy = auto('Notice copy', 'VERTICAL', { gap: 4 });
+  copy.layoutGrow = 1;
+  copy.appendChild(text('Notice title', '這張卡片已被其他成員修改', 'Label / Medium', 'category/amber'));
+  copy.appendChild(text('Notice detail', '你這次的修改沒有儲存。重新載入後會顯示最新內容。', 'Body / Small', 'category/amber'));
+  notice.appendChild(copy);
+  const reload = auto('Reload button', 'HORIZONTAL', { padding: [12, 20], fill: 'bg/surface', radius: 'radius/md' });
+  applyStroke(reload, 'flow/review');
+  reload.appendChild(text('Label', '重新載入', 'Label / Medium', 'category/amber'));
+  notice.appendChild(reload);
+  return notice;
+}
+
+function viewerBadge(): FrameNode {
+  const badge = auto('Viewer badge', 'HORIZONTAL', { gap: 8, padding: [6, 14], fill: 'category/slate-soft', radius: 'radius/full' });
+  badge.counterAxisAlignItems = 'CENTER';
+  badge.appendChild(icon('Eye icon', CARD_ICONS.eye, 18, 'category/slate'));
+  badge.appendChild(text('Label', '檢視者 · 只能查看', 'Label / Small', 'category/slate'));
+  return badge;
+}
+
+function cardField(kind: CardFieldKind, state: CardFieldState, options: { value?: string; counter?: string; hint?: string; controlHeight?: number } = {}): InstanceNode | FrameNode {
+  const { value, counter, hint, controlHeight } = options;
+  const field = instance(componentVariant('Card Form Field', `Kind=${kind}, State=${state}`), `${kind} field`);
+  if (value !== undefined) {
+    overrideText(field, 'Value', value);
+    const valueNode = (field as any).findOne((node: SceneNode) => node.type === 'TEXT' && node.name === 'Value') as TextNode | null;
+    if (valueNode) applyFill(valueNode, 'text/primary');
+  }
+  if (counter) overrideText(field, 'Counter', counter);
+  if (hint) overrideText(field, 'Hint', hint);
+  if (controlHeight) {
+    const control = (field as any).findOne((node: SceneNode) => node.name === 'Textarea control') as FrameNode | null;
+    if (control) control.resize(control.width, controlHeight);
+  }
+  return field;
+}
+
+/** Append to a vertical Auto Layout parent, then fill its width (layoutAlign only applies after append). */
+function appendStretched(parent: FrameNode | ComponentNode, child: SceneNode): void {
+  parent.appendChild(child);
+  stretch(child);
+}
+
+function cardDialogVariant(mode: CardDialogMode, state: CardDialogState): ComponentNode {
+  const create = mode === 'Create';
+  const width = create ? 600 : 680;
+  const contentWidth = width - 64;
+  const dialog = figma.createComponent();
+  dialog.name = `Mode=${mode}, State=${state}`;
+  dialog.description = create
+    ? 'board/CreateCardDialog · POST /board/addCard · 新增在欄位最下面；成功後以回應的 card 更新畫面，不重新載入看板'
+    : 'board/CardDetailDialog · PATCH /board/updateCard、/board/archiveCard 帶 expectedVersion；409／7001 顯示衝突並停用儲存，VIEWER 唯讀';
+  dialog.layoutMode = 'VERTICAL';
+  dialog.itemSpacing = 0;
+  hugHeight(dialog, width);
+  applyFill(dialog, 'bg/surface');
+  setRadius(dialog, 'radius/xl');
+  dialog.clipsContent = true;
+  dialog.effects = [{ type: 'DROP_SHADOW', color: { ...hex('#111827'), a: 0.24 }, offset: { x: 0, y: 16 }, radius: 24, spread: 0, visible: true, blendMode: 'NORMAL' }];
+
+  const header = auto('Dialog header', 'HORIZONTAL', { padding: [32, 32, 20, 32] });
+  header.primaryAxisAlignItems = 'SPACE_BETWEEN';
+  header.counterAxisAlignItems = 'MIN';
+  hugHeight(header, width);
+  const titleCopy = auto('Title copy', 'VERTICAL', { gap: 4 });
+  titleCopy.appendChild(text('Eyebrow', create ? '卡片' : '卡片 · 位於「正在進行」', 'Label / Small', 'text/secondary'));
+  titleCopy.appendChild(text('Title', create ? '新增卡片' : '卡片詳情', 'Heading / H2'));
+  header.appendChild(titleCopy);
+  if (state !== 'Conflict') header.appendChild(avatarIconButton('Close button', CARD_ICONS.close, 44));
+  dialog.appendChild(header);
+  dialog.appendChild(avatarDivider(width));
+
+  const body = auto('Dialog body', 'VERTICAL', { gap: 20, padding: [24, 32] });
+  hugHeight(body, width);
+
+  if (create) {
+    const rail = auto('Target column', 'HORIZONTAL', { gap: 12, padding: [10, 12], fill: 'bg/subtle', radius: 'radius/md' });
+    applyStroke(rail, 'border/default');
+    rail.counterAxisAlignItems = 'CENTER';
+    hugHeight(rail, contentWidth);
+    const accent = figma.createRectangle(); accent.name = 'Column accent'; accent.resize(4, 32); accent.cornerRadius = 2; applyFill(accent, 'flow/ready');
+    rail.appendChild(accent);
+    const railCopy = auto('Column copy', 'VERTICAL', { gap: 2 });
+    railCopy.layoutGrow = 1;
+    railCopy.appendChild(text('Label', '新增至', 'Body / Small', 'text/secondary'));
+    railCopy.appendChild(text('Column', '準備開始', 'Label / Medium'));
+    rail.appendChild(railCopy);
+    rail.appendChild(text('Position', '新增在欄位最下面', 'Body / Small', 'text/secondary'));
+    body.appendChild(rail);
+    appendStretched(body, cardField('Title', state === 'TitleError' ? 'Error' : 'Focused'));
+    appendStretched(body, state === 'TitleError'
+      ? cardField('Description', 'Default', { value: '完成註冊 API 與 DTO 驗證。', counter: '15 / 5000', controlHeight: 88 })
+      : cardField('Description', 'Default'));
+  } else if (state === 'ReadOnly') {
+    body.appendChild(viewerBadge());
+    body.appendChild(wrappedText('Card title', 'Session Cookie 驗證流程', contentWidth, 'Heading / Auth Card'));
+    const description = auto('Description', 'VERTICAL', { gap: 8 });
+    description.appendChild(text('Label', '描述', 'Label / Medium'));
+    description.appendChild(wrappedText('Value', '使用隨機 session id 作為 Cookie 值；Redis 保存雜湊後的 key。完成後由 Socket handshake middleware 驗證登入狀態。', contentWidth));
+    body.appendChild(description);
+    body.appendChild(text('Card meta', '建立於 2026/11/03 10:42　·　最後更新 2026/11/03 11:05', 'Body / Small', 'text/secondary'));
+  } else {
+    if (state === 'Conflict') body.appendChild(cardConflictNotice(contentWidth));
+    appendStretched(body, cardField('Title', state === 'Conflict' ? 'Default' : 'Focused', {
+      value: state === 'Conflict' ? 'Session Cookie 驗證流程（我的修改）' : 'Session Cookie 驗證流程',
+      counter: '19 / 200',
+    }));
+    if (state !== 'Conflict') {
+      appendStretched(body, cardField('Description', 'Default', {
+        value: '使用隨機 session id 作為 Cookie 值；Redis 保存雜湊後的 key。\n完成後由 Socket handshake middleware 驗證登入狀態。',
+        counter: '62 / 5000',
+        hint: '選填，清空即移除描述',
+        controlHeight: 200,
+      }));
+      body.appendChild(text('Card meta', '建立於 2026/11/03 10:42　·　最後更新 2026/11/03 11:05', 'Body / Small', 'text/secondary'));
+    }
+  }
+  dialog.appendChild(body);
+  dialog.appendChild(avatarDivider(width));
+
+  const footerWrap = auto('Footer wrap', 'VERTICAL', { padding: [24, 32, 32, 32] });
+  hugHeight(footerWrap, width);
+  let footer: FrameNode;
+  if (create) {
+    const hint = text('Footer hint', '建立後可在卡片詳情中修改。', 'Body / Small', 'text/secondary');
+    const buttons = auto('Buttons', 'HORIZONTAL', { gap: 12 });
+    buttons.appendChild(cardDialogButton('Outline', '取消', 96));
+    buttons.appendChild(cardDialogButton('Primary', '建立', 108));
+    footer = avatarFooter(contentWidth, [hint, buttons], true);
+  } else if (state === 'ReadOnly') {
+    footer = avatarFooter(contentWidth, [cardDialogButton('Outline', '關閉', 96)]);
+  } else {
+    const buttons = auto('Buttons', 'HORIZONTAL', { gap: 12 });
+    buttons.appendChild(cardDialogButton('Outline', '取消', 96));
+    // After a 409 the stale version must not be resent, so Save stays disabled until reload.
+    buttons.appendChild(cardDialogButton('Primary', '儲存', 108, state === 'Conflict'));
+    footer = state === 'Conflict' ? avatarFooter(contentWidth, [buttons]) : avatarFooter(contentWidth, [archiveCardButton(), buttons], true);
+  }
+  footer.resize(contentWidth, 48);
+  footerWrap.appendChild(footer);
+  dialog.appendChild(footerWrap);
+  return dialog;
+}
+
+function archiveCardConfirmComponent(): ComponentNode {
+  const confirm = figma.createComponent();
+  confirm.name = 'Archive Card Confirm';
+  confirm.description = 'board/ArchiveCardConfirm · shadcn-vue/AlertDialog · 封存目前無法還原；封存中按鈕顯示「封存中…」並停用';
+  confirm.layoutMode = 'VERTICAL';
+  confirm.itemSpacing = 16;
+  setPadding(confirm, 28);
+  hugHeight(confirm, 440);
+  applyFill(confirm, 'bg/surface');
+  setRadius(confirm, 'radius/xl');
+  confirm.effects = [{ type: 'DROP_SHADOW', color: { ...hex('#111827'), a: 0.18 }, offset: { x: 0, y: 8 }, radius: 28, spread: 0, visible: true, blendMode: 'NORMAL' }];
+  confirm.appendChild(text('Title', '封存這張卡片？', 'Heading / Auth Card'));
+  confirm.appendChild(wrappedText('Body', '「Session Cookie 驗證流程」會從看板上移除。目前無法還原封存的卡片。', 384));
+  const buttons = auto('Buttons', 'HORIZONTAL', { gap: 12 });
+  buttons.appendChild(cardDialogButton('Outline', '取消', 96));
+  buttons.appendChild(cardDialogButton('Primary', '封存', 116));
+  confirm.appendChild(avatarFooter(384, [buttons]));
+  return confirm;
+}
+
+function createBoardPhaseAComponents(root: FrameNode): void {
+  const section = auto('Board Phase A components', 'VERTICAL', { gap: 24 });
+  tag(section, 'board-phase-a-components');
+  section.appendChild(text('Section title', 'Board / Phase A Cards', 'Heading / H2'));
+
+  const fieldRow = auto('Card Form Field', 'HORIZONTAL', { gap: 24 });
+  section.appendChild(fieldRow);
+  componentSets['Card Form Field'] = componentSet(
+    'Card Form Field',
+    [
+      cardFieldVariant('Title', 'Default'),
+      cardFieldVariant('Title', 'Focused'),
+      cardFieldVariant('Title', 'Error'),
+      cardFieldVariant('Description', 'Default'),
+    ],
+    fieldRow,
+  );
+
+  const dialogRow = auto('Card Dialog', 'HORIZONTAL', { gap: 24 });
+  section.appendChild(dialogRow);
+  componentSets['Card Dialog'] = componentSet('Card Dialog', CARD_DIALOG_VARIANTS.map(([mode, state]) => cardDialogVariant(mode, state)), dialogRow);
+
+  const confirmRow = auto('Archive Card Confirm row', 'HORIZONTAL', { gap: 24 });
+  section.appendChild(confirmRow);
+  const confirm = archiveCardConfirmComponent();
+  tag(confirm, 'component');
+  standaloneComponents[confirm.name] = confirm;
+  confirmRow.appendChild(confirm);
+
+  root.appendChild(section);
+}
+
+/** Phase A board: cards show the title only. */
+function phaseABoardCard(titleValue: string, selected = false): FrameNode {
+  const card = auto(`Card / ${titleValue}`, 'VERTICAL', { padding: [16], fill: 'bg/surface', radius: 'radius/lg' });
+  hugHeight(card, 248);
+  if (selected) applyStroke(card, 'action/primary', 2);
+  card.appendChild(text('Title', titleValue, 'Label / Medium'));
+  return card;
+}
+
+function phaseABoardBackdrop(selectedTitle?: string): FrameNode {
+  const screen = auto('Board backdrop', 'VERTICAL', { fill: 'bg/canvas' });
+  fixed(screen, 1440, 900);
+  screen.appendChild(appHeader());
+  const content = auto('Main content', 'VERTICAL', { gap: 28, padding: [32] });
+  const heading = auto('Board name', 'VERTICAL', { gap: 6 });
+  heading.appendChild(text('Breadcrumb', 'Jeffery 的工作區 / Flowboard 即時協作', 'Label / Small', 'text/secondary'));
+  heading.appendChild(text('Title', '產品開發看板', 'Heading / H2'));
+  content.appendChild(heading);
+  const columns = auto('Kanban columns', 'HORIZONTAL', { gap: 16 });
+  const data: Array<[string, string, string[]]> = [
+    ['準備開始', 'flow/ready', ['規劃工作區首頁資訊架構', '建立新增看板 API']],
+    ['正在進行', 'flow/active', ['Session Cookie 驗證流程']],
+    ['等待檢視', 'flow/review', []],
+    ['已完成', 'flow/done', []],
+  ];
+  data.forEach(([name, colorName, titles]) => {
+    const column = boardColumn(name, String(titles.length).padStart(2, '0'), colorName, []);
+    titles.forEach((titleValue, index) => column.insertChild(1 + index, phaseABoardCard(titleValue, titleValue === selectedTitle)));
+    columns.appendChild(column);
+  });
+  content.appendChild(columns);
+  screen.appendChild(content);
+  return screen;
+}
+
+function cardDialogScreenPhaseA(mode: CardDialogMode): FrameNode {
+  const screen = auto(`${mode === 'Create' ? 'Create Card' : 'Card Detail'} · Phase A / Desktop / 1440×900`, 'VERTICAL', { fill: 'bg/canvas' });
+  fixed(screen, 1440, 900);
+  screen.clipsContent = true;
+
+  const background = phaseABoardBackdrop(mode === 'Detail' ? 'Session Cookie 驗證流程' : undefined);
+  screen.appendChild(background);
+  background.layoutPositioning = 'ABSOLUTE';
+  background.x = 0;
+  background.y = 0;
+
+  const scrim = auto('Dialog scrim', 'VERTICAL', { fill: 'bg/dark' });
+  fixed(scrim, 1440, 900);
+  scrim.opacity = 0.62;
+  screen.appendChild(scrim);
+  scrim.layoutPositioning = 'ABSOLUTE';
+  scrim.x = 0;
+  scrim.y = 0;
+
+  const dialog = instance(componentVariant('Card Dialog', `Mode=${mode}, State=Default`), 'Card dialog');
+  screen.appendChild(dialog);
+  dialog.layoutPositioning = 'ABSOLUTE';
+  dialog.x = Math.round((1440 - dialog.width) / 2);
+  dialog.y = Math.max(32, Math.round((900 - dialog.height) / 2));
+  return screen;
+}
+
+function cardStatesScreenPhaseA(): FrameNode {
+  const screen = auto('Card States · Phase A / Spec', 'VERTICAL', { gap: 24, padding: [40], fill: 'bg/canvas' });
+  hugHeight(screen, 1440);
+  screen.appendChild(text('Title', 'CARD STATES / PHASE A / SPEC PAGE', 'Heading / H2'));
+  screen.appendChild(text('Description', 'A 階段卡片只有標題與描述；每個面板只呈現會改變的部分。', 'Body / Medium', 'text/secondary'));
+
+  const panels: Array<{ name: string; note: string; build: () => SceneNode }> = [
+    {
+      name: '1　標題錯誤',
+      note: '標題 trim 後為空或超過 200 字。前端先擋，後端 400 時同樣顯示在欄位下方；不清除使用者已輸入的描述。',
+      build: () => instance(componentVariant('Card Dialog', 'Mode=Create, State=TitleError'), 'Card dialog title error'),
+    },
+    {
+      name: '2　版本衝突（409）',
+      note: '儲存或封存時別人已先修改。顯示提示，不覆蓋對方；「重新載入」會重新取得看板並以最新內容重開這張卡片。',
+      build: () => instance(componentVariant('Card Dialog', 'Mode=Detail, State=Conflict'), 'Card dialog conflict'),
+    },
+    {
+      name: '3　檢視者（VIEWER）唯讀',
+      note: '內容以純文字呈現，沒有輸入框、儲存與封存；看板上也不顯示「＋ 新增卡片」。後端對 VIEWER 的修改一律回 404。',
+      build: () => instance(componentVariant('Card Dialog', 'Mode=Detail, State=ReadOnly'), 'Card dialog read only'),
+    },
+    {
+      name: '4　封存確認',
+      note: '從卡片詳情按「封存卡片」後開啟。封存目前無法還原，所以一定要確認；封存中按鈕顯示「封存中…」並停用。',
+      build: () => {
+        // A plain frame (no Auto Layout) holds the scrim and centres the confirm dialog.
+        const stage = figma.createFrame();
+        stage.name = 'Archive confirm stage';
+        stage.resize(640, 420);
+        stage.fills = [{ ...solid(colors['bg/dark']), opacity: 0.62 }];
+        stage.cornerRadius = radii['radius/xl'];
+        const confirm = instance(localComponent('Archive Card Confirm'), 'Archive card confirm');
+        stage.appendChild(confirm);
+        confirm.x = Math.round((640 - confirm.width) / 2);
+        confirm.y = Math.round((420 - confirm.height) / 2);
+        return stage;
+      },
+    },
+  ];
+
+  for (let index = 0; index < panels.length; index += 2) {
+    const row = auto(`State row ${index / 2 + 1}`, 'HORIZONTAL', { gap: 40 });
+    row.counterAxisAlignItems = 'MIN';
+    panels.slice(index, index + 2).forEach(({ name, note, build }) => {
+      const panel = auto(`State / ${name}`, 'VERTICAL', { gap: 12 });
+      panel.appendChild(text('State label', name, 'Heading / H3'));
+      panel.appendChild(wrappedText('State note', note, 600, 'Body / Small', 'text/secondary'));
+      panel.appendChild(build());
+      row.appendChild(panel);
+    });
+    screen.appendChild(row);
+  }
+  return screen;
+}
+
+function boardPhaseAScreenFactories(): Array<() => FrameNode> {
+  return [() => cardDialogScreenPhaseA('Create'), () => cardDialogScreenPhaseA('Detail'), cardStatesScreenPhaseA];
+}
+
+function boardPhaseASection(): FrameNode {
+  const section = auto('Section / Board / Phase A Cards', 'VERTICAL', { gap: 24 });
+  tag(section, 'board-phase-a-screens');
+  section.appendChild(text('Section title', 'Board / Phase A Cards', 'Heading / H2'));
+  const row = auto('Screens / Board / Phase A Cards', 'HORIZONTAL', { gap: 48 });
+  row.counterAxisAlignItems = 'MIN';
+  boardPhaseAScreenFactories().forEach((create) => {
+    const screen = create();
+    tag(screen, 'screen');
+    row.appendChild(screen);
+  });
+  section.appendChild(row);
+  return section;
+}
+
+async function generateBoardPhaseAOnly(): Promise<FrameNode> {
+  const screensRoot = await existingGeneratedRoot('03 · Screens', 'Flowboard Screens');
+  const componentsRoot = await existingGeneratedRoot('02 · Components', 'Flowboard Components');
+  if (!screensRoot || !componentsRoot) throw new Error('Existing Flowboard Screens and Components are required; run Generate All first.');
+  await buildFoundations();
+  await hydrateComponentCache();
+  if (!componentSets.Button || !componentSets['Task Card'] || !componentSets['Notification Trigger'] || !componentSets.Avatar) {
+    throw new Error('Button, Task Card, Notification Trigger and Avatar components are required; run Generate All first.');
+  }
+
+  await figma.setCurrentPageAsync(screensRoot.parent as PageNode);
+  screensRoot.children.find((child) => child.getPluginData(PLUGIN_KEY) === 'board-phase-a-screens')?.remove();
+  await figma.setCurrentPageAsync(componentsRoot.parent as PageNode);
+  componentsRoot.children.find((child) => child.getPluginData(PLUGIN_KEY) === 'board-phase-a-components')?.remove();
+  createBoardPhaseAComponents(componentsRoot);
+
+  await figma.setCurrentPageAsync(screensRoot.parent as PageNode);
+  screensRoot.appendChild(boardPhaseASection());
+  return screensRoot;
+}
+
+// ── v17 · Board / Phase A+ Category & Labels ────────────────────────────────
+// Sources: design/card-dialog-phase-a-plus.svg, card-taxonomy-states-phase-a-plus.svg
+// (docs/features/board.md §4.5: one category per card with 14 colors, up to 5 plain-text labels).
+
+type CategoryColorKey = (typeof categoryColorKeys)[number];
+type TaxonomyFieldKind = 'Category' | 'Labels';
+type TaxonomyFieldState = 'Default' | 'Focused' | 'Limit' | 'Error';
+type BoardCardAPlusContent = 'Full' | 'CategoryOnly' | 'LabelsOnly' | 'TitleOnly';
+
+const TAXONOMY_FIELD_VARIANTS: ReadonlyArray<[TaxonomyFieldKind, TaxonomyFieldState]> = [
+  ['Category', 'Default'],
+  ['Category', 'Focused'],
+  ['Labels', 'Default'],
+  ['Labels', 'Focused'],
+  ['Labels', 'Limit'],
+  ['Labels', 'Error'],
+];
+
+const TAXONOMY_ICONS = {
+  chevron: '<path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  search: '<circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/><path d="m16.5 16.5 4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  check: '<path d="m5 12 5 5 9-10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  xSmall: '<path d="m7 7 10 10M17 7 7 17" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>',
+};
+
+/** Flexible gap for horizontal rows; call after the parent has been appended to. */
+function appendSpacer(row: FrameNode): void {
+  const spacer = figma.createFrame();
+  spacer.name = 'Spacer';
+  spacer.fills = [];
+  spacer.resize(1, 1);
+  row.appendChild(spacer);
+  spacer.layoutGrow = 1;
+}
+
+function categoryChipVariant(colorKey: CategoryColorKey): ComponentNode {
+  const chip = figma.createComponent();
+  chip.name = `Color=${colorKey}`;
+  chip.description = 'board/CategoryChip · 一張卡片最多一個類別；顏色來自 contracts CARD_CATEGORY_COLOR_KEYS';
+  chip.layoutMode = 'HORIZONTAL';
+  chip.primaryAxisSizingMode = 'AUTO';
+  chip.counterAxisSizingMode = 'AUTO';
+  setPadding(chip, 2, 10);
+  applyFill(chip, `category/${colorKey}-soft`);
+  setRadius(chip, 'radius/full');
+  chip.appendChild(text('Label', '類別', 'Label / Small', `category/${colorKey}`));
+  return chip;
+}
+
+function categoryChip(colorKey: CategoryColorKey, label: string): InstanceNode | FrameNode {
+  const chip = instance(componentVariant('Category Chip', `Color=${colorKey}`), `Category chip / ${label}`);
+  overrideText(chip, 'Label', label);
+  return chip;
+}
+
+function labelChipComponent(): ComponentNode {
+  const chip = figma.createComponent();
+  chip.name = 'Label Chip';
+  chip.description = 'board/LabelChip · 標籤沒有顏色；× 移除；輸入框為空時 Backspace 移除最後一個';
+  chip.layoutMode = 'HORIZONTAL';
+  chip.primaryAxisSizingMode = 'AUTO';
+  chip.counterAxisSizingMode = 'AUTO';
+  chip.counterAxisAlignItems = 'CENTER';
+  chip.itemSpacing = 6;
+  setPadding(chip, 4, 8, 4, 12);
+  applyFill(chip, 'bg/canvas');
+  setRadius(chip, 'radius/sm');
+  chip.appendChild(text('Label', 'Auth', 'Label / Small'));
+  chip.appendChild(icon('Remove icon', TAXONOMY_ICONS.xSmall, 14, 'text/secondary'));
+  return chip;
+}
+
+function labelChip(label: string): InstanceNode | FrameNode {
+  const chip = instance(localComponent('Label Chip'), `Label chip / ${label}`);
+  overrideText(chip, 'Label', label);
+  return chip;
+}
+
+function taxonomyFieldVariant(kind: TaxonomyFieldKind, state: TaxonomyFieldState): ComponentNode {
+  const width = 536;
+  const field = figma.createComponent();
+  field.name = `Kind=${kind}, State=${state}`;
+  field.description = kind === 'Category'
+    ? 'board/CardCategoryField · 可篩選的下拉選單；選取送 categoryId，「不設定類別」送 null'
+    : 'board/CardLabelsField · 最多 5 個；Enter 選取既有或建立新標籤；送出時 labelIds 整組取代';
+  field.layoutMode = 'VERTICAL';
+  field.itemSpacing = 8;
+  field.fills = [];
+  hugHeight(field, width);
+
+  const label = auto('Label row', 'HORIZONTAL', { gap: 8 });
+  label.appendChild(text('Label', kind === 'Category' ? '類別' : '標籤', 'Label / Medium'));
+  label.appendChild(text('Hint', '選填', 'Body / Small', 'text/secondary'));
+  field.appendChild(label);
+
+  const control = auto('Control', 'HORIZONTAL', { gap: 8, padding: [0, 12], fill: 'bg/surface', radius: 'radius/md' });
+  fixed(control, width, 52);
+  control.counterAxisAlignItems = 'CENTER';
+  const strokeColor = state === 'Focused' ? 'action/primary' : state === 'Error' ? 'action/primary-hover' : 'border/strong';
+  applyStroke(control, strokeColor, state === 'Default' || state === 'Limit' ? 1 : 2);
+
+  if (kind === 'Category') {
+    if (state === 'Focused') {
+      control.appendChild(icon('Search icon', TAXONOMY_ICONS.search, 20, 'text/secondary'));
+      control.appendChild(text('Value', '搜尋或建立類別', 'Body / Medium', 'text/tertiary'));
+    } else {
+      control.appendChild(categoryChip('mint', '後端'));
+      appendSpacer(control);
+      control.appendChild(icon('Chevron icon', TAXONOMY_ICONS.chevron, 20, 'text/secondary'));
+    }
+  } else if (state === 'Error') {
+    control.appendChild(text('Value', 'Socket handshake middleware 驗證', 'Body / Medium'));
+  } else {
+    const chips = state === 'Limit' ? ['Auth', 'Backend', 'Board', 'Testing', 'UX'] : state === 'Focused' ? ['Auth'] : ['Auth', 'Backend'];
+    chips.forEach((name) => control.appendChild(labelChip(name)));
+    if (state === 'Focused') control.appendChild(text('Value', 'Fr', 'Body / Medium'));
+    if (state === 'Default') control.appendChild(text('Value', '輸入後按 Enter 新增', 'Body / Medium', 'text/tertiary'));
+  }
+  field.appendChild(control);
+  stretch(control);
+
+  if (kind === 'Labels') {
+    const meta = auto('Meta row', 'HORIZONTAL', { gap: 12 });
+    meta.counterAxisAlignItems = 'CENTER';
+    meta.primaryAxisAlignItems = 'SPACE_BETWEEN';
+    hugHeight(meta, width);
+    const helperCopy: Record<TaxonomyFieldState, [string, string]> = {
+      Default: ['可選擇既有標籤或建立新標籤，依名稱排序顯示。', 'text/secondary'],
+      Focused: ['', 'text/secondary'],
+      Limit: ['已達 5 個標籤上限，移除後才能再新增。', 'text/secondary'],
+      Error: ['標籤名稱最多 20 字', 'action/primary-hover'],
+    };
+    const [helper, helperColor] = helperCopy[state];
+    meta.appendChild(text('Helper', helper, 'Body / Small', helperColor));
+    const counter = state === 'Limit' ? '5 / 5' : state === 'Focused' ? '1 / 5' : state === 'Error' ? '0 / 5' : '2 / 5';
+    meta.appendChild(text('Counter', counter, 'Label / Small', state === 'Limit' ? 'action/primary-hover' : 'text/secondary'));
+    field.appendChild(meta);
+    stretch(meta);
+  }
+  return field;
+}
+
+function taxonomyField(kind: TaxonomyFieldKind, state: TaxonomyFieldState): InstanceNode | FrameNode {
+  return instance(componentVariant('Card Taxonomy Field', `Kind=${kind}, State=${state}`), `${kind} field`);
+}
+
+function menuSurface(name: string, width: number): FrameNode {
+  const menu = auto(name, 'VERTICAL', { gap: 4, padding: [8], fill: 'bg/surface', radius: 'radius/lg' });
+  applyStroke(menu, 'border/default');
+  hugHeight(menu, width);
+  menu.effects = [{ type: 'DROP_SHADOW', color: { ...hex('#111827'), a: 0.16 }, offset: { x: 0, y: 8 }, radius: 20, spread: 0, visible: true, blendMode: 'NORMAL' }];
+  return menu;
+}
+
+/**
+ * Fixed-width row; the trailing node is pushed right with SPACE_BETWEEN.
+ * (A growing spacer inside a Hug row makes Figma freeze the row at its hugged width and clip the rest.)
+ */
+function menuRow(name: string, children: SceneNode[], options: { highlighted?: boolean; trailing?: SceneNode; width?: number } = {}): FrameNode {
+  const row = auto(name, 'HORIZONTAL', { gap: 8, padding: [10, 8], radius: 'radius/sm', fill: options.highlighted ? 'bg/subtle' : undefined });
+  row.counterAxisAlignItems = 'CENTER';
+  row.primaryAxisAlignItems = 'SPACE_BETWEEN';
+  row.resize(options.width ?? 520, 40);
+  row.primaryAxisSizingMode = 'FIXED';
+  row.counterAxisSizingMode = 'AUTO';
+  const leading = auto('Leading', 'HORIZONTAL', { gap: 8 });
+  leading.counterAxisAlignItems = 'CENTER';
+  children.forEach((child) => leading.appendChild(child));
+  row.appendChild(leading);
+  if (options.trailing) row.appendChild(options.trailing);
+  return row;
+}
+
+function categorySwatch(colorKey: CategoryColorKey, selected: boolean): FrameNode {
+  const ring = auto(`Swatch / ${colorKey}`, 'HORIZONTAL', { padding: [3], radius: 'radius/full' });
+  if (selected) applyStroke(ring, 'text/primary', 2);
+  const dot = figma.createEllipse();
+  dot.name = 'Color';
+  dot.resize(24, 24);
+  applyFill(dot, `category/${colorKey}-soft`);
+  applyStroke(dot, `category/${colorKey}`);
+  ring.appendChild(dot);
+  return ring;
+}
+
+function categoryMenuVariant(state: 'List' | 'Create'): ComponentNode {
+  const width = 536;
+  const menu = figma.createComponent();
+  menu.name = `State=${state}`;
+  menu.description = state === 'List'
+    ? 'board/CategoryMenu · 依 normalizedName 排序；目前選取打勾；「不設定類別」送 categoryId: null'
+    : 'board/CategoryMenu create · 名稱不存在（不分大小寫）時出現；14 色，預設第一個未使用的顏色；POST /board/addCategory；409／7002 達 50 個上限';
+  menu.layoutMode = 'VERTICAL';
+  menu.itemSpacing = 4;
+  setPadding(menu, 8);
+  hugHeight(menu, width);
+  applyFill(menu, 'bg/surface');
+  applyStroke(menu, 'border/default');
+  setRadius(menu, 'radius/lg');
+  menu.effects = [{ type: 'DROP_SHADOW', color: { ...hex('#111827'), a: 0.16 }, offset: { x: 0, y: 8 }, radius: 20, spread: 0, visible: true, blendMode: 'NORMAL' }];
+
+  if (state === 'List') {
+    appendStretched(menu, menuRow('None option', [text('Label', '不設定類別', 'Body / Medium', 'text/secondary')]));
+    appendStretched(menu, avatarDivider(width - 16));
+    const items: Array<[CategoryColorKey, string]> = [['coral', '企劃'], ['lavender', '前端'], ['mint', '後端'], ['amber', '設計']];
+    items.forEach(([colorKey, name]) => {
+      const selected = name === '後端';
+      appendStretched(menu, menuRow(`Option / ${name}`, [categoryChip(colorKey, name)], {
+        highlighted: selected,
+        trailing: selected ? icon('Check icon', TAXONOMY_ICONS.check, 20, 'action/primary-hover') : undefined,
+      }));
+    });
+    appendStretched(menu, menuRow('Footer', [text('Label', '依名稱排序 · 共 4 個類別', 'Label / Small', 'text/secondary')]));
+    return menu;
+  }
+
+  appendStretched(menu, menuRow('Empty', [text('Label', '沒有符合「文件」的類別', 'Body / Small', 'text/secondary')]));
+  appendStretched(menu, avatarDivider(width - 16));
+  appendStretched(menu, menuRow('Create option', [icon('Plus icon', CARD_ICONS.plus, 20, 'action/primary-hover'), text('Label', '建立「文件」', 'Label / Medium', 'action/primary-hover')]));
+  const picker = auto('Color picker', 'VERTICAL', { gap: 8, padding: [4, 8] });
+  picker.appendChild(text('Label', '類別色彩', 'Body / Small', 'text/secondary'));
+  const swatches = auto('Swatches', 'HORIZONTAL', { gap: 4 });
+  // coral is already used by 企劃, so the first unused color (rose) is preselected.
+  categoryColorKeys.forEach((colorKey) => swatches.appendChild(categorySwatch(colorKey, colorKey === 'rose')));
+  picker.appendChild(swatches);
+  appendStretched(menu, picker);
+  const buttons = auto('Buttons', 'HORIZONTAL', { gap: 12 });
+  buttons.appendChild(avatarButton('Outline', '取消', 96, 40));
+  buttons.appendChild(avatarButton('Primary', '建立', 96, 40));
+  appendStretched(menu, menuRow('Preview and actions', [
+    text('Preview label', '預覽', 'Body / Small', 'text/secondary'),
+    categoryChip('rose', '文件'),
+  ], { trailing: buttons }));
+  appendStretched(menu, menuRow('Limit error', [text('Label', '已達 50 個上限時（409 / 7002）：「這個專案的類別已達 50 個上限」', 'Body / Small', 'action/primary-hover')]));
+  return menu;
+}
+
+function labelSuggestionsComponent(): ComponentNode {
+  const width = 536;
+  const menu = figma.createComponent();
+  menu.name = 'Label Suggestions';
+  menu.description = 'board/LabelSuggestions · 列出名稱包含輸入文字的既有標籤（不含已選）；Enter 選取第一個；完全相同（不分大小寫）沿用既有；POST /board/addLabel';
+  menu.layoutMode = 'VERTICAL';
+  menu.itemSpacing = 4;
+  setPadding(menu, 8);
+  hugHeight(menu, width);
+  applyFill(menu, 'bg/surface');
+  applyStroke(menu, 'border/default');
+  setRadius(menu, 'radius/lg');
+  menu.effects = [{ type: 'DROP_SHADOW', color: { ...hex('#111827'), a: 0.16 }, offset: { x: 0, y: 8 }, radius: 20, spread: 0, visible: true, blendMode: 'NORMAL' }];
+  appendStretched(menu, menuRow('Option / Frontend', [text('Label', 'Frontend', 'Body / Medium')], {
+    highlighted: true,
+    trailing: text('Shortcut', 'Enter 選取', 'Label / Small', 'text/secondary'),
+  }));
+  appendStretched(menu, menuRow('Create option', [icon('Plus icon', CARD_ICONS.plus, 20, 'action/primary-hover'), text('Label', '建立「Fr」', 'Label / Medium', 'action/primary-hover')]));
+  return menu;
+}
+
+function boardCardAPlusVariant(content: BoardCardAPlusContent): ComponentNode {
+  const card = figma.createComponent();
+  card.name = `Content=${content}`;
+  card.description = 'board/BoardCard · 類別 chip 在標題上方；標籤以「·」串接在標題下方，單行省略；沒有時不顯示該行';
+  card.layoutMode = 'VERTICAL';
+  card.itemSpacing = 8;
+  setPadding(card, 16);
+  hugHeight(card, 256);
+  applyFill(card, 'bg/surface');
+  setRadius(card, 'radius/lg');
+  const data: Record<BoardCardAPlusContent, { title: string; category?: [CategoryColorKey, string]; labels?: string }> = {
+    Full: { title: 'Session Cookie 驗證流程', category: ['mint', '後端'], labels: 'Auth · Backend' },
+    CategoryOnly: { title: '看板卡片樣式', category: ['lavender', '前端'] },
+    LabelsOnly: { title: '整理 Bruno 測試順序', labels: 'Board · Testing' },
+    TitleOnly: { title: '整理部署文件' },
+  };
+  const { title: titleValue, category, labels } = data[content];
+  if (category) card.appendChild(categoryChip(category[0], category[1]));
+  card.appendChild(text('Title', titleValue, 'Label / Medium'));
+  if (labels) card.appendChild(text('Labels', labels, 'Body / Small', 'text/secondary'));
+  return card;
+}
+
+function cardDialogAPlusVariant(mode: 'Create' | 'Detail'): ComponentNode {
+  const create = mode === 'Create';
+  const width = create ? 600 : 680;
+  const contentWidth = width - 64;
+  const dialog = figma.createComponent();
+  dialog.name = create ? 'Mode=Create, State=Default' : 'Mode=Detail, State=ReadOnly';
+  dialog.description = create
+    ? 'board/CreateCardDialog A+ · addCard 加上 categoryId、labelIds；新類別／標籤先呼叫 addCategory／addLabel 取得 id'
+    : 'board/CardDetailDialog A+ VIEWER · 類別與標籤以純文字呈現；沒有時顯示「沒有類別」「沒有標籤」';
+  dialog.layoutMode = 'VERTICAL';
+  dialog.itemSpacing = 0;
+  hugHeight(dialog, width);
+  applyFill(dialog, 'bg/surface');
+  setRadius(dialog, 'radius/xl');
+  dialog.clipsContent = true;
+  dialog.effects = [{ type: 'DROP_SHADOW', color: { ...hex('#111827'), a: 0.24 }, offset: { x: 0, y: 16 }, radius: 24, spread: 0, visible: true, blendMode: 'NORMAL' }];
+
+  const header = auto('Dialog header', 'HORIZONTAL', { padding: [32, 32, 20, 32] });
+  header.primaryAxisAlignItems = 'SPACE_BETWEEN';
+  hugHeight(header, width);
+  const titleCopy = auto('Title copy', 'VERTICAL', { gap: 4 });
+  titleCopy.appendChild(text('Eyebrow', create ? '卡片' : '卡片 · 位於「正在進行」', 'Label / Small', 'text/secondary'));
+  titleCopy.appendChild(text('Title', create ? '新增卡片' : '卡片詳情', 'Heading / H2'));
+  header.appendChild(titleCopy);
+  header.appendChild(avatarIconButton('Close button', CARD_ICONS.close, 44));
+  dialog.appendChild(header);
+  dialog.appendChild(avatarDivider(width));
+
+  const body = auto('Dialog body', 'VERTICAL', { gap: create ? 16 : 20, padding: [20, 32] });
+  hugHeight(body, width);
+  if (create) {
+    const rail = auto('Target column', 'HORIZONTAL', { gap: 12, padding: [10, 12], fill: 'bg/subtle', radius: 'radius/md' });
+    applyStroke(rail, 'border/default');
+    rail.counterAxisAlignItems = 'CENTER';
+    hugHeight(rail, contentWidth);
+    const accent = figma.createRectangle(); accent.name = 'Column accent'; accent.resize(4, 32); accent.cornerRadius = 2; applyFill(accent, 'flow/ready');
+    rail.appendChild(accent);
+    const railCopy = auto('Column copy', 'VERTICAL', { gap: 2 });
+    rail.appendChild(railCopy);
+    railCopy.layoutGrow = 1;
+    railCopy.appendChild(text('Label', '新增至', 'Body / Small', 'text/secondary'));
+    railCopy.appendChild(text('Column', '準備開始', 'Label / Medium'));
+    rail.appendChild(text('Position', '新增在欄位最下面', 'Body / Small', 'text/secondary'));
+    body.appendChild(rail);
+    appendStretched(body, cardField('Title', 'Default', { value: '建立使用者註冊 API', counter: '11 / 200', hint: '' }));
+    appendStretched(body, taxonomyField('Category', 'Default'));
+    appendStretched(body, taxonomyField('Labels', 'Default'));
+    appendStretched(body, cardField('Description', 'Default', { value: '完成註冊 API 與 DTO 驗證。', counter: '16 / 5000', controlHeight: 88 }));
+  } else {
+    body.appendChild(viewerBadge());
+    body.appendChild(wrappedText('Card title', 'Session Cookie 驗證流程', contentWidth, 'Heading / Auth Card'));
+    const categoryRow = auto('Category', 'HORIZONTAL', { gap: 16 });
+    categoryRow.counterAxisAlignItems = 'CENTER';
+    categoryRow.appendChild(text('Label', '類別', 'Label / Medium'));
+    categoryRow.appendChild(categoryChip('mint', '後端'));
+    body.appendChild(categoryRow);
+    const labelsRow = auto('Labels', 'HORIZONTAL', { gap: 16 });
+    labelsRow.appendChild(text('Label', '標籤', 'Label / Medium'));
+    labelsRow.appendChild(text('Value', 'Auth · Backend', 'Body / Medium'));
+    body.appendChild(labelsRow);
+    const description = auto('Description', 'VERTICAL', { gap: 8 });
+    description.appendChild(text('Label', '描述', 'Label / Medium'));
+    description.appendChild(wrappedText('Value', '使用隨機 session id 作為 Cookie 值；Redis 保存雜湊後的 key。', contentWidth));
+    body.appendChild(description);
+    body.appendChild(text('Card meta', '建立於 2026/11/03 10:42　·　最後更新 2026/11/03 11:05', 'Body / Small', 'text/secondary'));
+  }
+  dialog.appendChild(body);
+  dialog.appendChild(avatarDivider(width));
+
+  const footerWrap = auto('Footer wrap', 'VERTICAL', { padding: [24, 32, 32, 32] });
+  hugHeight(footerWrap, width);
+  let footer: FrameNode;
+  if (create) {
+    const hint = text('Footer hint', '建立後可在卡片詳情中修改。', 'Body / Small', 'text/secondary');
+    const buttons = auto('Buttons', 'HORIZONTAL', { gap: 12 });
+    buttons.appendChild(cardDialogButton('Outline', '取消', 96));
+    buttons.appendChild(cardDialogButton('Primary', '建立', 108));
+    footer = avatarFooter(contentWidth, [hint, buttons], true);
+  } else {
+    footer = avatarFooter(contentWidth, [cardDialogButton('Outline', '關閉', 96)]);
+  }
+  footer.resize(contentWidth, 48);
+  footerWrap.appendChild(footer);
+  dialog.appendChild(footerWrap);
+  return dialog;
+}
+
+function registerStandalone(row: FrameNode, component: ComponentNode): void {
+  tag(component, 'component');
+  standaloneComponents[component.name] = component;
+  row.appendChild(component);
+}
+
+function createBoardPhaseAPlusComponents(root: FrameNode): void {
+  const section = auto('Board Phase A+ components', 'VERTICAL', { gap: 24 });
+  tag(section, 'board-phase-a-plus-components');
+  section.appendChild(text('Section title', 'Board / Phase A+ Category & Labels', 'Heading / H2'));
+  // Append the section first: instances of the chips are created inside later variants.
+  root.appendChild(section);
+
+  const chipRow = auto('Category Chip', 'HORIZONTAL', { gap: 24 });
+  section.appendChild(chipRow);
+  componentSets['Category Chip'] = componentSet('Category Chip', categoryColorKeys.map(categoryChipVariant), chipRow);
+
+  const labelRow = auto('Label Chip row', 'HORIZONTAL', { gap: 24 });
+  section.appendChild(labelRow);
+  registerStandalone(labelRow, labelChipComponent());
+
+  const fieldRow = auto('Card Taxonomy Field', 'HORIZONTAL', { gap: 24 });
+  section.appendChild(fieldRow);
+  componentSets['Card Taxonomy Field'] = componentSet('Card Taxonomy Field', TAXONOMY_FIELD_VARIANTS.map(([kind, state]) => taxonomyFieldVariant(kind, state)), fieldRow);
+
+  const menuRowFrame = auto('Category Menu', 'HORIZONTAL', { gap: 24 });
+  section.appendChild(menuRowFrame);
+  componentSets['Category Menu'] = componentSet('Category Menu', [categoryMenuVariant('List'), categoryMenuVariant('Create')], menuRowFrame);
+
+  const suggestionRow = auto('Label Suggestions row', 'HORIZONTAL', { gap: 24 });
+  section.appendChild(suggestionRow);
+  registerStandalone(suggestionRow, labelSuggestionsComponent());
+
+  const cardRow = auto('Board Card A+', 'HORIZONTAL', { gap: 24 });
+  section.appendChild(cardRow);
+  componentSets['Board Card A+'] = componentSet('Board Card A+', (['Full', 'CategoryOnly', 'LabelsOnly', 'TitleOnly'] as const).map(boardCardAPlusVariant), cardRow);
+
+  const dialogRow = auto('Card Dialog A+', 'HORIZONTAL', { gap: 24 });
+  section.appendChild(dialogRow);
+  componentSets['Card Dialog A+'] = componentSet('Card Dialog A+', [cardDialogAPlusVariant('Create'), cardDialogAPlusVariant('Detail')], dialogRow);
+}
+
+function phaseAPlusBoardBackdrop(): FrameNode {
+  const screen = auto('Board backdrop', 'VERTICAL', { fill: 'bg/canvas' });
+  fixed(screen, 1440, 900);
+  screen.appendChild(appHeader());
+  const content = auto('Main content', 'VERTICAL', { gap: 28, padding: [32] });
+  const heading = auto('Board name', 'VERTICAL', { gap: 6 });
+  heading.appendChild(text('Breadcrumb', 'Jeffery 的工作區 / Flowboard 即時協作', 'Label / Small', 'text/secondary'));
+  heading.appendChild(text('Title', '產品開發看板', 'Heading / H2'));
+  content.appendChild(heading);
+  const columns = auto('Kanban columns', 'HORIZONTAL', { gap: 16 });
+  const data: Array<[string, string, BoardCardAPlusContent[]]> = [
+    ['準備開始', 'flow/ready', ['CategoryOnly', 'TitleOnly']],
+    ['正在進行', 'flow/active', ['Full']],
+    ['等待檢視', 'flow/review', ['LabelsOnly']],
+    ['已完成', 'flow/done', []],
+  ];
+  data.forEach(([name, colorName, cards]) => {
+    const column = boardColumn(name, String(cards.length).padStart(2, '0'), colorName, []);
+    cards.forEach((content, index) => column.insertChild(1 + index, instance(componentVariant('Board Card A+', `Content=${content}`), `Card / ${content}`)));
+    columns.appendChild(column);
+  });
+  content.appendChild(columns);
+  screen.appendChild(content);
+  return screen;
+}
+
+function cardDialogScreenPhaseAPlus(): FrameNode {
+  const screen = auto('Card Dialog · Phase A+ / Desktop / 1440×900', 'VERTICAL', { fill: 'bg/canvas' });
+  fixed(screen, 1440, 900);
+  screen.clipsContent = true;
+  const layers: SceneNode[] = [phaseAPlusBoardBackdrop()];
+  const scrim = auto('Dialog scrim', 'VERTICAL', { fill: 'bg/dark' });
+  fixed(scrim, 1440, 900);
+  scrim.opacity = 0.62;
+  layers.push(scrim);
+  layers.forEach((layer) => {
+    screen.appendChild(layer);
+    (layer as FrameNode).layoutPositioning = 'ABSOLUTE';
+    layer.x = 0;
+    layer.y = 0;
+  });
+  const dialog = instance(componentVariant('Card Dialog A+', 'Mode=Create'), 'Card dialog');
+  screen.appendChild(dialog);
+  dialog.layoutPositioning = 'ABSOLUTE';
+  dialog.x = Math.round((1440 - dialog.width) / 2);
+  dialog.y = Math.max(16, Math.round((900 - dialog.height) / 2));
+  return screen;
+}
+
+function taxonomyStatesScreenPhaseAPlus(): FrameNode {
+  const screen = auto('Card Category + Label States · Phase A+ / Spec', 'VERTICAL', { gap: 24, padding: [40], fill: 'bg/canvas' });
+  hugHeight(screen, 1440);
+  screen.appendChild(text('Title', 'CARD CATEGORY + LABEL STATES / PHASE A+ / SPEC PAGE', 'Heading / H2'));
+  screen.appendChild(text('Description', '類別一張卡片最多一個（14 色），標籤最多 5 個、沒有顏色；每個面板只呈現會改變的部分。', 'Body / Medium', 'text/secondary'));
+
+  const stack = (name: string, children: SceneNode[]): FrameNode => {
+    const frame = auto(name, 'VERTICAL', { gap: 8 });
+    children.forEach((child) => frame.appendChild(child));
+    return frame;
+  };
+
+  const panels: Array<{ name: string; note: string; build: () => SceneNode }> = [
+    {
+      name: '1　看板上的卡片',
+      note: '類別是標題上方的色塊 chip；標籤是標題下方以「·」串接的灰色小字，依名稱排序、單行省略。沒有類別或標籤時不顯示那一行。',
+      build: () => {
+        const grid = auto('Card variants', 'VERTICAL', { gap: 16, padding: [24], fill: 'bg/subtle', radius: 'radius/xl' });
+        applyStroke(grid);
+        const pairs: Array<[BoardCardAPlusContent, BoardCardAPlusContent]> = [['Full', 'CategoryOnly'], ['LabelsOnly', 'TitleOnly']];
+        pairs.forEach((pair, index) => {
+          const line = auto(`Card row ${index + 1}`, 'HORIZONTAL', { gap: 16 });
+          line.counterAxisAlignItems = 'MIN';
+          pair.forEach((content) => line.appendChild(instance(componentVariant('Board Card A+', `Content=${content}`), `Card / ${content}`)));
+          grid.appendChild(line);
+        });
+        return grid;
+      },
+    },
+    {
+      name: '2　類別選單',
+      note: '點類別欄位展開，可輸入文字篩選；目前選取的打勾。「不設定類別」會把類別移除（送出 categoryId: null）。',
+      build: () => stack('Category menu open', [
+        taxonomyField('Category', 'Focused'),
+        instance(componentVariant('Category Menu', 'State=List'), 'Category menu'),
+      ]),
+    },
+    {
+      name: '3　建立新類別',
+      note: '輸入的名稱不存在（不分大小寫）時，最下面出現「建立」。展開 14 色，預設第一個尚未使用的顏色。名稱 trim 後 1–20 字。',
+      build: () => {
+        const field = taxonomyField('Category', 'Focused');
+        overrideText(field, 'Value', '文件');
+        return stack('Category create', [field, instance(componentVariant('Category Menu', 'State=Create'), 'Category menu create')]);
+      },
+    },
+    {
+      name: '4　標籤建議',
+      note: '輸入時列出名稱包含文字的既有標籤；Enter 選取第一個。完全相同（不分大小寫）的名稱會沿用既有標籤，不會重複建立。已選的標籤不在清單中。',
+      build: () => stack('Label suggestions open', [
+        taxonomyField('Labels', 'Focused'),
+        instance(localComponent('Label Suggestions'), 'Label suggestions'),
+      ]),
+    },
+    {
+      name: '5　標籤上限與名稱錯誤',
+      note: '一張卡片最多 5 個標籤，達到上限時隱藏輸入；名稱超過 20 字時不建立，顯示錯誤。專案 200 個上限回 409 / 7003。',
+      build: () => stack('Label limit and error', [taxonomyField('Labels', 'Limit'), taxonomyField('Labels', 'Error')]),
+    },
+    {
+      name: '6　檢視者（VIEWER）唯讀',
+      note: '類別與標籤以純文字呈現，沒有選單與輸入；沒有設定時顯示「沒有類別」「沒有標籤」。',
+      build: () => instance(componentVariant('Card Dialog A+', 'Mode=Detail'), 'Card dialog read only'),
+    },
+  ];
+
+  for (let index = 0; index < panels.length; index += 2) {
+    const row = auto(`State row ${index / 2 + 1}`, 'HORIZONTAL', { gap: 40 });
+    row.counterAxisAlignItems = 'MIN';
+    panels.slice(index, index + 2).forEach(({ name, note, build }) => {
+      const panel = auto(`State / ${name}`, 'VERTICAL', { gap: 12 });
+      panel.appendChild(text('State label', name, 'Heading / H3'));
+      panel.appendChild(wrappedText('State note', note, 600, 'Body / Small', 'text/secondary'));
+      panel.appendChild(build());
+      row.appendChild(panel);
+    });
+    screen.appendChild(row);
+  }
+  return screen;
+}
+
+function boardPhaseAPlusScreenFactories(): Array<() => FrameNode> {
+  return [cardDialogScreenPhaseAPlus, taxonomyStatesScreenPhaseAPlus];
+}
+
+function boardPhaseAPlusSection(): FrameNode {
+  const section = auto('Section / Board / Phase A+ Category & Labels', 'VERTICAL', { gap: 24 });
+  tag(section, 'board-phase-a-plus-screens');
+  section.appendChild(text('Section title', 'Board / Phase A+ Category & Labels', 'Heading / H2'));
+  const row = auto('Screens / Board / Phase A+ Category & Labels', 'HORIZONTAL', { gap: 48 });
+  row.counterAxisAlignItems = 'MIN';
+  boardPhaseAPlusScreenFactories().forEach((create) => {
+    const screen = create();
+    tag(screen, 'screen');
+    row.appendChild(screen);
+  });
+  section.appendChild(row);
+  return section;
+}
+
+async function generateBoardPhaseAPlusOnly(): Promise<FrameNode> {
+  const screensRoot = await existingGeneratedRoot('03 · Screens', 'Flowboard Screens');
+  const componentsRoot = await existingGeneratedRoot('02 · Components', 'Flowboard Components');
+  if (!screensRoot || !componentsRoot) throw new Error('Existing Flowboard Screens and Components are required; run Generate All first.');
+  await buildFoundations();
+  await hydrateComponentCache();
+  if (!componentSets.Button || !componentSets['Task Card'] || !componentSets['Card Form Field']) {
+    throw new Error('Button, Task Card and Card Form Field components are required; run Board Phase A or Generate All first.');
+  }
+
+  await figma.setCurrentPageAsync(screensRoot.parent as PageNode);
+  screensRoot.children.find((child) => child.getPluginData(PLUGIN_KEY) === 'board-phase-a-plus-screens')?.remove();
+  await figma.setCurrentPageAsync(componentsRoot.parent as PageNode);
+  componentsRoot.children.find((child) => child.getPluginData(PLUGIN_KEY) === 'board-phase-a-plus-components')?.remove();
+  createBoardPhaseAPlusComponents(componentsRoot);
+
+  await figma.setCurrentPageAsync(screensRoot.parent as PageNode);
+  screensRoot.appendChild(boardPhaseAPlusSection());
+  return screensRoot;
+}
+
 async function buildScreens(): Promise<FrameNode> {
   const generatedPageNames = [
     '03 · Auth · Login · Desktop', '04 · Auth · Login · Mobile', '05 · Auth · Signup · Desktop', '06 · Auth · Signup · Mobile',
@@ -3517,6 +5514,7 @@ async function buildScreens(): Promise<FrameNode> {
       () => emailVerificationScreen('Loading'),
       () => emailVerificationScreen('Success'),
     ] },
+    { name: 'Account / Avatar Settings', screens: avatarSettingsScreenFactories() },
     { name: 'Workspace Project Overview', screens: [workspaceProjectOverviewDesktopScreen, workspaceProjectOverviewTabletScreen, workspaceProjectOverviewMobileScreen] },
     { name: 'Workspace Invite', screens: [() => workspaceInviteDialogScreen(false), () => workspaceInviteDialogScreen(true)] },
     { name: 'Project Add Member', screens: [() => projectAddMemberDialogScreen(false), () => projectAddMemberDialogScreen(true), projectAddMemberStatesScreen] },
@@ -3527,22 +5525,36 @@ async function buildScreens(): Promise<FrameNode> {
     { name: 'Create Card', screens: [fullCreateCardDialog, responsiveDialogScreen] },
     { name: 'Card Detail', screens: [() => cardDetailScreen(false), () => cardDetailScreen(true)] },
     { name: 'Board States', screens: [dragStatesScreen, operationalStatesScreen] },
+    { name: 'Board / Phase A Cards', screens: boardPhaseAScreenFactories() },
+    { name: 'Board / Phase A+ Category & Labels', screens: boardPhaseAPlusScreenFactories() },
   ];
 
   for (const group of groups) {
     postStatus(`Creating ${group.name}…`);
     const section = auto(`Section / ${group.name}`, 'VERTICAL', { gap: 24 });
     if (group.name === 'Auth / Email Verification') tag(section, 'email-verification-screens');
+    if (group.name === 'Account / Avatar Settings') tag(section, 'avatar-settings-screens');
+    if (group.name === 'Board / Phase A Cards') tag(section, 'board-phase-a-screens');
+    if (group.name === 'Board / Phase A+ Category & Labels') tag(section, 'board-phase-a-plus-screens');
     section.appendChild(text('Section title', group.name, 'Heading / H2'));
     const row = auto(`Screens / ${group.name}`, 'HORIZONTAL', { gap: 48 });
     group.screens.forEach((create) => { const screen = create(); tag(screen, 'screen'); row.appendChild(screen); });
     section.appendChild(row); root.appendChild(section);
+    if (group.name === 'Auth / Email Verification') root.appendChild(passwordRecoverySection());
   }
   return root;
 }
 
 async function generate(action: GeneratorAction): Promise<void> {
   await ensureFonts();
+  if (action === 'password-recovery') {
+    postStatus('Creating Password Recovery components and eight screens…');
+    const section = await generatePasswordRecoveryOnly();
+    figma.viewport.scrollAndZoomIntoView([section]);
+    postStatus('Verified: Password Recovery · 6 desktop + 2 mobile screens.');
+    figma.notify('Password Recovery: all eight screens are ready.', { timeout: 5000 });
+    return;
+  }
   if (action === 'email-verification') {
     postStatus('Updating Email Verification components and screens…');
     const result = await generateEmailVerificationOnly();
@@ -3550,6 +5562,33 @@ async function generate(action: GeneratorAction): Promise<void> {
     figma.viewport.scrollAndZoomIntoView([result.children.find((child) => child.getPluginData(PLUGIN_KEY) === 'email-verification-screens') as SceneNode]);
     postStatus('Completed: Email Verification components and four desktop screens.');
     figma.notify('Flowboard Email Verification design is ready.', { timeout: 3000 });
+    return;
+  }
+  if (action === 'avatar-settings') {
+    postStatus('Updating Avatar Settings components and screens…');
+    const result = await generateAvatarSettingsOnly();
+    await figma.setCurrentPageAsync(result.parent as PageNode);
+    figma.viewport.scrollAndZoomIntoView([result.children.find((child) => child.getPluginData(PLUGIN_KEY) === 'avatar-settings-screens') as SceneNode]);
+    postStatus('Completed: Avatar Settings components, desktop/mobile dialog, states and entry spec.');
+    figma.notify('Flowboard Avatar Settings design is ready.', { timeout: 3000 });
+    return;
+  }
+  if (action === 'board-phase-a') {
+    postStatus('Updating Board phase A card components and screens…');
+    const result = await generateBoardPhaseAOnly();
+    await figma.setCurrentPageAsync(result.parent as PageNode);
+    figma.viewport.scrollAndZoomIntoView([result.children.find((child) => child.getPluginData(PLUGIN_KEY) === 'board-phase-a-screens') as SceneNode]);
+    postStatus('Completed: Board phase A card components, create/detail dialogs and states spec.');
+    figma.notify('Flowboard Board phase A card design is ready.', { timeout: 3000 });
+    return;
+  }
+  if (action === 'board-phase-a-plus') {
+    postStatus('Updating Board phase A+ category and label components and screens…');
+    const result = await generateBoardPhaseAPlusOnly();
+    await figma.setCurrentPageAsync(result.parent as PageNode);
+    figma.viewport.scrollAndZoomIntoView([result.children.find((child) => child.getPluginData(PLUGIN_KEY) === 'board-phase-a-plus-screens') as SceneNode]);
+    postStatus('Completed: Board phase A+ category/label components, card dialog and states spec.');
+    figma.notify('Flowboard Board phase A+ design is ready.', { timeout: 3000 });
     return;
   }
   let result: FrameNode | undefined;
@@ -3568,7 +5607,12 @@ async function generate(action: GeneratorAction): Promise<void> {
   if (action === 'all' || action === 'screens') {
     postStatus(action === 'all' ? '3/3 Building screens…' : 'Building screens…');
     await hydrateComponentCache();
-    if (!componentSets['Task Card'] || !componentSets['Project Card'] || !componentSets['Project Member Candidate'] || !componentSets['Project Role Option'] || !componentSets['Project Add Member Dialog'] || !componentSets['Notification Read Action'] || !componentSets['Notification Dropdown'] || !componentSets['Workspace Invitation Detail Dialog'] || !componentSets['Project Member Added Notification Detail Dialog'] || !standaloneComponents['Selected Project Members'] || !standaloneComponents['Workspace Invite Dialog / Desktop']) await buildComponents();
+    if (!componentSets['Task Card'] || !componentSets['Project Card'] || !componentSets['Project Member Candidate'] || !componentSets['Project Role Option'] || !componentSets['Project Add Member Dialog'] || !componentSets['Notification Read Action'] || !componentSets['Notification Dropdown'] || !componentSets['Workspace Invitation Detail Dialog'] || !componentSets['Project Member Added Notification Detail Dialog'] || !standaloneComponents['Selected Project Members'] || !standaloneComponents['Workspace Invite Dialog / Desktop'] || !componentSets['Avatar Settings Dialog'] || !standaloneComponents['User Menu'] || !componentSets['Card Dialog'] || !standaloneComponents['Archive Card Confirm'] || !componentSets['Card Dialog A+'] || !standaloneComponents['Label Suggestions']) await buildComponents();
+    if (!localComponent(recoveryBrandName) || !componentSets[recoveryStatusName]) {
+      const componentsRoot = await existingGeneratedRoot('02 · Components', 'Flowboard Components');
+      if (!componentsRoot) throw new Error('Existing Flowboard Components are required.');
+      createPasswordRecoveryComponents(componentsRoot);
+    }
     result = await buildScreens();
   }
   if (result) {
@@ -3579,7 +5623,7 @@ async function generate(action: GeneratorAction): Promise<void> {
   figma.notify('Flowboard native design is ready.', { timeout: 3000 });
 }
 
-figma.showUI(__html__, { width: 360, height: 330, title: 'Flowboard Design Generator' });
+figma.showUI(__html__, { width: 360, height: 420, title: 'Flowboard Design Generator' });
 
 figma.ui.onmessage = async (message: { type: string; action?: GeneratorAction }) => {
   if (message.type !== 'generate' || !message.action) return;
