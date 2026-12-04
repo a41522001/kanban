@@ -11,6 +11,8 @@ services:
   backend:
     image: ghcr.io/a41522001/kanban-backend:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    environment:
+      SEQ_URL: http://seq:5341
     depends_on: 
       postgres:
         condition: service_healthy
@@ -22,6 +24,8 @@ services:
     image: ghcr.io/a41522001/kanban-backend:${IMAGE_TAG:-latest}
     restart: unless-stopped
     command: ["node", "backend/dist/src/worker/main.js"]
+    environment:
+      SEQ_URL: http://seq:5341
     env_file: ./backend/.env.prod
     depends_on:
       redis:
@@ -48,6 +52,21 @@ services:
       interval: 5s
       retries: 10
 
+  seq:
+    image: datalust/seq:2026.1
+    restart: unless-stopped
+    mem_limit: 1g
+    environment:
+      ACCEPT_EULA: 'Y'
+    env_file:
+      - path: ./.env.seq
+        format: raw
+    volumes:
+      - kanban-seq:/data
+    ports:
+      - '127.0.0.1:5341:80'
+
 volumes:
   kanban-postgres:
   kanban-redis:
+  kanban-seq:

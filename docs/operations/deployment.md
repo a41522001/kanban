@@ -40,9 +40,9 @@
 | P1-3 | SSH 登入，安裝 Docker、建立 `/app`（Runbook §4、§5） | ✅ 2026-11-30，已確認 `whoami` 回傳 `deploy`，使用者完成 Runbook §5 |
 | P1-4 | 建立專用寄信 Gmail 與應用程式密碼；在 VM 建立 `/app/backend/.env.prod`（Runbook §6） | ✅ 2026-12-04，檔案為 `600 deploy:deploy`，欄位格式檢查與 VM 上的 Gmail SMTP 登入皆通過 |
 | P1-5 | GitHub Secrets：`SSH_HOST`＝靜態 IP、`SSH_USER`＝`deploy`、`SSH_PRIVATE_KEY`＝新私鑰 | ✅ 2026-12-04，使用者確認三個 Repository secrets 已設定 |
-| P1-6 | `restart: unless-stopped` 等修改經 `feature/mac` 合進 `dev` | ⬜ |
-| P1-7 | PR `dev` → `main`，觸發 CD | ⬜ |
-| P1-8 | 驗收（Q7） | ⬜ |
+| P1-6 | `restart: unless-stopped` 等修改經 `feature/mac` 合進 `dev` | ✅ 2026-12-04，已確認 `dev` 包含 `feature/mac` 的合併 commit `6400771` |
+| P1-7 | PR `dev` → `main`，觸發 CD | ✅ 2026-12-04，`e9cee54` 的 CD 成功 |
+| P1-8 | 驗收（Q7） | 🔄 `IMAGE_TAG` 與三個應用容器版本一致，五個容器正常，PostgreSQL／Redis 為 healthy，Prisma migration 成功，首頁／API／Socket.IO 分別回 200／401／200。待驗收容器內 GCS 讀寫與 VM 重開後自動啟動 |
 
 **驗收（Q7）**
 

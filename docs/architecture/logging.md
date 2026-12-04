@@ -1,6 +1,6 @@
 # Flowboard Backend Logging Plan
 
-日期：2026-10-24（重寫），最後更新 2026-10-27。狀態：**L1–L7 已完成**（L2-4 `/health` 延後；正式環境的 Seq 部署見 §2「之後」）。
+日期：2026-10-24（重寫）。狀態：**L1–L7 已完成**（L2-4 `/health` 延後；正式環境的 Seq 部署見 §2）。
 
 本版取代 2026-09 的初期規劃。舊版的 Loki／Grafana、Auth 與 Socket.IO 事件清單與現況差距太大，已移除；規則改由使用者以 grill 逐項確認（Q1–Q15，2026-10-24）。
 
@@ -15,7 +15,7 @@
 | 階段 | 內容 |
 | --- | --- |
 | **本次** | 規則、程式修正、本機以 Docker 執行 Seq |
-| 之後 | 正式環境的 Seq 放在哪裡、保存天數、後台存取保護。在決定之前，正式環境維持輸出 JSON 到 stdout，以 `docker logs` 查看 |
+| 正式環境 | `compose.prod.yml` 在同一台 VM 執行 Seq，API 與 worker 同時寫入 stdout 和 Seq。管理介面透過 SSH tunnel 存取。初始化與驗收見 [VM 初始化 Runbook](../operations/vm-setup-runbook.md#61-初始化-seq)。保存天數待依實際日誌量決定。 |
 
 ## 3. 架構
 
