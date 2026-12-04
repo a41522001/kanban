@@ -166,6 +166,7 @@
 #### 0.4.5 Cloudflare（11-4）
 
 - 等網域與 HTTPS（[VM Runbook §10](../operations/vm-setup-runbook.md)）完成後才做（Q16）。DB 存完整網址，若先以暫時網址上線，換網域時要另外處理已存的網址。
+  - 2026-11-27 補充（[部署計畫 §0.1](../operations/deployment.md) Q2）：重建正式環境的第一階段即把 `dev` 合進 `main`，`AVATAR_PUBLIC_BASE_URL` 直接填最終網址 `https://media.nagareboard.com`。第一階段以 `http://<IP>` 存取無法登入，不會有人上傳頭像，DB 不會存入暫時網址；Worker 仍等網域與 HTTPS。
 - 以 **Cloudflare Worker 代理**（Q17）：`media.<網域>` → Worker → `https://storage.googleapis.com/flowboard-prod-avatar-media/<key>`。兩段都是 HTTPS，可與 Full (strict) 共存；bucket 名稱不受網域限制。
 - 未採用：CNAME 指向 `c.storage.googleapis.com`（bucket 名稱須等於網域、須驗證網域擁有權、到 GCS 只支援 HTTP）；Origin Rules 的 Host header override（免費方案不提供）；GCP 外部負載平衡器（有每小時固定費用）。
 - **Decision pending**（Q26，11-4 開始時再 grill）：

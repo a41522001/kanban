@@ -2,6 +2,58 @@
 
 ## 0. 目前實作現況（CI/CD MVP）
 
+> **2026-11-27：第一台 VM（e2-micro）已刪除，目前沒有正式環境。** 本節以下保留第一台 VM 的實作紀錄；重建計畫見 §0.1。
+
+### 0.1 重建正式環境：第一階段（VM＋靜態 IP）
+
+2026-11-27 由使用者以 grill 逐項確認（Q1–Q12）。分兩階段：第一階段建立 VM 與靜態 IP、以 `http://<靜態IP>` 部署最新程式；第二階段才接網域與 HTTPS（Cloudflare）、頭像的 Cloudflare Worker。
+
+**前提**
+
+- 舊 VM 已刪除，資料庫從全新開始，不做資料遷移。backend 啟動前的 `prisma migrate deploy` 會在空資料庫建立全部資料表。
+- 前後端共用同一個網域：沿用現有架構，前端容器的 Nginx 提供 SPA，並把 `/v1/api/`、`/socket.io/` 轉給 backend（同源、不需 CORS）。
+- 第一階段以 `http://<IP>` 存取時，正式環境的 secure Cookie 不會被瀏覽器儲存，**可以開啟網站但無法登入**；屬預期行為，第二階段接上 HTTPS 後解除。
+
+**決定**
+
+| 題號 | 決定 |
+| --- | --- |
+| Q1 | 機型 `e2-medium`（2 vCPU 共用核心、4 GB）。同一台 VM 執行 Postgres、Redis、backend、worker（皆用 Sharp）與 Nginx，e2-small（2 GB、無 swap）容易被 OOM。之後依 `docker stats` 調整，停機即可換機型，靜態 IP 與磁碟保留 |
+| Q2 | 第一階段就把 `dev` 合進 `main`，部署最新程式（含頭像 GCS、Board、rate limit）。`AVATAR_PUBLIC_BASE_URL` 直接填最終網址 `https://media.nagareboard.com`：第一階段無法登入，不會有人上傳頭像，DB 不會存入暫時網址（取代頭像規格 Q16「11-4 完成前不合 main」的考量） |
+| Q3 | 網域 `nagareboard.com`：網站（前端＋`/v1/api`＋`/socket.io`）用根網域 `https://nagareboard.com`；頭像用 `https://media.nagareboard.com`（Cloudflare Worker → GCS） |
+| Q4 | 在 Mac 重新產生部署金鑰 `kanban_deploy`；Windows 上的舊金鑰隨舊 VM 作廢。GitHub Secrets `SSH_HOST`、`SSH_USER`、`SSH_PRIVATE_KEY` 全部更新 |
+| Q5 | `asia-east1`、Ubuntu LTS、開機磁碟 30 GB、允許 HTTP／HTTPS、建立時保留靜態 IP、服務帳號 `kanban-app`、存取範圍 `cloud-platform`（頭像規格 Q12、Q25） |
+| Q6 | `compose.prod.yml` 五個服務加 `restart: unless-stopped`（已完成）；`.env.prod` 設 `TRUST_PROXY_HOPS=1` |
+| Q7 | 驗收範圍見下方 |
+| Q8 | 第一階段 `FRONTEND_URL=http://<靜態IP>`（Socket.IO 會檢查來源，填網域會讓握手驗證失敗）；第二階段改為 `https://nagareboard.com` 並重建 backend／worker 容器 |
+| Q9 | 寄信使用**專用 Gmail 帳號**＋應用程式密碼（需先開啟兩步驟驗證），第一階段就填真實值；`MAIL_FROM` 與 `SMTP_USER` 相同。之後若要用 `@nagareboard.com` 寄件，改用寄信服務並設定 SPF／DKIM |
+| Q10 | 執行順序見下方；VM 與 Secrets 就緒後才合併 `dev` → `main` |
+| Q11 | VM 部署帳號 `deploy`（`ssh-keygen -C deploy`，GCP 以此建立登入帳號；同時是 `SSH_USER`） |
+| Q12 | 使用者：GCP Console、GitHub（Secrets、PR）、在 VM 填寫 `.env.prod` 的密碼；AI：提供指令、修改 `compose.prod.yml`、更新文件、驗收腳本。AI 不接觸 VM 上的密碼與 GitHub Secrets |
+
+**執行順序**
+
+| 步驟 | 內容 | 狀態 |
+| --- | --- | --- |
+| P1-1 | Mac 產生 `~/.ssh/kanban_deploy`（ed25519、無 passphrase、`-C deploy`） | ✅ 2026-11-30 |
+| P1-2 | 保留 `asia-east1` 靜態外部 IP；依 [Runbook](vm-setup-runbook.md) §2 建立 VM，SSH 金鑰欄位貼上公鑰 | ✅ 2026-11-30，VM 為 `kanban-prod-vm` |
+| P1-3 | SSH 登入，安裝 Docker、建立 `/app`（Runbook §4、§5） | ✅ 2026-11-30，已確認 `whoami` 回傳 `deploy`，使用者完成 Runbook §5 |
+| P1-4 | 建立專用寄信 Gmail 與應用程式密碼；在 VM 建立 `/app/backend/.env.prod`（Runbook §6） | ✅ 2026-12-04，檔案為 `600 deploy:deploy`，欄位格式檢查與 VM 上的 Gmail SMTP 登入皆通過 |
+| P1-5 | GitHub Secrets：`SSH_HOST`＝靜態 IP、`SSH_USER`＝`deploy`、`SSH_PRIVATE_KEY`＝新私鑰 | ✅ 2026-12-04，使用者確認三個 Repository secrets 已設定 |
+| P1-6 | `restart: unless-stopped` 等修改經 `feature/mac` 合進 `dev` | ⬜ |
+| P1-7 | PR `dev` → `main`，觸發 CD | ⬜ |
+| P1-8 | 驗收（Q7） | ⬜ |
+
+**驗收（Q7）**
+
+1. CD 成功，`/app/.env` 的 `IMAGE_TAG` 等於部署的 commit SHA，三個應用容器使用同一個 tag。
+2. 五個容器皆 Up，postgres／redis healthy；backend log 顯示 migration 已在空資料庫完成。
+3. 外部：`GET /` 200、`GET /v1/api/user/userInfo` 401 `Unauthenticated`、`GET /socket.io/?EIO=4&transport=polling` 200 handshake。
+4. 在 backend 容器內以 VM 附加的 `kanban-app` 身分（metadata server）對兩個 prod bucket 寫入、讀取、刪除測試物件，並確認 temp 匿名讀取 403。
+5. `sudo reboot` 後，五個容器自動啟動。
+
+**第二階段（之後 grill）**：Cloudflare DNS 與 Proxy、SSL Full (strict)＋Origin Certificate、compose 開 443、`FRONTEND_URL` 改網域、`TRUST_PROXY_HOPS` 依 proxy 層數調整（加上 Cloudflare 後為 2）、頭像 Cloudflare Worker（頭像規格 Q26）。
+
 最後核對：2026-10-06。本節描述已實作並部署的行為；第 1 節以後為目標設計，兩者差異列於本節最後。第一台 VM（e2-micro）規劃刪除並以較高規格重建，新 VM 依 [VM 初始化 Runbook](vm-setup-runbook.md) 建立。
 
 ### 架構

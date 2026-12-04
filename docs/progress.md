@@ -4,8 +4,8 @@
 
 ## 分支與上線限制
 
-- 目前開發分支：`feature/windows`（Mac 為 `feature/mac`，兩者經 `dev` 合併）。`dev` 已包含頭像與 logging。
-- **頭像功能完成 GCP Cloud Storage（[頭像規格](features/avatar.md) 步驟 11）之前，不可 merge 到 `main`。** merge 到 `main` 會觸發 CD 部署，而正式環境沒有 `/media`、檔案存在容器內、backend 與 worker 容器互相看不到檔案，上傳會成功但圖片全部 404。
+- 目前開發分支：`feature/windows`（Mac 為 `feature/mac`，兩者經 `dev` 合併）。`dev` 已包含頭像、logging 與忘記密碼／重設密碼第一版。
+- 依[部署計畫 §0.1](operations/deployment.md)，第一階段在 VM 與 GitHub Secrets 就緒後，先將 `feature/mac` 的部署改動合進 `dev`，再合進 `main` 觸發 CD。網域、HTTPS 與頭像 Cloudflare Worker 留到第二階段。
 - 與頭像無關、又要先上線的功能，從 `main` 另開分支開發。
 
 ## 功能狀態
@@ -24,14 +24,14 @@
 | Logging          | ✅ 開發環境 | API 與 worker 共用 pino、`event` 欄位、`requestId`、5xx 由 Filter 統一記錄、Worker job 記錄、本機 Seq（[Logging 規格](architecture/logging.md)）                                                                                                                                                                            | 正式環境的 Seq；上線前待辦見該文件 §9.1                                                                                                                                                                                                                                  |
 | Config Namespace | ✅          | 2026-11-03：8 個 namespace（`src/config/namespaces/`）、`getValidatedEnv()`、`ConfigService<AppConfig, true>` 點路徑讀值；19 個使用端與 7 個 spec 已遷移（含 `socket.service.ts`），新增 `namespaces.spec.ts`                                                                                                               | `gcs` namespace 於頭像 GCS 步驟 11-2 新增                                                                                                                                                                                                                                |
 | Socket.IO        | 🔄          | Session Cookie handshake、user／family／workspace／project room、通知與成員異動推送、重連後重新加入 Workspace room 並重新載入成員、快速切換 Workspace 競速、輪轉後登出斷開同一 family 的 Socket（2026-11-06）                                                                                                               | 成員移除後清理 room；7.2 真實 client 驗證與握手競態；多 instance 需 Redis adapter                                                                                                                                                                                        |
-| 部署與 CI/CD     | 🔄 MVP      | Docker 化、`compose.prod.yml`、CI 測試 `dev`／`feature/*`、CD 於 `main` 推 GHCR 並部署到 GCP VM、`IMAGE_TAG` 版本（[部署](operations/deployment.md)）                                                                                                                                                                       | 網域與 HTTPS（未完成前正式環境無法登入）、靜態 IP、`restart: unless-stopped`、CI 未跑前端測試                                                                                                                                                                            |
+| 部署與 CI/CD | 🔄 MVP | Docker 化、CI 測試 `dev`／`feature/*`、CD 於 `main` 推 GHCR 並部署到 GCP VM、`IMAGE_TAG` 版本。2026-12-04 第一階段 P1-1～P1-5 已完成：新 VM、靜態 IP、SSH、Docker、正式環境設定和 GitHub Secrets（[部署計畫](operations/deployment.md) §0.1） | P1-6～P1-8 合併、部署與驗收；第二階段網域、HTTPS 與頭像 Worker；CI 未跑前端測試 |
 | API 測試         | ✅          | Bruno collection 移入 repo（`bruno/`），涵蓋全部 API 與頭像錯誤案例                                                                                                                                                                                                                                                         | —                                                                                                                                                                                                                                                                        |
 
 ## 下一步
 
-1. **Rate limit 收尾**：R-1～R-7 已完成（[規格](features/rate-limit.md) §10）。部署前在 VM 的 `.env.prod` 補上 `TRUST_PROXY_HOPS=1`（[部署](operations/deployment.md)），上線後確認 log 的 `ip` 是使用者 IP 而不是 Nginx 容器的 IP。
-2. **頭像上線**：GCP Cloud Storage（[頭像規格](features/avatar.md) §0.4：11-1～11-3 已完成，11-4 的 prod bucket 與 `kanban-app` 已建立，Cloudflare Worker 等網域與 HTTPS），之後才能 merge 到 `main`。
-3. **部署收尾**：網域與 HTTPS、靜態 IP、`restart: unless-stopped`、logging §9.1 的上線前待辦。
+1. **Rate limit 收尾**：R-1～R-7 已完成（[規格](features/rate-limit.md) §10）。第一階段使用 `TRUST_PROXY_HOPS=1`，部署後確認 log 的 `ip` 為使用者 IP。接上 Cloudflare 後依 [部署計畫](operations/deployment.md) 調整並重新驗證。
+2. **頭像上線**：GCP Cloud Storage 的 11-1～11-3 已完成，11-4 的 prod bucket 與 `kanban-app` 已建立。第一階段在 VM 上驗收 GCS 讀寫，Cloudflare Worker 留到網域與 HTTPS 就緒後設定。[頭像規格](features/avatar.md) §0.4.5
+3. **重建正式環境**：[部署計畫 §0.1](operations/deployment.md) 的 P1-1～P1-5 已完成。接續 P1-6 合併 `feature/mac` → `dev`、P1-7 合併 `dev` → `main` 觸發 CD、P1-8 以靜態 IP 驗收。第二階段接上 `nagareboard.com`、HTTPS 與頭像 Worker。`restart: unless-stopped` 已加入，logging §9.1 的上線前待辦仍在。
 
 ## 已知缺口
 
