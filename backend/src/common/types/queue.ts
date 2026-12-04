@@ -16,6 +16,11 @@ export type SendPasswordResetEmailData = {
     passwordFingerprint: string;
   };
 };
+export type SendPasswordChangedEmailData = {
+  email: string;
+};
 
 export type EmailJobData =
-  SendVerificationEmailData | SendPasswordResetEmailData;
+  | SendVerificationEmailData
+  | SendPasswordResetEmailData
+  | SendPasswordChangedEmailData;

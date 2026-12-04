@@ -20,6 +20,7 @@ export class EmailService implements OnModuleInit {
             <p>此連結將在 ${expireMinute} 分鐘後失效。</p>`,
     });
   }
+
   async sendPasswordResetEmail(email: string, url: string) {
     const expireMinute = this.configService.get(
       'auth.passwordResetExpireMinute',
@@ -36,6 +37,17 @@ export class EmailService implements OnModuleInit {
             <a href="${url}">重設密碼</a>
             <p>此連結自建立起 ${expireMinute} 分鐘內有效。</p>
             <p>若你未提出重設密碼的申請，可以忽略這封信。</p>`,
+    });
+  }
+
+  async sendPasswordChangedEmail(email: string): Promise<void> {
+    await this.transporter.sendMail({
+      from: this.configService.get('mail.from', { infer: true }),
+      to: email,
+      subject: 'Nagareboard - 密碼已變更',
+      text:
+        '你的 Nagareboard 密碼已變更。請使用新密碼重新登入。\n\n' +
+        '如果你沒有變更密碼，請前往登入頁使用「忘記密碼」重新設定。',
     });
   }
   onModuleInit() {

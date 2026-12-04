@@ -34,14 +34,20 @@ export class EmailWorkerService implements OnModuleInit, OnModuleDestroy {
     this.emailWorker = new Worker<EmailJobData>(
       'email',
       async (job) => {
-        if (job.name === 'send-verification-email') {
-          await this.handleSendVerificationEmail(
-            job.data as SendVerificationEmailData,
-          );
-        } else if (job.name === 'send-password-reset-email') {
-          await this.handleSendPasswordResetEmail(
-            job as Job<SendPasswordResetEmailData>,
-          );
+        switch (job.name) {
+          case 'send-verification-email':
+            await this.handleSendVerificationEmail(
+              job.data as SendVerificationEmailData,
+            );
+            break;
+          case 'send-password-reset-email':
+            await this.handleSendPasswordResetEmail(
+              job as Job<SendPasswordResetEmailData>,
+            );
+            break;
+          case 'send-password-changed-email':
+            await this.emailService.sendPasswordChangedEmail(job.data.email);
+            break;
         }
       },
       {

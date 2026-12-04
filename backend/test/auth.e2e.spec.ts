@@ -32,34 +32,55 @@ describe('Auth + Queue + Worker (e2e)', () => {
     sendPasswordResetEmail: jest
       .fn<Promise<void>, [email: string, url: string]>()
       .mockResolvedValue(undefined),
+    sendPasswordChangedEmail: jest
+      .fn<Promise<void>, [email: string]>()
+      .mockResolvedValue(undefined),
   };
   const newAccount = (): SignupRequest => ({
     email: 'auth-' + randomUUID() + '@example.com',
     password: 'testtest',
     name: 'Auth test',
   });
-  const waitForEmailUrl = async (
-    readUrl: () => string | undefined,
-  ): Promise<string> => {
+  const waitForEmail = async <T>(read: () => T | undefined): Promise<T> => {
     const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
-      const url = readUrl();
-      if (url) return url;
+      const received = read();
+      if (received !== undefined) return received;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     throw new Error('Worker 未在期限內寄出信件');
   };
   const waitForToken = async (email: string, index = 0): Promise<string> => {
-    const url = await waitForEmailUrl(() => emails.get(email)?.[index]);
+    const url = await waitForEmail(() => emails.get(email)?.[index]);
     return new URL(url).pathname.split('/').at(-1)!;
   };
   const waitForPasswordResetUrl = (email: string): Promise<string> =>
-    waitForEmailUrl(
+    waitForEmail(
       () =>
         emailService.sendPasswordResetEmail.mock.calls.find(
           ([recipient]) => recipient === email,
         )?.[1],
     );
+  const waitForPasswordChangedEmail = (email: string): Promise<[string]> =>
+    waitForEmail(() =>
+      emailService.sendPasswordChangedEmail.mock.calls.find(
+        ([recipient]) => recipient === email,
+      ),
+    );
+  const preparePasswordReset = async () => {
+    const user = newAccount();
+    const http = request(app.getHttpServer());
+    await http.post('/auth/signup').send(user).expect(201);
+    const verificationToken = await waitForToken(user.email);
+    await http.patch(`/auth/verify/${verificationToken}`).expect(200);
+    await http
+      .post('/auth/forgot-password')
+      .send({ email: user.email })
+      .expect(202);
+    const resetUrl = await waitForPasswordResetUrl(user.email);
+    const token = new URL(resetUrl).pathname.slice('/resetPassword/'.length);
+    return { user, token };
+  };
 
   beforeAll(async () => {
     if (process.env.E2E_ENV !== 'true')
@@ -254,24 +275,15 @@ describe('Auth + Queue + Worker (e2e)', () => {
     expect(expiresAtMs).toBeLessThanOrEqual(receivedAtMs + configuredTtlMs);
   });
 
-  it('提交重設連結後以新密碼登入，舊 Session 與同一條連結隨即失效', async () => {
+  it('成功重設後寄出密碼變更通知，新密碼可登入且舊 Session 與連結失效', async () => {
     // Arrange
-    const user = newAccount();
+    const { user, token } = await preparePasswordReset();
     const http = request(app.getHttpServer());
     const oldDevice = request.agent(app.getHttpServer());
     const oldCredentials = { email: user.email, password: user.password };
     const password = 'new-password-123';
-    await http.post('/auth/signup').send(user).expect(201);
-    const verificationToken = await waitForToken(user.email);
-    await http.patch(`/auth/verify/${verificationToken}`).expect(200);
     await oldDevice.post('/auth/login').send(oldCredentials).expect(200);
     await oldDevice.get('/user/userInfo').expect(200);
-    await http
-      .post('/auth/forgot-password')
-      .send({ email: user.email })
-      .expect(202);
-    const resetUrl = await waitForPasswordResetUrl(user.email);
-    const token = new URL(resetUrl).pathname.slice('/resetPassword/'.length);
 
     // Act
     const response = await http
@@ -286,6 +298,7 @@ describe('Auth + Queue + Worker (e2e)', () => {
       error: null,
     });
     expect(response.headers['set-cookie']).toBeUndefined();
+    expect(await waitForPasswordChangedEmail(user.email)).toEqual([user.email]);
     await oldDevice.get('/user/userInfo').expect(401);
     await http.post('/auth/login').send(oldCredentials).expect(401);
     await http
@@ -301,6 +314,59 @@ describe('Auth + Queue + Worker (e2e)', () => {
       data: null,
       error: null,
     });
+  });
+
+  it('重設 token 清理失敗時，Worker 仍寄出密碼變更通知', async () => {
+    // Arrange
+    const { user, token } = await preparePasswordReset();
+    const client = redis.getClient();
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const tokenKey = redisKeys.resetPassword(tokenHash);
+    const cleanup = jest
+      .spyOn(client, 'del')
+      .mockRejectedValueOnce(new Error('Reset token cleanup unavailable'));
+
+    // Act
+    const response = await request(app.getHttpServer())
+      .post('/auth/reset-password')
+      .send({ token, password: 'new-password-123' });
+
+    // Assert
+    expect(response.status).toBe(200);
+    expect(cleanup).toHaveBeenCalledWith(tokenKey);
+    expect(await client.exists(tokenKey)).toBe(1);
+    expect(await waitForPasswordChangedEmail(user.email)).toEqual([user.email]);
+  });
+
+  it('密碼變更通知入列失敗時，重設 API 仍回 200 且新密碼可登入', async () => {
+    // Arrange
+    const { user, token } = await preparePasswordReset();
+    const password = 'new-password-123';
+    const http = request(app.getHttpServer());
+    const enqueue = jest
+      .spyOn(app.get(QueueService), 'addPasswordChangedEmailQueue')
+      .mockRejectedValueOnce(
+        new Error('Password changed email queue unavailable'),
+      );
+
+    // Act
+    const response = await http
+      .post('/auth/reset-password')
+      .send({ token, password });
+
+    // Assert
+    expect(response.status).toBe(200);
+    expect(response.body as ApiResponse<null>).toMatchObject({
+      code: ApiCode.Success,
+      data: null,
+      error: null,
+    });
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueue).toHaveBeenCalledWith({ email: user.email });
+    await http
+      .post('/auth/login')
+      .send({ email: user.email, password })
+      .expect(200);
   });
 
   it('重設請求格式錯誤回 400，欄位錯誤遮蔽 token 與密碼', async () => {

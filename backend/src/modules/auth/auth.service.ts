@@ -293,49 +293,53 @@ export class AuthService {
     }
     const { userId, tokenHash } = candidate;
     const newPasswordHash = await saltPassword(password, this.configService);
-    const updated = await this.withAccountLock(userId, async () => {
-      // 拿到鎖後才執行
-      const user = await this.userService.getById(userId);
+    const recipientEmail = await this.withAccountLock<string | null>(
+      userId,
+      async () => {
+        // 拿到鎖後才執行
+        const user = await this.userService.getById(userId);
 
-      if (
-        user === null ||
-        user.authProvider !== 'LOCAL' ||
-        user.emailVerifiedAt === null ||
-        user.passwordHash === null
-      ) {
-        return false;
-      }
+        if (
+          user === null ||
+          user.authProvider !== 'LOCAL' ||
+          user.emailVerifiedAt === null ||
+          user.passwordHash === null
+        ) {
+          return null;
+        }
 
-      const passwordFingerprint = createHash('sha256')
-        .update(user.passwordHash)
-        .digest('hex');
+        const passwordFingerprint = createHash('sha256')
+          .update(user.passwordHash)
+          .digest('hex');
 
-      const valid = await this.redisService
-        .getClient()
-        .validatePasswordResetToken({
-          tokenKey: redisKeys.resetPassword(tokenHash),
-          latestKey: redisKeys.resetPasswordLatest(userId),
+        const valid = await this.redisService
+          .getClient()
+          .validatePasswordResetToken({
+            tokenKey: redisKeys.resetPassword(tokenHash),
+            latestKey: redisKeys.resetPasswordLatest(userId),
+            userId,
+            tokenHash,
+            passwordFingerprint,
+          });
+
+        if (!valid) {
+          return null;
+        }
+
+        // 先完成撤銷，才送出密碼更新。
+        await this.sessionService.revokeAllForUser(userId);
+        this.socketService.disconnectUser(userId);
+
+        const updated = await this.userService.updatePasswordIfUnchanged(
           userId,
-          tokenHash,
-          passwordFingerprint,
-        });
+          user.passwordHash,
+          newPasswordHash,
+        );
+        return updated ? user.email : null;
+      },
+    );
 
-      if (!valid) {
-        return false;
-      }
-
-      // 先完成撤銷，才送出密碼更新。
-      await this.sessionService.revokeAllForUser(userId);
-      this.socketService.disconnectUser(userId);
-
-      return this.userService.updatePasswordIfUnchanged(
-        userId,
-        user.passwordHash,
-        newPasswordHash,
-      );
-    });
-
-    if (!updated) {
+    if (recipientEmail === null) {
       return false;
     }
 
@@ -350,6 +354,16 @@ export class AuthService {
       );
     }
 
+    try {
+      await this.queueService.addPasswordChangedEmailQueue({
+        email: recipientEmail,
+      });
+    } catch {
+      this.logger.warn(
+        { event: LOG_EVENTS.authPasswordChangedEmailEnqueueFailed, userId },
+        '密碼已更新，但變更通知入列失敗',
+      );
+    }
     return true;
   }
 

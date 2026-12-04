@@ -7,6 +7,7 @@ import type {
   GenerateAvatarVariantsData,
   EmailJobData,
   SendPasswordResetEmailData,
+  SendPasswordChangedEmailData,
 } from '@/common/types/queue';
 
 @Injectable()
@@ -36,6 +37,15 @@ export class QueueService implements OnModuleInit, OnModuleDestroy {
       },
       removeOnComplete: true,
       removeOnFail: true,
+    });
+  }
+  async addPasswordChangedEmailQueue(data: SendPasswordChangedEmailData) {
+    return this.emailQueue.add('send-password-changed-email', data, {
+      attempts: 3,
+      backoff: {
+        type: 'exponential',
+        delay: 1000,
+      },
     });
   }
   async addAvatarQueue(data: GenerateAvatarVariantsData) {
