@@ -7,6 +7,17 @@ services:
       - backend
     ports:
       - "80:80"
+      - "443:443"
+    configs:
+      - source: frontend_tls
+        target: /etc/nginx/conf.d/kanban.d/tls.conf
+    volumes:
+      - type: bind
+        source: ./tls
+        target: /etc/nginx/origin-tls
+        read_only: true
+        bind:
+          create_host_path: false
 
   backend:
     image: ghcr.io/a41522001/kanban-backend:${IMAGE_TAG:-latest}
@@ -65,6 +76,13 @@ services:
       - kanban-seq:/data
     ports:
       - '127.0.0.1:5341:80'
+
+configs:
+  frontend_tls:
+    content: |
+      listen 443 ssl;
+      ssl_certificate /etc/nginx/origin-tls/nagareboard.com.crt;
+      ssl_certificate_key /etc/nginx/origin-tls/nagareboard.com.key;
 
 volumes:
   kanban-postgres:
