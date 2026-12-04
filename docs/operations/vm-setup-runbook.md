@@ -12,6 +12,7 @@
 ├── compose.yml               CD 以 cp 從 compose.prod.yml 複製，docker compose 預設讀取此檔
 ├── .env                      CD 寫入 IMAGE_TAG=<commit SHA>，只供 compose 變數替換
 ├── .env.seq                  手動建立，chmod 600；只注入 Seq 容器
+├── tls/                      Cloudflare Origin CA 憑證與私鑰，唯讀掛入 frontend
 └── backend/
     └── .env.prod             手動建立，chmod 600；注入 backend／worker／postgres 容器
 ```
@@ -23,7 +24,7 @@
 | Volume | `kanban-prod_kanban-seq` | Seq 設定與日誌 |
 | Network | `kanban-prod_default` | 正式環境容器的內部網路 |
 
-`/app/backend/.env.prod` 和 `/app/.env.seq` 由部署者維護。Compose 檔案和 `/app/.env` 由 CD 產生或覆蓋。
+`/app/backend/.env.prod`、`/app/.env.seq` 和 `/app/tls/` 由部署者維護。Compose 檔案和 `/app/.env` 由 CD 產生或覆蓋。
 
 ## 2. 建立 VM
 
@@ -173,6 +174,12 @@ ssh -N -L 15341:127.0.0.1:5341 -i ~/.ssh/kanban_deploy deploy@VM_STATIC_IP
 ```
 
 瀏覽器開啟 `http://127.0.0.1:15341`，用 `admin` 和剛才設定的密碼登入。觸發一個 API 請求，再到 Seq 確認能查到 `service = 'api'` 與 `service = 'worker'` 的日誌。Seq 以獨立 volume 保存日誌，與應用程式共用 VM，記憶體上限為 1 GiB。
+
+### 6.2 安裝原站 HTTPS 憑證
+
+部署啟用 HTTPS 的版本前，將 `nagareboard.com` 的 Cloudflare Origin CA 憑證和配對的私鑰以 PEM 格式放在 VM 的 `/app/tls/`，分別命名為 `nagareboard.com.crt` 和 `nagareboard.com.key`。私鑰設為 `600` 並留在 VM。正式 Compose 將目錄唯讀掛入 Nginx，同時開放 `80` 和 `443`。
+
+先保留根網域 A 記錄的「僅 DNS」狀態。待新版本部署且原站 `443` 可以提供對應憑證後，將 `FRONTEND_URL` 改為 `https://nagareboard.com`，依 §9 重建 backend 和 worker。接著在 Cloudflare 選擇 **Full (strict)**，再啟用根網域的 Proxy。確認 HTTPS 可用後啟用 **Always Use HTTPS**，並驗證登入和 Socket.IO。[Cloudflare Origin CA](https://developers.cloudflare.com/ssl/origin-configuration/origin-ca/)
 
 ## 7. 接上 CD
 
