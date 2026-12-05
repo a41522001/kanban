@@ -97,6 +97,9 @@ export const envSchema = z
     // Client 與 API 之間自己控制的 reverse proxy 層數，決定 req.ip 取 X-Forwarded-For 的哪一段（rate-limit.md §6）。
     // 預設 0（開發環境直連）；正式環境經 Nginx 設 1。設得比實際層數多，攻擊者就能以偽造的 header 繞過 IP 限制。
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
+    GOOGLE_OAUTH_CLIENT_ID: z.string().trim().min(1).optional(),
+    GOOGLE_OAUTH_CLIENT_SECRET: z.string().min(1).optional(),
+    GOOGLE_OAUTH_REDIRECT_URI: z.url({ protocol: /^https?$/ }).optional(),
   })
   .superRefine((env, ctx) => {
     if (
