@@ -10,18 +10,22 @@ import {
   type ApiResult,
 } from '@kanban/contracts/api';
 import { type Observable, map } from 'rxjs';
-
+import type { Response } from 'express';
 @Injectable()
 export class WrapResponseInterceptor<T> implements NestInterceptor<
   ApiResult<T>,
-  ApiResponse<T>
+  ApiResponse<T> | undefined
 > {
   intercept(
-    _context: ExecutionContext,
+    context: ExecutionContext,
     next: CallHandler<ApiResult<T>>,
-  ): Observable<ApiResponse<T>> {
+  ): Observable<ApiResponse<T> | undefined> {
+    const response = context.switchToHttp().getResponse<Response>();
     return next.handle().pipe(
-      map((result): ApiResponse<T> => {
+      map((result): ApiResponse<T> | undefined => {
+        if (response.headersSent) {
+          return undefined;
+        }
         const code = result.code ?? ApiCode.Success;
         const data = result.data ?? null;
         const message = result.message ?? '請求成功';

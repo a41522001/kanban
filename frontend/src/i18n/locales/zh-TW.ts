@@ -474,6 +474,15 @@ export const zhTW = {
       submitting: '登入中…',
       noAccount: '第一次使用？',
       createAccount: '建立帳號',
+      googleErrors: {
+        rateLimited: 'Google 登入嘗試次數過多，請稍後再試。',
+        unavailable: '目前無法完成 Google 登入，請稍後再試。',
+        invalidState: '這次 Google 登入已失效，請重新點選「使用 Google 繼續」。',
+        cancelled: '你已取消 Google 授權。需要時可以再試一次。',
+        ineligibleEmail: '請使用已驗證的 Gmail 或 Google Workspace 信箱，或改用電子郵件註冊。',
+        usePassword: '此電子郵件已註冊，請使用電子郵件和密碼登入。',
+        emailInUse: '此電子郵件已被使用，請使用原本的帳號登入。',
+      },
     },
     signup: {
       emailQueueFailed: '帳號已建立，但暫時無法安排驗證信。請留在此頁，倒數結束後重試。',
@@ -487,6 +496,29 @@ export const zhTW = {
       submitting: '建立帳號中…',
       hasAccount: '已經有帳號？',
       signIn: '返回登入',
+    },
+    googleSignup: {
+      title: '確認 Google 註冊',
+      emailHint: '此電子郵件由你的 Google 帳號提供。',
+      loading: '正在載入註冊資料…',
+      retryLoad: '重新載入',
+      retryGoogle: '重新使用 Google 登入',
+      expired: {
+        title: 'Google 註冊已失效',
+        description: '這份註冊資料已過期或已使用。請重新使用 Google 登入。',
+      },
+      conflict: {
+        title: '此帳號已註冊',
+        description: '這個電子郵件或 Google 帳號已被使用。請返回登入，使用原本的登入方式。',
+      },
+      loadError: {
+        title: '無法載入註冊資料',
+        description: '請重新載入再試一次。',
+      },
+      submitError: {
+        title: '無法確認註冊結果',
+        description: '你可以先回登入頁，使用 Google 登入確認是否已建立帳號。',
+      },
     },
   },
   validation: {

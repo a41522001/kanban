@@ -72,6 +72,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it('登入頁的 Google 連結指向設定的 OAuth 入口', async () => {
+  await render('/login');
+
+  const apiBaseUrl = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '');
+  const googleLink = wrapper.get('a.login__google-button');
+  expect(googleLink.attributes('href')).toBe(`${apiBaseUrl}/auth/google/start`);
+});
+
 describe('登入 rate limit（2009）', () => {
   it('顯示倒數並停用送出，倒數結束後恢復，密碼保留', async () => {
     // Arrange

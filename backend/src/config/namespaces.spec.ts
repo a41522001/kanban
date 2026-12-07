@@ -59,6 +59,13 @@ const rateLimitEnvKeys = Object.keys(baseEnv).filter(
     key.startsWith('RATE_LIMIT_FORGET_PASSWORD'),
 );
 
+const googleOAuthEnv = {
+  GOOGLE_OAUTH_CLIENT_ID: 'test-client-id',
+  GOOGLE_OAUTH_CLIENT_SECRET: 'test-client-secret',
+  GOOGLE_OAUTH_REDIRECT_URI:
+    'http://localhost:4001/v1/api/auth/google/callback',
+};
+
 describe('config namespaces', () => {
   const originalEnv = process.env;
 
@@ -88,7 +95,7 @@ describe('config namespaces', () => {
         rotateMinute: 15,
         maxDevice: 5,
       });
-      expect(authConfig()).toEqual({
+      expect(authConfig()).toStrictEqual({
         saltRounds: 12,
         verifyMailExpireMinute: 30,
         passwordResetExpireMinute: 17,
@@ -100,6 +107,11 @@ describe('config namespaces', () => {
           signupIp: { max: 41, windowSeconds: 42 },
           forgetPasswordIp: { max: 51, windowSeconds: 52 },
           forgetPasswordEmail: { max: 61, windowSeconds: 62 },
+        },
+        googleOAuth: {
+          clientId: undefined,
+          clientSecret: undefined,
+          redirectUri: undefined,
         },
       });
       expect(mailConfig()).toEqual({
@@ -199,6 +211,36 @@ describe('config namespaces', () => {
       expect(logger.seqUrl).toBeUndefined();
     });
 
+    it.each([
+      [
+        '只設定一項',
+        { GOOGLE_OAUTH_CLIENT_ID: googleOAuthEnv.GOOGLE_OAUTH_CLIENT_ID },
+      ],
+      [
+        '只設定兩項',
+        {
+          GOOGLE_OAUTH_CLIENT_ID: googleOAuthEnv.GOOGLE_OAUTH_CLIENT_ID,
+          GOOGLE_OAUTH_CLIENT_SECRET: googleOAuthEnv.GOOGLE_OAUTH_CLIENT_SECRET,
+        },
+      ],
+    ])('Google OAuth %s時拒絕載入 auth namespace', (_case, values) => {
+      // Arrange
+      Object.assign(process.env, values);
+
+      // Act & Assert
+      expect(() => authConfig()).toThrow('必須一起設定');
+    });
+
+    it('Google OAuth 的 Redirect URI 必須使用 HTTP 或 HTTPS', () => {
+      // Arrange
+      Object.assign(process.env, googleOAuthEnv, {
+        GOOGLE_OAUTH_REDIRECT_URI: 'ftp://localhost/auth/google/callback',
+      });
+
+      // Act & Assert
+      expect(() => authConfig()).toThrow('GOOGLE_OAUTH_REDIRECT_URI');
+    });
+
     it('環境變數不合法時 factory 丟出錯誤', () => {
       // Arrange
       process.env.REDIS_URL = 'http://localhost:6379';
@@ -211,6 +253,7 @@ describe('config namespaces', () => {
   describe('ConfigModule 載入後', () => {
     it('ConfigService 以點路徑讀到轉型後的值', async () => {
       // Arrange
+      Object.assign(process.env, googleOAuthEnv);
       const module = await Test.createTestingModule({
         imports: [
           ConfigModule.forRoot({
@@ -228,10 +271,18 @@ describe('config namespaces', () => {
         infer: true,
       });
       const mail = configService.get('mail', { infer: true });
+      const googleOAuth = configService.get('auth.googleOAuth', {
+        infer: true,
+      });
 
       // Assert
       expect(expireDay).toBe(7);
       expect(mail.smtpPort).toBe(465);
+      expect(googleOAuth).toEqual({
+        clientId: googleOAuthEnv.GOOGLE_OAUTH_CLIENT_ID,
+        clientSecret: googleOAuthEnv.GOOGLE_OAUTH_CLIENT_SECRET,
+        redirectUri: googleOAuthEnv.GOOGLE_OAUTH_REDIRECT_URI,
+      });
       expect(configService.get('app.port', { infer: true })).toBe(4001);
       // A whole rule is read in one call and handed to RateLimitService as is.
       expect(
