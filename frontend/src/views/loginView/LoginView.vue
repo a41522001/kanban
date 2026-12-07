@@ -145,10 +145,19 @@
           <span class="login__divider-text">{{ t('auth.common.divider') }}</span>
           <span class="login__divider-line"></span>
         </div>
-        <Button variant="secondary" class="login__google-button">
-          <span class="login__google-icon"
-            ><img :src="googleLogo" :alt="t('auth.common.googleLogo')"
-          /></span>
+        <div role="alert">
+          <p v-if="googleErrorMessage" :id="googleErrorId" class="login__google-error">
+            {{ googleErrorMessage }}
+          </p>
+        </div>
+        <Button
+          as="a"
+          :href="googleOAuthStartUrl"
+          variant="secondary"
+          class="login__google-button"
+          :aria-describedby="googleErrorMessage ? googleErrorId : undefined"
+        >
+          <span class="login__google-icon"><img :src="googleLogo" alt="" /></span>
           <span>{{ t('auth.common.googleContinue') }}</span>
         </Button>
         <div class="login__signup-prompt">
@@ -164,16 +173,16 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import googleLogo from '/img/google-logo.png';
 import { Button } from '@/components/ui/button';
 import FormField from '@/components/shared/FormField/FormField.vue';
 import Input from '@/components/shared/Input/Input.vue';
 import Logo from '@/components/shared/Logo/Logo.vue';
-import { computed, ref } from 'vue';
+import { computed, ref, useId } from 'vue';
 import { ApiCode } from '@kanban/contracts/api';
 import { loginApi } from '@/services/auth';
-import { getApiErrorResponse } from '@/services/http';
+import { getApiErrorResponse, getApiUrl } from '@/services/http';
 import { useAlertStore } from '@/stores/alert';
 import { useLoadingStore } from '@/stores/loading';
 import { useUserStore } from '@/stores/user';
@@ -189,8 +198,26 @@ import {
   type LoginFieldName,
 } from './login';
 
+const googleErrorKeys = new Map([
+  ['rate_limited', 'auth.login.googleErrors.rateLimited'],
+  ['unavailable', 'auth.login.googleErrors.unavailable'],
+  ['invalid_state', 'auth.login.googleErrors.invalidState'],
+  ['cancelled', 'auth.login.googleErrors.cancelled'],
+  ['ineligible_email', 'auth.login.googleErrors.ineligibleEmail'],
+  ['use_password', 'auth.login.googleErrors.usePassword'],
+  ['email_in_use', 'auth.login.googleErrors.emailInUse'],
+]);
+
 const { t } = useI18n();
+const route = useRoute();
 const router = useRouter();
+const googleErrorId = useId();
+const googleOAuthStartUrl = getApiUrl('/auth/google/start');
+const googleErrorMessage = computed(() => {
+  const error = route.query.googleError;
+  const key = typeof error === 'string' ? googleErrorKeys.get(error) : undefined;
+  return key ? t(key) : undefined;
+});
 const loadingStore = useLoadingStore();
 const alertStore = useAlertStore();
 const userStore = useUserStore();

@@ -1,6 +1,6 @@
 # Google OAuth 與顯示名稱
 
-規格確認於 2026-12-05。第一版涵蓋 Google 登入、首次註冊確認，以及 `LOCAL` 與 `GOOGLE` 使用者修改自己的顯示名稱。本文記錄待實作的設計。沿用 [Auth 前端](auth-frontend.md)、[Redis Session](../architecture/session.md) 和 [登入與註冊限流](rate-limit.md)。
+規格確認於 2026-12-05。第一版涵蓋 Google 登入、首次註冊確認，以及 `LOCAL` 與 `GOOGLE` 使用者修改自己的顯示名稱。2026-12-07 已完成 Google 註冊與回訪登入的本機實測。狀態與剩餘工作見 [驗收紀錄](#6-驗收紀錄與待辦)。本功能沿用 [Auth 前端](auth-frontend.md)、[Redis Session](../architecture/session.md) 和 [登入與註冊限流](rate-limit.md)。
 
 ## 1. 登入與帳號規則
 
@@ -16,7 +16,7 @@
 | Redis key | 內容與有效期 | 讀取時機 |
 | --- | --- | --- |
 | `auth:google:state:{state}` | 隨機 `state` 對應的 PKCE `code_verifier`，有效 5 分鐘。 | callback 先比對 query 的 `state` 與瀏覽器的 state Cookie，再用 `GETDEL` 原子取出並刪除，接著與 Google 交換 code。 |
-| `auth:google:signup:{draftId}` | 隨機草稿 ID 對應已驗證的 Google `sub`、正規化 Email 和建議名稱，有效 10 分鐘。 | 確認頁讀取草稿。送出時先驗證名稱與條款，再用 `GETDEL` 一次取出草稿以建立帳號。 |
+| `auth:google:signup:{draftId}` | Redis Hash 保存 `googleSub`、正規化的 `email` 和建議的 `displayName`。使用 transaction 寫入並設定 10 分鐘 TTL。 | 確認頁用 `HGETALL` 讀取。送出時先驗證名稱與條款，再以同一個 transaction 執行 `HGETALL` 和 `DEL`，確認刪除一筆後才建立帳號。 |
 | `rateLimit:googleOAuth:ip:{ip}` | Google 授權入口獨立的 IP 計數，每 10 分鐘最多 20 次。 | 只在啟動授權時檢查，並在建立 `state` 前計數。 |
 
 - `state` 與註冊草稿各使用一顆短效 HttpOnly Cookie，採 `SameSite=Lax`，正式環境加 `Secure`。Cookie 只帶隨機識別值，到期時間與 Redis 一致。成功消耗後清除對應 Cookie。
@@ -26,6 +26,8 @@
 ## 3. API 與前端行為
 
 API 路徑沿用現有文件慣例，公開部署時加 `/v1/api`。Google Console 登記的 redirect URI 使用完整的 `/v1/api/auth/google/callback` 對外 URL。後端環境變數提供 Google client ID、client secret 及 redirect URI。[部署方式](../operations/deployment.md)
+
+Google 帳號選擇與授權同意畫面由 Google 提供。Flowboard 的登入與註冊頁會整頁開啟後端 `/auth/google/start`，後端再以 `302` 導向 `accounts.google.com`。授權同意畫面使用 Google Auth Platform 的品牌設定。Vue 負責 Google 導回後的 `/signup/google` 註冊確認頁、登入頁提示和工作區導頁。 [Google Web Server OAuth](https://developers.google.com/identity/protocols/oauth2/web-server)
 
 | 方法與路徑 | 輸入 | 預期結果 |
 | --- | --- | --- |
@@ -39,14 +41,14 @@ Google 註冊確認和改名共用現有名稱驗證規則，trim 後非空且�
 
 ## 4. 實作順序
 
-| 步驟 | 內容 | 驗收重點 |
-| --- | --- | --- |
-| 1 | 對接 Google OAuth 設定、授權入口、獨立 IP 限流、state Cookie、Redis key 和 PKCE。 | 兩個按鈕共用入口，前 20 次可發起授權，第 21 次顯示限流提示。 |
-| 2 | 實作 callback 的 state 驗證、交換 code、驗證 ID token 及 `googleSub` 查詢。 | 回訪使用者完成登入。取消、state 無效、身分驗證失敗與帳號碰撞皆有明確回饋。 |
-| 3 | 接上首次註冊草稿與確認 API，建立 `GOOGLE` 帳號並接既有 Session。 | 確認後才建立帳號與登入。草稿逾時、重送與 DB 唯一索引衝突可驗證。 |
-| 4 | 接登入與註冊按鈕、`/signup/google` 確認頁、固定導頁和錯誤提示。 | 讀取草稿、名稱修改、條款驗證及進入 Workspace 的行為一致。 |
-| 5 | 新增改名 API 和使用者選單入口，沿用 `UserRepository.updateUserName()`。 | `LOCAL` 與 `GOOGLE` 都可修改自己的名稱，選單立即更新，重新登入後維持。 |
-| 6 | 跑後端 E2E、前端測試和型別檢查，再使用 Google 測試帳號走一次真實授權。 | 用隔離 PostgreSQL／Redis 和模擬 Google 回應驗證邊界，實測正式格式的 callback 及 Cookie。 |
+| 步驟 | 內容 | 驗收重點 | 狀態 |
+| --- | --- | --- | --- |
+| 1 | 對接 Google OAuth 設定、授權入口、獨立 IP 限流、state Cookie、Redis key 和 PKCE。 | 兩個按鈕共用入口，前 20 次可發起授權，第 21 次顯示限流提示。 | 已實作。 |
+| 2 | 實作 callback 的 state 驗證、交換 code、驗證 ID token 及 `googleSub` 查詢。 | 回訪使用者完成登入。取消、state 無效、身分驗證失敗與帳號碰撞皆有明確回饋。 | 已實作，回訪登入和 `LOCAL` 帳號衝突本機實測通過。 |
+| 3 | 接上首次註冊草稿與確認 API，建立 `GOOGLE` 帳號並接既有 Session。 | 確認後才建立帳號與登入。草稿逾時、重送與 DB 唯一索引衝突可驗證。 | 已實作，首次註冊本機實測通過。 |
+| 4 | 接登入與註冊按鈕、`/signup/google` 確認頁、固定導頁和錯誤提示。 | 讀取草稿、名稱編輯、條款驗證及進入 Workspace 的行為一致。 | 已實作，前端相關測試通過。 |
+| 5 | 新增改名 API 和使用者選單入口，沿用 `UserRepository.updateUserName()`。 | `LOCAL` 與 `GOOGLE` 都可修改自己的名稱，選單立即更新，重新登入後維持。 | 待實作 API 與前端。 |
+| 6 | 跑後端 E2E、前端測試和型別檢查，再使用 Google 測試帳號走一次真實授權。 | 用隔離 PostgreSQL／Redis 和模擬 Google 回應驗證邊界，實測 callback 及 Cookie。 | 核心本機驗收通過，剩餘項目見 [驗收紀錄與待辦](#6-驗收紀錄與待辦)。 |
 
 ## 5. 驗收案例
 
@@ -60,3 +62,27 @@ Google 註冊確認和改名共用現有名稱驗證規則，trim 後非空且�
 | 系統失敗 | 取出草稿後建帳號失敗，可重新授權與確認。若建帳號成功而 Session 寫入失敗，重新授權後可登入原帳號。 |
 | 限流 | 同 IP 第 21 次開始 Google 授權被擋，且不建立 state。Google 授權的計數不影響密碼登入與註冊。 |
 | 修改顯示名稱 | `LOCAL` 和 `GOOGLE` 均可改自己的名稱。未登入回 `401`，空白或超長回 `400`。儲存成功立即更新選單，重新登入仍保留。 |
+
+## 6. 驗收紀錄與待辦
+
+### 本機 Google 實測
+
+2026-12-07 使用者回報以下三個案例通過。
+
+| 案例 | 實測結果 |
+| --- | --- |
+| 首次 Google 註冊 | 完成 Google 授權後進入 `/signup/google`，確認資料並送出後完成註冊，進入 `/workspace`。 |
+| 同一 Google 帳號回訪 | 登出後用同一 Google 帳號登入，進入既有帳號的 `/workspace`。 |
+| 同 Email 已有 `LOCAL` 帳號 | callback 導回登入頁並顯示使用電子郵件與密碼登入的提示。 |
+
+### 開發驗證
+
+- 隔離 PostgreSQL／Redis 的 HTTP 實測確認註冊回 `201`、Session Cookie 可讀取 `/user/userInfo`。同一草稿並行回 `201`／`410`，相異草稿撞相同 Email 或 `googleSub` 分別回 `201`／`409`。DTO 驗證回 `400` 時保留草稿與 TTL。
+- Chrome 搭配隔離 PostgreSQL／Redis，從草稿確認頁實測 `201`、`409`、`410`。登入、註冊與 Google 確認頁共 28 個前端相關測試通過，前端 ESLint 與型別檢查、後端型別檢查通過。
+- Google ID token 的簽章、`iss`、`aud`、`exp`、`sub` 已用本機金鑰驗證拒絕分支。上述隔離 HTTP 和 token 驗證為開發期間的單次驗證。
+
+### 待完成
+
+- 實作 `PATCH /user/display-name` 和使用者選單的改名表單。驗收兩種帳號都能改名、選單即時更新、重新登入後保留，以及未登入 `401`、名稱無效 `400`。
+- 將已跑過的註冊與衝突案例補成 repo 內可重跑的後端 HTTP E2E。補齊第 21 次授權入口限流且不建立 state、callback 的 state 並行消耗與到期，以及帳號已建立但 Session 簽發失敗後重新登入的回歸驗證。
+- 正式環境使用 HTTPS 的 callback URL 重跑首次註冊、回訪登入和 `LOCAL` 衝突，確認 state、草稿及 Session Cookie 的 `Secure` 設定與導頁。Workspace 帳號另補真實 Google 授權案例。

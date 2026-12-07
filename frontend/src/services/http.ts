@@ -31,6 +31,8 @@ const apiClient = axios.create({
   withCredentials: true,
 });
 
+export const getApiUrl = (url: string): string => apiClient.getUri({ url });
+
 apiClient.interceptors.response.use(undefined, (error: unknown) => {
   if (
     getApiErrorResponse(error)?.code === ApiCode.Unauthenticated &&

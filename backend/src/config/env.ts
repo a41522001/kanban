@@ -148,6 +148,25 @@ export const envSchema = z
           '正式環境不可設定 GCS_CLIENT_EMAIL／GCS_PRIVATE_KEY：應使用 VM 附加的服務帳號',
       });
     }
+
+    const googleOAuthFields = [
+      env.GOOGLE_OAUTH_CLIENT_ID,
+      env.GOOGLE_OAUTH_CLIENT_SECRET,
+      env.GOOGLE_OAUTH_REDIRECT_URI,
+    ];
+
+    const configuredCount = googleOAuthFields.filter(
+      (value) => value !== undefined,
+    ).length;
+
+    if (configuredCount > 0 && configuredCount < googleOAuthFields.length) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['GOOGLE_OAUTH_CLIENT_ID'],
+        message:
+          'Google OAuth 的 Client ID、Client Secret 與 Redirect URI 必須一起設定',
+      });
+    }
   });
 
 export type Env = z.infer<typeof envSchema>;

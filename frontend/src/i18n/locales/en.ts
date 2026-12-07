@@ -484,6 +484,17 @@ export const en = {
       submitting: 'Signing in…',
       noAccount: 'New to Flowboard?',
       createAccount: 'Create an account',
+      googleErrors: {
+        rateLimited: 'Too many Google sign-in attempts. Try again later.',
+        unavailable: 'Google sign-in is unavailable right now. Try again later.',
+        invalidState:
+          'This Google sign-in attempt has expired. Select “Continue with Google” again.',
+        cancelled: 'You cancelled Google authorization. You can try again when you’re ready.',
+        ineligibleEmail: 'Use a verified Gmail or Google Workspace address, or sign up with email.',
+        usePassword:
+          'This email address is already registered. Sign in with your email and password.',
+        emailInUse: 'This email address is already in use. Sign in with your original account.',
+      },
     },
     signup: {
       emailQueueFailed:
@@ -499,6 +510,31 @@ export const en = {
       submitting: 'Creating your account…',
       hasAccount: 'Already have an account?',
       signIn: 'Back to sign in',
+    },
+    googleSignup: {
+      title: 'Confirm your Google signup',
+      emailHint: 'This email comes from your Google account.',
+      loading: 'Loading your signup details…',
+      retryLoad: 'Reload',
+      retryGoogle: 'Sign in with Google again',
+      expired: {
+        title: 'Google signup has expired',
+        description:
+          'These signup details have expired or already been used. Sign in with Google again.',
+      },
+      conflict: {
+        title: 'This account is already registered',
+        description:
+          'This email or Google account is already in use. Go back and use your original sign-in method.',
+      },
+      loadError: {
+        title: 'Could not load your signup details',
+        description: 'Reload to try again.',
+      },
+      submitError: {
+        title: 'Could not confirm your signup',
+        description: 'Go back and sign in with Google to check whether your account was created.',
+      },
     },
   },
   validation: {

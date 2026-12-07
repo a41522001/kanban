@@ -42,6 +42,9 @@
 | | `VERIFY_MAIL_EXPIRE_MINUTE` | `auth.verifyMailExpireMinute` |
 | | `PASSWORD_RESET_EXPIRE_MINUTE` | `auth.passwordResetExpireMinute` |
 | | `RATE_LIMIT_VERIFY_EMAIL_SECONDS` | `auth.rateLimitVerifyEmailSeconds` |
+| | `GOOGLE_OAUTH_CLIENT_ID` | `auth.googleOAuth.clientId` |
+| | `GOOGLE_OAUTH_CLIENT_SECRET` | `auth.googleOAuth.clientSecret` |
+| | `GOOGLE_OAUTH_REDIRECT_URI` | `auth.googleOAuth.redirectUri` |
 | | `RATE_LIMIT_FORGET_PASSWORD_IP_MAX` | `auth.rateLimit.forgetPasswordIp.max` |
 | | `RATE_LIMIT_FORGET_PASSWORD_IP_WINDOW_SECONDS` | `auth.rateLimit.forgetPasswordIp.windowSeconds` |
 | | `RATE_LIMIT_FORGET_PASSWORD_EMAIL_MAX` | `auth.rateLimit.forgetPasswordEmail.max` |
@@ -67,6 +70,10 @@
 密碼重設的期限預設為 15 分鐘。重設信文案與 Worker 的 Redis TTL 都使用 `auth.passwordResetExpireMinute`，Worker 將分鐘換算成秒。
 
 [忘記密碼規格](../features/forgot-password.md) 的預設值為每個 IP 在 `3600` 秒內 `20` 次，以及每個 Email 在 `60` 秒內 `1` 次。`windowSeconds` 是計數視窗的秒數。Redis `PTTL` 回傳的剩餘時間以毫秒計，Service 進位成秒，以 `retryAfterSeconds` 表示。
+
+Google OAuth 的三個環境變數是一組。全部省略時，`auth.googleOAuth` 仍回傳物件，其中三個欄位皆為 `undefined`。使用端讀取這個物件後，依欄位是否齊全判斷設定是否就緒。只設定一或兩個欄位、填入空字串，或提供非 HTTP(S) 的 Redirect URI，均會在設定驗證時失敗。
+
+本機開發使用 `http://localhost:4001/v1/api/auth/google/callback`。正式環境使用 `https://nagareboard.com/v1/api/auth/google/callback`。啟用時填入同一組 Google OAuth client 的 ID、Secret 與對應環境的完整 Redirect URI。[Google OAuth 功能規格](../features/google-oauth.md#3-api-與前端行為)
 
 新增環境變數時，同時修改 `env.ts` 的 schema、對應的 namespace 檔案與本表。
 

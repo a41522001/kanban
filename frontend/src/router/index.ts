@@ -61,6 +61,12 @@ const routes = [
     component: SignupView,
   },
   {
+    path: '/signup/google',
+    name: 'googleSignup',
+    meta: { public: true },
+    component: () => import('@/views/googleSignupView/GoogleSignupView.vue'),
+  },
+  {
     path: '/projects/:projectId',
     name: 'projects',
     component: ProjectView,
