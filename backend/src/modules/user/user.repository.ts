@@ -74,4 +74,10 @@ export class UserRepository {
 
     return count === 1;
   }
+
+  async getGoogleUserBySub(googleSub: string): Promise<User | null> {
+    return this.prismaService.user.findUnique({
+      where: { googleSub, authProvider: 'GOOGLE' },
+    });
+  }
 }

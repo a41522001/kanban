@@ -9,6 +9,35 @@ import type {
   ResendVerificationEmailResult,
 } from '@kanban/contracts/auth';
 import type { ApiResponse } from '@kanban/contracts/api';
+
+interface GoogleSignupDraft {
+  email: string;
+  displayName: string;
+}
+
+interface ConfirmGoogleSignupRequest {
+  displayName: string;
+  acceptedTerms: true;
+}
+
+const googleSignupPath = '/auth/google/signup';
+
+export const getGoogleSignupDraftApi = async (): Promise<ApiResponse<GoogleSignupDraft>> => {
+  const res = await api<ApiResponse<GoogleSignupDraft>>({ url: googleSignupPath, method: 'get' });
+  return res.data;
+};
+
+export const confirmGoogleSignupApi = async (
+  data: ConfirmGoogleSignupRequest,
+): Promise<ApiResponse<null>> => {
+  const res = await api<ApiResponse<null>, ConfirmGoogleSignupRequest>({
+    url: googleSignupPath,
+    method: 'post',
+    data,
+  });
+  return res.data;
+};
+
 export const signupApi = async (data: SignupRequest): Promise<ApiResponse<SignupResult>> => {
   const res = await api<ApiResponse<SignupResult>, SignupRequest>({
     url: '/auth/signup',

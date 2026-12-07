@@ -13,6 +13,7 @@ export const redisKeys = {
     `rateLimit:forgetPassword:ip:${ip}`,
   rateLimitForgetPasswordEmail: (email: string) =>
     `rateLimit:forgetPassword:email:${email}`,
+  rateLimitGoogleOAuthIp: (ip: string) => `rateLimit:googleOAuth:ip:${ip}`,
   cardDrag: (projectId: string, cardId: string) =>
     `lock:cardDrag:${projectId}:${cardId}`,
   authAccountLock: (userId: string) => `lock:auth:account:${userId}`,
@@ -20,4 +21,6 @@ export const redisKeys = {
   cronExpireWorkspaceInvitations: () => 'lock:cron:expireWorkspaceInvitations',
   resetPassword: (tokenHash: string) => `reset:password:${tokenHash}`,
   resetPasswordLatest: (userId: string) => `reset:password:latest:${userId}`,
+  googleOAuthState: (state: string) => `auth:google:state:${state}`,
+  googleSignupDraft: (draftId: string) => `auth:google:signup:${draftId}`,
 };

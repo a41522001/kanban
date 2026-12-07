@@ -211,10 +211,13 @@
           <span class="signup__divider-text">{{ t('auth.common.divider') }}</span>
           <span class="signup__divider-line"></span>
         </div>
-        <Button variant="secondary" class="signup__google-button">
-          <span class="signup__google-icon"
-            ><img :src="googleLogo" :alt="t('auth.common.googleLogo')"
-          /></span>
+        <Button
+          as="a"
+          :href="googleOAuthStartUrl"
+          variant="secondary"
+          class="signup__google-button"
+        >
+          <span class="signup__google-icon"><img :src="googleLogo" alt="" /></span>
           <span>{{ t('auth.common.googleSignIn') }}</span>
         </Button>
         <div class="signup__login-prompt">
@@ -239,7 +242,7 @@ import Input from '@/components/shared/Input/Input.vue';
 import { computed, ref } from 'vue';
 import { ApiCode } from '@kanban/contracts/api';
 import { signupApi } from '@/services/auth';
-import { getApiErrorResponse } from '@/services/http';
+import { getApiErrorResponse, getApiUrl } from '@/services/http';
 import { useAlertStore } from '@/stores/alert';
 import { useLoadingStore } from '@/stores/loading';
 import { useEmailVerificationStore } from '@/stores/emailVerification';
@@ -256,6 +259,7 @@ import {
 
 const { t } = useI18n();
 const router = useRouter();
+const googleOAuthStartUrl = getApiUrl('/auth/google/start');
 const alertStore = useAlertStore();
 const loadingStore = useLoadingStore();
 const verification = useEmailVerificationStore();

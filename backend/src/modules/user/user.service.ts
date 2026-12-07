@@ -61,4 +61,8 @@ export class UserService {
       newPasswordHash,
     );
   }
+
+  async getGoogleUserBySub(googleSub: string): Promise<User | null> {
+    return this.userRepository.getGoogleUserBySub(googleSub);
+  }
 }

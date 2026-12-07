@@ -81,6 +81,21 @@ export class RateLimitService {
     return { status };
   }
 
+  async hitGoogleOAuthStart(ip: string): Promise<RateLimitResult> {
+    const client = this.redisService.getClient();
+
+    const result = await client.rateLimitSignup({
+      ipKey: redisKeys.rateLimitGoogleOAuthIp(ip),
+      ipLimit: 20,
+      ipWindowSeconds: 10 * 60,
+    });
+
+    return {
+      allowed: result.allowed,
+      retryAfterSeconds: Math.ceil(result.retryAfterMs / 1000),
+    };
+  }
+
   async refundLogin(email: string, ip: string): Promise<void> {
     const client = this.redisService.getClient();
     const payload = {

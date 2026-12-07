@@ -130,6 +130,10 @@
   @apply p-2 text-xs text-content-secondary;
 }
 
+.login__google-error {
+  @apply mb-3 rounded-control bg-feedback-danger-soft px-4 py-3 text-sm leading-6 text-feedback-danger;
+}
+
 .login__google-button {
   @apply mb-10 sm:mb-15;
 }
