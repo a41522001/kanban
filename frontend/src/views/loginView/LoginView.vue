@@ -154,7 +154,7 @@
           as="a"
           :href="googleOAuthStartUrl"
           variant="secondary"
-          class="login__google-button"
+          class="login__google-button hover:bg-action-primary-soft"
           :aria-describedby="googleErrorMessage ? googleErrorId : undefined"
         >
           <span class="login__google-icon"><img :src="googleLogo" alt="" /></span>
