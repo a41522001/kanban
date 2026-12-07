@@ -8,10 +8,18 @@ export const en = {
   },
   userMenu: {
     open: 'Open account menu',
+    changeDisplayName: 'Edit display name',
     changeAvatar: 'Change avatar',
     accountSettings: 'Account settings',
     logout: 'Sign out',
     loggingOut: 'Signing out…',
+  },
+  displayNameDialog: {
+    description: 'This name is visible to workspace members.',
+    cancel: 'Cancel',
+    save: 'Save',
+    saving: 'Saving…',
+    saved: 'Display name updated',
   },
   avatar: {
     title: 'Change avatar',

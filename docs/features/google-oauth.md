@@ -35,9 +35,9 @@ Google 帳號選擇與授權同意畫面由 Google 提供。Flowboard 的登入�
 | `GET /auth/google/callback` | Google 回傳的 `state`、`code` 或取消結果，以及 state Cookie。 | 既有 Google 帳號登入後 `302` 至 `/workspace`，首次註冊建草稿後 `302` 至 `/signup/google`。取消、無效、衝突或系統錯誤導回 `/login`，前端依固定狀態值顯示提示。 |
 | `GET /auth/google/signup` | 註冊草稿 Cookie。 | `200` 回 `{ email, displayName }` 供確認頁預填。無有效草稿回 `410` 並提示重新授權。 |
 | `POST /auth/google/signup` | 註冊草稿 Cookie，body 為 `{ displayName, acceptedTerms }`。 | `acceptedTerms` 必須為 `true`。成功回 `201` 並設定 Session Cookie，前端前往 `/workspace`。欄位錯誤回 `400`，帳號衝突回 `409`，草稿無效或過期回 `410`。 |
-| `PATCH /user/display-name` | 有效 Session，body 為 `{ displayName }`。 | 從 `SessionGuard` 取得目前帳號並更新，`200` 回 `{ displayName }`。無登入回 `401`，欄位錯誤回 `400`。 |
+| `PATCH /user/display-name` | 有效 Session，body 為 `{ displayName }`。 | 從 `SessionGuard` 取得目前帳號並更新，`200` 的 `data` 為 `{ displayName }`。未登入回 `401`，名稱無效或 body 包含額外的 `userId` 回 `400`。 |
 
-Google 註冊確認和改名共用現有名稱驗證規則，trim 後非空且最多 100 字元。使用者選單新增「修改顯示名稱」，儲存成功後以回傳名稱更新目前的使用者資料，讓選單立即反映變更。[註冊 DTO](../../backend/src/modules/auth/dto/signup.dto.ts) · [使用者選單](../../frontend/src/components/account/UserMenu/UserMenu.vue)
+Google 註冊確認和改名採用相同的名稱限制，trim 後非空且最多 100 字元。使用者選單提供「修改顯示名稱」，儲存成功後以 API 回傳名稱更新 Pinia，選單立即反映變更。[改名 DTO](../../backend/src/modules/user/dto/update-display-name.dto.ts) · [使用者選單](../../frontend/src/components/account/UserMenu/UserMenu.vue)
 
 ## 4. 實作順序
 
@@ -47,8 +47,8 @@ Google 註冊確認和改名共用現有名稱驗證規則，trim 後非空且�
 | 2 | 實作 callback 的 state 驗證、交換 code、驗證 ID token 及 `googleSub` 查詢。 | 回訪使用者完成登入。取消、state 無效、身分驗證失敗與帳號碰撞皆有明確回饋。 | 已實作。回訪登入於本機與正式環境通過，state 消耗、callback 拒絕及兩種同 Email 衝突的 E2E 通過。 |
 | 3 | 接上首次註冊草稿與確認 API，建立 `GOOGLE` 帳號並接既有 Session。 | 確認後才建立帳號與登入。草稿逾時、重送與 DB 唯一索引衝突可驗證。 | 已實作。首次註冊於本機與正式環境通過，信箱資格、草稿生命週期、並行與唯一索引衝突、兩種失敗恢復 E2E 通過。 |
 | 4 | 接登入與註冊按鈕、`/signup/google` 確認頁、固定導頁和錯誤提示。 | 讀取草稿、名稱編輯、條款驗證及進入 Workspace 的行為一致。 | 已實作，前端相關測試通過。 |
-| 5 | 新增改名 API 和使用者選單入口，沿用 `UserRepository.updateUserName()`。 | `LOCAL` 與 `GOOGLE` 都可修改自己的名稱，選單立即更新，重新登入後維持。 | 待實作 API 與前端。 |
-| 6 | 跑後端 E2E、前端測試和型別檢查，再使用 Google 測試帳號走一次真實授權。 | 用隔離 PostgreSQL／Redis 和模擬 Google 回應驗證邊界，實測 callback 及 Cookie。 | OAuth 後端 E2E 24 個案例通過，正式環境首次註冊與回訪登入通過。剩餘項目見 [待完成](#待完成)。 |
+| 5 | 新增改名 API 和使用者選單入口，沿用 `UserRepository.updateUserName()`。 | `LOCAL` 與 `GOOGLE` 都可修改自己的名稱，選單立即更新，重新登入後維持。 | API 和前端已實作，後端 4 個 E2E 與前端 5 個案例通過。待正式環境實測。 |
+| 6 | 跑後端 E2E、前端測試和型別檢查，再使用 Google 測試帳號走一次真實授權。 | 用隔離 PostgreSQL／Redis 和模擬 Google 回應驗證邊界，實測 callback 及 Cookie。 | OAuth 後端 E2E 24 個案例通過，正式環境首次註冊、回訪登入及同 Email 的 `LOCAL` 帳號衝突通過。剩餘項目見 [待完成](#待完成)。 |
 
 ## 5. 驗收案例
 
@@ -77,16 +77,17 @@ Google 註冊確認和改名共用現有名稱驗證規則，trim 後非空且�
 
 ### 正式環境 Google 實測
 
-2026-12-07 使用者以同一個 Gmail 帳號在 `https://nagareboard.com` 驗收。
+2026-12-07 使用者回報以下案例在 `https://nagareboard.com` 通過。
 
 | 案例 | 實測結果 |
 | --- | --- |
 | 首次 Google 註冊 | 完成 Google 授權後，成功建立帳號。 |
 | 同一 Google 帳號回訪 | 登出後用同一個 Google 帳號再次登入成功。 |
+| 同 Email 已有 `LOCAL` 帳號 | Google 授權後導回登入頁並提示使用電子郵件與密碼登入。 |
 
 ### 後端 E2E
 
-2026-12-07 使用隔離的 PostgreSQL／Redis 並模擬 Google 回應，Google OAuth 共 3 個 suites、24 個案例通過。完整後端 E2E 共 10 個 suites、105 個案例通過。後端型別檢查與三份 OAuth 測試檔的 ESLint、Prettier 檢查通過。[授權入口 E2E](../../backend/test/googleOAuthStart.e2e.spec.ts) · [Callback 與失敗恢復 E2E](../../backend/test/googleOAuthCallback.e2e.spec.ts) · [註冊草稿與並行 E2E](../../backend/test/googleSignup.e2e.spec.ts)
+2026-12-07 使用隔離的 PostgreSQL／Redis 並模擬 Google 回應，Google OAuth 共 3 個 suites、24 個案例通過。當次完整後端 E2E 共 10 個 suites、105 個案例通過。後端型別檢查與三份 OAuth 測試檔的 ESLint、Prettier 檢查通過。[授權入口 E2E](../../backend/test/googleOAuthStart.e2e.spec.ts) · [Callback 與失敗恢復 E2E](../../backend/test/googleOAuthCallback.e2e.spec.ts) · [註冊草稿與並行 E2E](../../backend/test/googleSignup.e2e.spec.ts)
 
 | 範圍 | 通過結果 |
 | --- | --- |
@@ -101,6 +102,14 @@ Google 註冊確認和改名共用現有名稱驗證規則，trim 後非空且�
 | 建帳號失敗恢復 | 草稿已消耗後建帳號失敗回 `500`，重送舊草稿回 `410`，未建立帳號或 Session。重新授權後用新草稿送出回 `201` 並取得 Session。 |
 | Session 寫入失敗恢復 | 帳號已建立、首次 Session 寫入失敗時回 `500`。重新授權會以同一個 User ID 登入並導向 `/workspace`，PostgreSQL 仍只有一筆帳號。 |
 
+### 修改顯示名稱驗證
+
+2026-12-07 完成改名功能的前後端驗證。
+
+- 後端新增 4 個 E2E，使用隔離的 PostgreSQL／Redis，Google 登入使用模擬身分回應。`LOCAL` 和 `GOOGLE` 都只更新自己的名稱，登出再登入仍保留新名稱。帶他人的 `userId` 回 `400`，兩個帳號的名稱維持原值。未登入回 `401`。完整後端 E2E 11 組、109 個案例及 `tsc --noEmit` 通過。[改名 API E2E](../../backend/test/userDisplayName.e2e.spec.ts)
+- 前端新增 5 個測試，確認表單預填、送出 trim 後的名稱、以 API 回傳值即時更新選單，以及空白或超長驗證、後端欄位錯誤後可重送、儲存中防止重複提交。完整前端測試 38 組、264 個案例及 `vue-tsc --build` 通過。[使用者選單測試](../../frontend/src/components/account/UserMenu/UserMenu.spec.ts)
+- Chrome 使用模擬 API，在桌面、手機直向與橫向驗證鍵盤開啟選單、表單儲存、Escape 關閉、焦點返回選單按鈕及新名稱即時顯示。
+
 ### 開發驗證
 
 - Chrome 搭配隔離 PostgreSQL／Redis，從草稿確認頁實測 `201`、`409`、`410`。登入、註冊與 Google 確認頁共 28 個前端相關測試通過，前端 ESLint 與型別檢查、後端型別檢查通過。
@@ -108,12 +117,8 @@ Google 註冊確認和改名共用現有名稱驗證規則，trim 後非空且�
 
 ### 待完成
 
-#### 功能
-
-- 實作 `PATCH /user/display-name` 和使用者選單的改名表單。驗收兩種帳號都能改名、選單即時更新、重新登入後保留，以及未登入 `401`、名稱無效 `400`。
-
 #### 正式環境驗收
 
-- 補驗同 Email 已有 `LOCAL` 帳號時是否導回登入頁並提示使用密碼。
+- 部署含改名功能的版本後，分別用 `LOCAL` 和 `GOOGLE` 帳號從使用者選單改名，確認儲存後選單立即更新，登出再登入仍保留。
 - 用瀏覽器檢查 state、草稿與 Session Cookie 是否有 `Secure`，以及 state 和草稿 Cookie 是否在消耗後清除。
 - 使用真實的 Google Workspace 帳號驗收授權與首次註冊。
