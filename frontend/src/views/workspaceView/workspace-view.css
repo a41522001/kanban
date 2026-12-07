@@ -192,7 +192,7 @@
   @apply mt-5 grid min-h-60 place-items-center rounded-surface border border-dashed border-border-strong bg-surface-subtle p-8 text-center;
 }
 
-.workspace__projects-empty svg {
+.workspace__projects-empty > svg {
   @apply text-action-primary;
 }
 
