@@ -8,10 +8,18 @@ export const zhTW = {
   },
   userMenu: {
     open: '開啟帳號選單',
+    changeDisplayName: '修改顯示名稱',
     changeAvatar: '更換頭像',
     accountSettings: '帳號設定',
     logout: '登出',
     loggingOut: '登出中…',
+  },
+  displayNameDialog: {
+    description: '工作區成員會看到這個名稱。',
+    cancel: '取消',
+    save: '儲存',
+    saving: '儲存中…',
+    saved: '顯示名稱已更新',
   },
   avatar: {
     title: '更換頭像',
@@ -209,7 +217,7 @@ export const zhTW = {
     actions: {
       createWorkspace: '新增工作區',
       createProject: '新增專案',
-      inviteMember: '邀請成員',
+      inviteMember: '邀請工作區成員',
       manageMembers: '管理成員',
       enterBoard: '進入 Board',
       create: '建立工作區',

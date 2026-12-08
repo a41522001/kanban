@@ -2,6 +2,7 @@
   <DropdownMenu>
     <DropdownMenuTrigger as-child>
       <button
+        ref="menuTrigger"
         type="button"
         class="rounded-full focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-action-primary/20"
         :aria-label="t('userMenu.open')"
@@ -9,7 +10,7 @@
         <Avatar :name="user.displayName" :src="smallAvatarUrl" :size="32" />
       </button>
     </DropdownMenuTrigger>
-    <DropdownMenuContent align="end" class="w-72">
+    <DropdownMenuContent align="end" class="w-72" @close-auto-focus="handleMenuCloseAutoFocus">
       <DropdownMenuLabel class="flex items-center gap-3 px-3 py-2">
         <Avatar :name="user.displayName" :src="smallAvatarUrl" :size="40" />
         <span class="min-w-0">
@@ -18,6 +19,10 @@
         </span>
       </DropdownMenuLabel>
       <DropdownMenuSeparator />
+      <DropdownMenuItem @select="isDisplayNameDialogOpen = true">
+        <Pencil :size="16" aria-hidden="true" />
+        {{ t('userMenu.changeDisplayName') }}
+      </DropdownMenuItem>
       <DropdownMenuItem @select="isAvatarDialogOpen = true">
         <ImageIcon :size="16" aria-hidden="true" />
         {{ t('userMenu.changeAvatar') }}
@@ -33,14 +38,15 @@
       </DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>
+  <DisplayNameDialog v-model:open="isDisplayNameDialogOpen" @close-auto-focus="restoreMenuFocus" />
   <AvatarSettingsDialog v-model:open="isAvatarDialogOpen" />
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, useTemplateRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
-import { Image as ImageIcon, LogOut, Settings } from 'lucide-vue-next';
+import { Image as ImageIcon, LogOut, Pencil, Settings } from 'lucide-vue-next';
 import type { PublicUser } from '@kanban/contracts/user';
 import {
   DropdownMenu,
@@ -52,6 +58,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import Avatar from '@/components/shared/Avatar/Avatar.vue';
 import AvatarSettingsDialog from '@/components/account/AvatarSettingsDialog/AvatarSettingsDialog.vue';
+import DisplayNameDialog from './DisplayNameDialog.vue';
 import { logoutApi } from '@/services/auth';
 import { useNotificationStore } from '@/stores/notification';
 import { useProjectStore } from '@/stores/project';
@@ -65,7 +72,19 @@ interface Props {
 const props = defineProps<Props>();
 
 const { t } = useI18n();
+const menuTrigger = useTemplateRef<HTMLButtonElement>('menuTrigger');
+const isDisplayNameDialogOpen = ref(false);
 const isAvatarDialogOpen = ref(false);
+
+const handleMenuCloseAutoFocus = (event: Event) => {
+  if (isDisplayNameDialogOpen.value) event.preventDefault();
+};
+
+const restoreMenuFocus = (event: Event) => {
+  event.preventDefault();
+  menuTrigger.value?.focus();
+};
+
 // 32/40px displays use the 64px variant, falling back to 128px until the worker finishes.
 const smallAvatarUrl = computed(() => {
   const avatar = props.user.avatar;

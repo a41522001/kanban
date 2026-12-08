@@ -8,10 +8,6 @@
   @apply bg-surface-subtle;
 }
 
-.notification-read-action--single {
-  @apply size-10 p-0;
-}
-
 .notification-read-action--all {
   @apply h-8 min-w-32;
 }
@@ -32,12 +28,14 @@
   @apply size-4;
 }
 
-.notification-read-action--single .notification-read-action__icon {
-  @apply size-4.5;
+.notification-read-action--single {
+  @apply min-h-11 max-w-full px-3 text-xs sm:min-h-8;
 }
 
-@media (max-width: 640px) {
-  .notification-read-action--single {
-    @apply size-11;
-  }
+.notification-read-action--single.notification-read-action--default {
+  @apply border-action-primary/60 bg-surface/80 text-category-coral;
+}
+
+.notification-read-action--single.notification-read-action--default:hover:not(:disabled) {
+  @apply border-action-primary bg-surface;
 }

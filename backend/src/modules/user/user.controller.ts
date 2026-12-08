@@ -2,10 +2,12 @@ import { SessionGuard } from '@/modules/session/session.guard';
 import { ApiCode, ApiResult } from '@kanban/contracts/api';
 import type { PublicUser } from '@kanban/contracts/user';
 import {
+  Body,
   Controller,
   Get,
   HttpCode,
   HttpStatus,
+  Patch,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -20,6 +22,7 @@ import {
 import type { Request } from 'express';
 import { UserService } from './user.service';
 import { AppException } from '@/common/exceptions/app.exception';
+import { UpdateDisplayNameDto } from './dto/update-display-name.dto';
 
 @ApiTags('Users')
 @Controller('user')
@@ -82,5 +85,31 @@ export class UserController {
       });
     }
     return { data: user };
+  }
+
+  @ApiOperation({ summary: '修改目前使用者的顯示名稱' })
+  @ApiCookieAuth()
+  @Patch('display-name')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(SessionGuard)
+  async updateDisplayName(
+    @Req() req: Request,
+    @Body() dto: UpdateDisplayNameDto,
+  ): Promise<ApiResult<Pick<PublicUser, 'displayName'>>> {
+    const userId = req.userId;
+
+    if (!userId) {
+      throw new AppException({
+        status: HttpStatus.UNAUTHORIZED,
+        code: ApiCode.Unauthenticated,
+        message: '登入已失效，請重新登入',
+      });
+    }
+
+    const data = await this.userService.updateDisplayName(
+      userId,
+      dto.displayName,
+    );
+    return { data };
   }
 }

@@ -65,4 +65,12 @@ export class UserService {
   async getGoogleUserBySub(googleSub: string): Promise<User | null> {
     return this.userRepository.getGoogleUserBySub(googleSub);
   }
+
+  async updateDisplayName(
+    userId: string,
+    displayName: string,
+  ): Promise<Pick<PublicUser, 'displayName'>> {
+    await this.userRepository.updateUserName(userId, displayName);
+    return { displayName };
+  }
 }

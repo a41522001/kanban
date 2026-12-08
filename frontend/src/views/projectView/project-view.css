@@ -13,7 +13,7 @@
 }
 
 .board__logo {
-  @apply text-content-on-dark;
+  @apply text-content-on-dark focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-action-primary;
 }
 
 .board__columns {
