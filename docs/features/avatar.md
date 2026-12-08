@@ -531,7 +531,7 @@ interface StorageService {
 - Sharp constructor 設定 `limitInputPixels = AVATAR_MAX_PIXELS`，不可設為 unlimited。
 - 輸出一律重新編碼為 WebP，不保留 EXIF／GPS。
 - Avatar 視為知道 URL 即可讀取的公開圖片。
-- CSRF：production Cookie 為 `SameSite=None`，目前全站 mutation API 都沒有 Origin／CSRF 檢查。這是全站問題，另案處理，v1 不單獨為 Avatar 加。
+- CSRF：全站 Cookie（含 production）皆已採 `SameSite=Lax`（同站反代部署）阻擋跨站表單／fetch 附帶 Cookie；後續若全站導入 Origin 檢查或改為跨站部署再統一處理。
 
 ## 11. 前端
 
