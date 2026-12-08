@@ -43,7 +43,9 @@ const bootstrap = async (): Promise<void> => {
     });
   }
   app.enableShutdownHooks();
-  setupSwagger(app);
+  if (environment === 'development') {
+    setupSwagger(app);
+  }
   await app.listen(port);
 };
 void bootstrap();
