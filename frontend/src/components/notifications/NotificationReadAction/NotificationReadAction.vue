@@ -9,14 +9,13 @@
     :disabled="disabled || state === 'processing' || state === 'complete'"
     :aria-label="ariaLabel"
     :aria-busy="state === 'processing' || undefined"
-    :title="scope === 'single' ? ariaLabel : undefined"
     @click="emit('click')"
   >
     <LoaderCircle v-if="state === 'processing'" class="notification-read-action__icon animate-spin" aria-hidden="true" />
     <CircleAlert v-else-if="state === 'error'" class="notification-read-action__icon" aria-hidden="true" />
-    <CheckCheck v-else class="notification-read-action__icon" aria-hidden="true" />
-    <span v-if="scope === 'all'" class="notification-read-action__label">
-      {{ label }}
+    <CheckCheck v-else-if="scope === 'all'" class="notification-read-action__icon" aria-hidden="true" />
+    <span class="notification-read-action__label">
+      {{ scope === 'single' ? ariaLabel : label }}
     </span>
   </button>
 </template>

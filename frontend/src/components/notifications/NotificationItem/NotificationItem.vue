@@ -1,46 +1,43 @@
 <template>
   <article
     class="notification-item"
-    :class="{
-      'notification-item--unread': isUnread,
-      'notification-item--has-read-action':
-        isUnread || readState === 'processing' || readState === 'error',
-    }"
+    :class="{ 'notification-item--unread': isUnread }"
   >
     <span class="notification-item__avatar" aria-hidden="true">
       {{ actorInitial }}
     </span>
 
-    <button
-      v-if="interactive"
-      type="button"
-      class="notification-item__copy notification-item__copy--interactive"
-      :aria-label="openLabel"
-      @click="emit('open')"
-    >
-      <p class="notification-item__eyebrow">{{ eyebrow }}</p>
-      <p class="notification-item__title">{{ title }}</p>
-      <p v-if="body" class="notification-item__body">{{ body }}</p>
-      <time class="notification-item__time" :datetime="createdAt">
-        {{ createdAtLabel }}
-      </time>
-    </button>
-    <div v-else class="notification-item__copy">
-      <p class="notification-item__eyebrow">{{ eyebrow }}</p>
-      <p class="notification-item__title">{{ title }}</p>
-      <p v-if="body" class="notification-item__body">{{ body }}</p>
-      <time class="notification-item__time" :datetime="createdAt">
-        {{ createdAtLabel }}
-      </time>
-    </div>
+    <div class="notification-item__content">
+      <button
+        v-if="interactive"
+        type="button"
+        class="notification-item__open"
+        :aria-label="openLabel"
+        @click="emit('open')"
+      >
+        <p class="notification-item__eyebrow">{{ eyebrow }}</p>
+        <p class="notification-item__title">{{ title }}</p>
+        <p v-if="body" class="notification-item__body">{{ body }}</p>
+      </button>
+      <div v-else>
+        <p class="notification-item__eyebrow">{{ eyebrow }}</p>
+        <p class="notification-item__title">{{ title }}</p>
+        <p v-if="body" class="notification-item__body">{{ body }}</p>
+      </div>
 
-    <NotificationReadAction
-      v-if="isUnread || readState === 'processing' || readState === 'error'"
-      class="notification-item__read-action"
-      scope="single"
-      :state="readState"
-      @click="emit('markRead')"
-    />
+      <footer class="notification-item__meta">
+        <time class="notification-item__time" :datetime="createdAt">
+          {{ createdAtLabel }}
+        </time>
+        <NotificationReadAction
+          v-if="isUnread || readState === 'processing' || readState === 'error'"
+          class="notification-item__read-action"
+          scope="single"
+          :state="readState"
+          @click="emit('markRead')"
+        />
+      </footer>
+    </div>
   </article>
 </template>
 

@@ -8,10 +8,18 @@ export const en = {
   },
   userMenu: {
     open: 'Open account menu',
+    changeDisplayName: 'Edit display name',
     changeAvatar: 'Change avatar',
     accountSettings: 'Account settings',
     logout: 'Sign out',
     loggingOut: 'Signing out…',
+  },
+  displayNameDialog: {
+    description: 'This name is visible to workspace members.',
+    cancel: 'Cancel',
+    save: 'Save',
+    saving: 'Saving…',
+    saved: 'Display name updated',
   },
   avatar: {
     title: 'Change avatar',
@@ -213,7 +221,7 @@ export const en = {
     actions: {
       createWorkspace: 'New workspace',
       createProject: 'New project',
-      inviteMember: 'Invite member',
+      inviteMember: 'Invite a workspace member',
       manageMembers: 'Manage members',
       enterBoard: 'Open Board',
       create: 'Create workspace',

@@ -1,6 +1,6 @@
 # Kanban Avatar 功能規格與實作計畫
 
-日期：2026-09-29。最後修訂：2026-11-03（新增 §0.4 步驟 11 Cloud Storage 規格）。狀態：**實作中**（步驟 0–10 已完成；步驟 11 依 §0.4 進行）。
+日期：2026-09-29。最後修訂：2026-12-08（正式 media bucket 公開讀取權限，見 §0.4.4）。狀態：**實作中**（步驟 0–10 已完成；步驟 11 依 §0.4 進行）。
 
 ## 0. 2026-10-19 修訂與實作步驟
 
@@ -101,7 +101,7 @@
 | 11-1 | `GcsStorageService` 實作 `StorageService`（§0.4.3） | `gcsStorage.service.spec.ts` 通過 | ✅ 2026-11-17：使用者完成 `write`（`resumable: false`、`cacheControl` 為 null 時不帶 metadata、不加 `ifGenerationMatch`）、`read`（`ApiError` 404 回 null）、`deleteDir`（`getFiles` + `delete({ ignoreNotFound: true })`）、`getPublicUrl` 與 key／prefix 驗證；`@google-cloud/storage` 8.4.0。`gcsStorage.service.spec.ts` 26 個測試（假 `Bucket`，不連 GCS）通過，`tsc`、ESLint 通過 |
 | 11-2 | `StorageModule` 依 `AVATAR_STORAGE_DRIVER` 建立 local／gcs；`env.ts` 驗證（§0.4.2）；`.env.example` 加入註解範例 | driver 為 `local` 時既有測試與 Bruno 結果不變；§0.4.6 第 7 項的錯誤設定皆啟動失敗 | ✅ 2026-11-22：`env.ts` 新增 5 個變數與 `superRefine` 4 條規則（規則 2 以 `else if` 避免兩個 bucket 都缺時誤報「不可相同」）；`avatar` namespace 加 `storageDriver`／`mediaBucket`／`tempBucket`，新增 `gcs` namespace；`StorageModule` 以 `GCS_CLIENT` provider 讓兩個 bucket 共用一個 `Storage`。測試：`env.spec.ts` 22 個（逐條暫時移除規則與 `\n` transform 皆有測試失敗）、`storage.module.spec.ts` 8 個。local 模式以 Playwright 實際上傳驗證：sm／md／lg 產生、舊資料夾與 temp 原圖刪除、`/media` header 正確。`.env.example` 加入 driver 與註解範例（提醒空值會驗證失敗），`.env.prod.example` 改為 gcs 與正式 bucket 名稱 |
 | 11-3 | Console 建立 dev bucket 與 dev 服務帳號（§0.4.4），本機以 `gcs` 實測 | §0.4.6 第 1–6 項 | ✅ 2026-11-26：組織政策 `iam.disableServiceAccountKeyCreation` 禁止建立服務帳號金鑰，本機改以 gcloud ADC 模擬 `kanban-dev`（Q20 修訂，見 §0.4.4）。以 Bruno 測試帳號呼叫 API、並以同一個 ADC 身分列出 bucket 驗證：上傳後 dev media 有 sm／md／lg（`image/webp`、`Cache-Control: public, max-age=31536000, immutable`），temp 原圖在 worker 完成後刪除，匿名讀取 temp 回 403、匿名讀取 media 回 200；換頭像後舊 uploadId 三個網址回 404、兩個 bucket 只剩新資料夾；刪除後兩個 bucket 皆清空；缺檔 400／1000、`text/plain` 415／6003、假圖片 400／6001、6 MiB 413／4000，同一分鐘第 6 次 429／6004（`retryAfterSeconds=60`），失敗的上傳不在 bucket 留下檔案；瀏覽器頁面頭像皆由 `storage.googleapis.com` 載入。第一次上傳的 sm／lg 約 10 秒才寫回（含首次換取模擬 token），之後約數秒 |
-| 11-4 | 正式環境 bucket 與服務帳號、Cloudflare Worker（§0.4.5） | `https://media.<網域>/...` 可讀取，同一張圖第二次請求 `cf-cache-status: HIT`；temp 原圖不可公開讀取 | 🔄 2026-11-27：GCP 端完成（Console 建立）——`flowboard-prod-avatar-media`（asia-east1、統一存取、未強制公開存取防護、`allUsers` 物件檢視者、虛刪除 7 天）、`flowboard-prod-avatar-temp`（asia-east1、統一存取、強制公開存取防護、虛刪除停用、生命週期刪除 1 天）、服務帳號 `kanban-app`（無專案層級角色，僅在兩個 prod bucket 授予物件使用者）；匿名請求 media 不存在物件回 404 `NoSuchKey`、temp 回 403 `AccessDenied`。待辦：Cloudflare Worker（Decision pending，Q26）等網域與 HTTPS |
+| 11-4 | 正式環境 bucket 與服務帳號、Cloudflare Worker（§0.4.5） | `https://media.<網域>/...` 可讀取，同一張圖第二次請求 `cf-cache-status: HIT`；匿名列出正式 media 物件回 `403`，temp 原圖不可公開讀取 | 🔄 2026-11-27：GCP 端完成（Console 建立）——`flowboard-prod-avatar-media`（asia-east1、統一存取、未強制公開存取防護、虛刪除 7 天）、`flowboard-prod-avatar-temp`（asia-east1、統一存取、強制公開存取防護、虛刪除停用、生命週期刪除 1 天）、服務帳號 `kanban-app`（無專案層級角色，僅在兩個 prod bucket 授予物件使用者）；匿名請求 media 不存在物件回 404 `NoSuchKey`、temp 回 403 `AccessDenied`。2026-12-08：正式 media 的 `allUsers` 改授 `roles/storage.legacyObjectReader`，匿名列表實測回 `403`（§0.4.4）。待辦：Cloudflare Worker（Decision pending，Q26）等網域與 HTTPS |
 
 分工（Q28）：`GcsStorageService`、`StorageModule`、`env.ts`、`.env.example` 與 Console 設定由使用者完成；單元測試（`gcsStorage.service.spec.ts`、`env.ts` 驗證規則）與文件由 AI 撰寫。
 
@@ -147,11 +147,12 @@
 | --- | --- | --- |
 | Bucket 名稱（Q18、Q24） | `flowboard-prod-avatar-media`、`flowboard-prod-avatar-temp` | `flowboard-dev-avatar-media`、`flowboard-dev-avatar-temp` |
 | 位置（Q14） | `asia-east1` 單一區域（與 VM 同區） | 同左 |
-| media 權限（Q11） | Uniform bucket-level access、不強制 public access prevention、`allUsers` 授予 `roles/storage.objectViewer` | 同左（瀏覽器直接讀取） |
+| media 權限（Q11） | Uniform bucket-level access、不強制 public access prevention、`allUsers` 授予 `roles/storage.legacyObjectReader` | Uniform bucket-level access、不強制 public access prevention、`allUsers` 授予 `roles/storage.objectViewer` |
 | temp 權限（Q11） | 強制 public access prevention；生命週期規則 Delete，條件 `age: 1` | 同左 |
 | Soft delete（Q15） | media 維持預設 7 天（`deleteDir` 誤刪時可救回）；temp 關閉 | 兩個皆關閉 |
 | 存取身分 | 服務帳號 `kanban-app`，只在兩個 prod bucket 授予 `roles/storage.objectUser`；VM scope 設為 `cloud-platform`（Q12）。於重建 VM 時設定（Q25） | 服務帳號 `kanban-dev`，只在兩個 dev bucket 授予 `roles/storage.objectUser`。本機以 gcloud ADC **模擬** `kanban-dev`，不使用金鑰（2026-11-26 修訂 Q20，見下方） |
 
+- 2026-12-08，正式 media bucket 的 `allUsers` 改用 `roles/storage.legacyObjectReader`。匿名請求可用完整物件網址讀取頭像（`storage.objects.get`），列出 bucket 內容則需要 `storage.objects.list`。匿名 `GET https://storage.googleapis.com/flowboard-prod-avatar-media?max-keys=1` 實測回 `403 Forbidden`。[Google Cloud 公開存取說明](https://docs.cloud.google.com/storage/docs/access-control/making-data-public?hl=en)
 - Bucket 名稱全球唯一；已被使用時在名稱後加上 GCP 專案 ID，並同步修改本表與 runbook。
 - VM 預設 scope 只有 storage 唯讀，即使 IAM 已授權，寫入仍會失敗；變更 VM 的服務帳號或 scope 必須先停機，因此併入重建 VM。
 - 生命週期 `age: 1` 自物件建立時間起算，刪除為非同步且不保證時間；程式不依賴它，只作為漏刪原圖的保險。

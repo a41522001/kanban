@@ -234,9 +234,9 @@ Worker log 會印出 job 資料（含驗證 token），分享 log 前先移除 t
 
 | Bucket | 存取控管 | 公開存取 | 生命週期 | Soft delete |
 | --- | --- | --- | --- | --- |
-| `flowboard-prod-avatar-media` | Uniform | 不強制 public access prevention；`allUsers` 授予 `roles/storage.objectViewer` | 無 | 預設 7 天 |
+| `flowboard-prod-avatar-media` | Uniform | 不強制 public access prevention，`allUsers` 授予 `roles/storage.legacyObjectReader`，可用完整網址讀取物件 | 無 | 預設 7 天 |
 | `flowboard-prod-avatar-temp` | Uniform | 強制 public access prevention | Delete，`age: 1` | 關閉 |
-| `flowboard-dev-avatar-media` | Uniform | 同 prod media | 無 | 關閉 |
+| `flowboard-dev-avatar-media` | Uniform | 不強制 public access prevention，`allUsers` 授予 `roles/storage.objectViewer` | 無 | 關閉 |
 | `flowboard-dev-avatar-temp` | Uniform | 同 prod temp | Delete，`age: 1` | 關閉 |
 
 生命週期規則修改後最多 24 小時才生效，刪除時間不保證。

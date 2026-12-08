@@ -48,6 +48,12 @@ export const useUserStore = defineStore('userStore', () => {
     }
   };
 
+  const setDisplayName = (displayName: string) => {
+    if (user.value) {
+      user.value = { ...user.value, displayName };
+    }
+  };
+
   return {
     user,
     hasUser,
@@ -55,5 +61,6 @@ export const useUserStore = defineStore('userStore', () => {
     initializeUser,
     resetUser,
     setAvatar,
+    setDisplayName,
   };
 });
