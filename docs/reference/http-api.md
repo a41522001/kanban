@@ -271,7 +271,7 @@ Project 成員清單補充：`GET /project/:projectId/members` 無 membership �
 
 ## Swagger 與待辦
 
-Swagger 位於 `/api/docs`。既有 Auth／User／Workspace／Invitation／Notification／Project 多數端點已有基本 metadata；Auth 驗證 handler、Project members／notification detail／pin 與 Board handlers 仍缺完整 endpoint-specific metadata。驗證／重寄的完整錯誤 data schema、signup 的 201 / 2007 分支也尚未完整列在 Swagger 中。
+Swagger 位於 `/api/docs`（僅於 `NODE_ENV=development` 啟用）。既有 Auth／User／Workspace／Invitation／Notification／Project 多數端點已有基本 metadata；Auth 驗證 handler、Project members／notification detail／pin 與 Board handlers 仍缺完整 endpoint-specific metadata。驗證／重寄的完整錯誤 data schema、signup 的 201 / 2007 分支也尚未完整列在 Swagger 中。
 
 Auth 手寫 error schema 已改為 object，但 additionalProperties 仍描述成字串陣列，實際應是 `{ value, messages }` 的 FieldError。可重用 typed response decorators 尚未完成，因此目前以本文件、contracts 和執行程式共同核對 API，不把 Swagger 視為完整唯一真相。
 

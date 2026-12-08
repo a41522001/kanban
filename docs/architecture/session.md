@@ -74,11 +74,11 @@ Set-Cookie: sessionId=<rawSessionId>; HttpOnly; Path=/; Max-Age=604800
 ```
 
 - Development：`Secure=false`、`SameSite=Lax`。
-- Production：`Secure=true`、目前為 `SameSite=None`。
+- Production：`Secure=true`、`SameSite=Lax`（同站反代部署，與 Google OAuth Cookie 策略一致）。
 - 普通請求不重設 Cookie；只有登入與成功輪轉重新設定完整 Max-Age。
 - Cookie 不包含 `userId`、`familyId`、權限、角色或裝置資訊。
 
-若 production 採同站部署，需重新評估是否需要 `SameSite=None`；跨站 Cookie 則必須另外完成 CSRF 防護。
+若未來改為跨站部署（需改回 `SameSite=None`），必須同步補齊 CSRF 防護（例如 Origin／Fetch Metadata 檢查或 CSRF token）。
 
 ## 6. Redis 資料結構
 

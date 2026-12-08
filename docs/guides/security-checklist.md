@@ -25,7 +25,7 @@
 
 - [x] Cookie 啟用 HttpOnly。
 - [x] Production Cookie 啟用 Secure。
-- [ ] SameSite 根據最終同站或跨站部署模式確認；程式目前 production 使用 `None`。
+- [x] SameSite 根據最終同站或跨站部署模式確認；正式環境採同站 Nginx 反代，全站 Cookie 統一使用 `Lax`（2026-12-08）。
 - [ ] Cookie Path、Domain 與 Max-Age 使用最小必要範圍。
 - [ ] CORS origin 使用 allowlist，不以星號搭配 credentials。
 - [ ] 若使用跨站 Cookie，所有 mutation API 有 CSRF token 或等價防護。

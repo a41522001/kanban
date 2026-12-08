@@ -8,7 +8,7 @@ const getCookieOptions = (configService: ConfigService<AppConfig, true>) => {
   return {
     httpOnly: true,
     secure: isProduction,
-    sameSite: isProduction ? 'none' : 'lax',
+    sameSite: 'lax',
     path: '/',
   } as const;
 };

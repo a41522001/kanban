@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { AppConfig } from '@/config';
-import { getCookieOptions } from '@/common/utils/cookie';
+import { clearCookie, getCookieOptions } from '@/common/utils/cookie';
 import { GoogleAuthService } from './googleAuth.service';
 import type { Response, Request } from 'express';
 import { getClientIp } from '@/common/utils';
@@ -52,7 +52,6 @@ export class GoogleAuthController {
 
     res.cookie('googleOAuthState', authorization.state, {
       ...getCookieOptions(this.configService),
-      sameSite: 'lax',
       maxAge: authorization.maxAgeMs,
     });
 
@@ -82,10 +81,7 @@ export class GoogleAuthController {
     const codeVerifier =
       await this.googleAuthService.consumeAuthorizationState(state);
 
-    res.clearCookie('googleOAuthState', {
-      ...getCookieOptions(this.configService),
-      sameSite: 'lax',
-    });
+    clearCookie(this.configService, res, 'googleOAuthState');
 
     if (codeVerifier === null) {
       this.redirectToLogin(res, 'invalid_state');
@@ -192,7 +188,6 @@ export class GoogleAuthController {
 
     res.cookie('googleSignupDraft', draft.draftId, {
       ...getCookieOptions(this.configService),
-      sameSite: 'lax',
       maxAge: draft.maxAgeMs,
     });
 
@@ -248,10 +243,7 @@ export class GoogleAuthController {
         message: 'Google 註冊草稿已失效，請重新使用 Google 登入',
       });
     }
-    res.clearCookie('googleSignupDraft', {
-      ...getCookieOptions(this.configService),
-      sameSite: 'lax',
-    });
+    clearCookie(this.configService, res, 'googleSignupDraft');
 
     const sessionId = await this.googleAuthService.completeSignup(
       draft,
