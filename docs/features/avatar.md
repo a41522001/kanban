@@ -1,6 +1,6 @@
 # Kanban Avatar 功能規格與實作計畫
 
-日期：2026-09-29。最後修訂：2026-12-08（正式 media bucket 公開讀取權限，見 §0.4.4）。狀態：**實作中**（步驟 0–10 已完成；步驟 11 依 §0.4 進行）。
+日期：2026-09-29。最後修訂：2026-12-08（正式 media bucket 公開讀取權限見 §0.4.4，Nginx 頭像上傳限制見 §4.3）。狀態：**實作中**（步驟 0–10 已完成；步驟 11 依 §0.4 進行）。
 
 ## 0. 2026-10-19 修訂與實作步驟
 
@@ -355,6 +355,8 @@ export interface AvatarImageSet {
 
 `multipart/form-data`，欄位 `avatar`。
 
+Nginx 對 `/v1/api/user/avatar` 與尾端帶 `/` 的同一路徑設定 `client_max_body_size 6m`。這是整個 multipart 請求 body 的上限，包含檔案、boundary 和欄位標頭。前端與 Multer 共用 `AVATAR_MAX_FILE_BYTES`（5 MiB）。請求 body 超過 `6m` 時，Nginx 會在轉送前回 `413`。[Nginx 設定](../../frontend/nginx.conf)
+
 1. `SessionGuard`。
 2. Rate limit：Redis fixed window。`INCR rateLimit:avatarUpload:<userId>`，第一次同時 `EXPIRE 60`，超過 5 次回 429，`data.retryAfterSeconds` 取 TTL。必須在讀取 body 前執行，因此做成 Guard，而不是 Service 內檢查。
 3. Multer `memoryStorage`：`limits: { fileSize: 5_242_880, files: 1, fields: 0 }`。declared MIME 只允許 `image/jpeg`、`image/png`、`image/webp`。
@@ -654,6 +656,14 @@ pnpm build
 - ~~入列失敗或 job 遺失可由排程補回；孤兒檔在寬限期後被回收。~~（2026-10-19：排程延後）換頭像與刪除頭像時移除舊檔，被取代的 job 不留下資料夾。
 - 前端可以裁切、上傳、移除，錯誤有明確文案，手機可操作。
 - 上列指令實際執行並記錄結果到 `docs/progress.md`。
+
+### 13.6 Nginx 頭像上傳驗收
+
+2026-12-08 使用本機 Docker `nginx:1.31.6-alpine` 與模擬後端驗證代理層。
+
+- `nginx -t` 通過。含 5 MiB 檔案的 multipart body 共 5,243,045 bytes，送到 `/v1/api/user/avatar` 或尾端帶 `/` 的路徑都會完整轉送。模擬後端也收到檔案略超過 5 MiB、但整個 body 低於 6 MiB 的請求。
+- 頭像請求 body 超過 6 MiB 時由 Nginx 回 `413`。一般 API 路徑的請求 body 超過 1 MiB 時同樣由 Nginx 回 `413`。
+- **正式環境待部署與驗收。** 部署新版 frontend image 後，以登入的測試帳號透過正式 API 上傳一張大於 1 MiB、低於 5 MiB 的有效頭像。另確認檔案超過 5 MiB、但請求 body 低於 6 MiB 時由後端回 `413`，請求 body 超過 6 MiB 時由 Nginx 回 `413`。
 
 ## 14. 實作順序
 
