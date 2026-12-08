@@ -221,7 +221,7 @@ export const en = {
     actions: {
       createWorkspace: 'New workspace',
       createProject: 'New project',
-      inviteMember: 'Invite member',
+      inviteMember: 'Invite a workspace member',
       manageMembers: 'Manage members',
       enterBoard: 'Open Board',
       create: 'Create workspace',

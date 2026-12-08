@@ -16,20 +16,16 @@
   @apply bg-action-primary text-content-on-dark;
 }
 
-.notification-item__copy {
-  @apply min-w-0 flex-1;
+.notification-item__content {
+  @apply flex min-w-0 flex-1 flex-col;
 }
 
-.notification-item__copy--interactive {
-  @apply block cursor-pointer border-0 bg-transparent p-0 text-left transition-opacity hover:opacity-80 focus-visible:rounded-control focus-visible:ring-3 focus-visible:ring-action-primary/20 focus-visible:outline-none;
-}
-
-.notification-item--has-read-action .notification-item__copy {
-  @apply pr-10;
+.notification-item__open {
+  @apply block w-full cursor-pointer border-0 bg-transparent p-0 text-left transition-opacity hover:opacity-80 focus-visible:rounded-control focus-visible:ring-3 focus-visible:ring-action-primary/20 focus-visible:outline-none;
 }
 
 .notification-item__eyebrow {
-  @apply pr-4 text-[11px] leading-4 font-bold tracking-[0.03em] text-content-secondary;
+  @apply text-[11px] leading-4 font-bold tracking-[0.03em] text-content-secondary;
 }
 
 .notification-item--unread .notification-item__eyebrow {
@@ -44,10 +40,18 @@
   @apply mt-1.5 text-xs leading-5 text-content-secondary;
 }
 
+.notification-item__meta {
+  @apply mt-2 flex flex-wrap items-center gap-x-2 gap-y-1;
+}
+
+.notification-item--unread .notification-item__meta {
+  @apply mt-auto pt-2;
+}
+
 .notification-item__time {
-  @apply mt-2 block text-[11px] leading-4 text-content-tertiary;
+  @apply text-[11px] leading-4 text-content-tertiary;
 }
 
 .notification-item__read-action {
-  @apply absolute top-3 right-3;
+  @apply ms-auto;
 }

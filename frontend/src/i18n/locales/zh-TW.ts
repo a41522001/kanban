@@ -217,7 +217,7 @@ export const zhTW = {
     actions: {
       createWorkspace: '新增工作區',
       createProject: '新增專案',
-      inviteMember: '邀請成員',
+      inviteMember: '邀請工作區成員',
       manageMembers: '管理成員',
       enterBoard: '進入 Board',
       create: '建立工作區',

@@ -19,14 +19,6 @@
         </nav>
 
         <div class="workspace__header-actions">
-          <Button
-            class="workspace__create-icon-button"
-            size="icon"
-            :aria-label="t('workspace.actions.createWorkspace')"
-            @click="openCreateDialog"
-          >
-            <Plus :size="20" aria-hidden="true" />
-          </Button>
           <NotificationMenu />
           <UserMenu v-if="userStore.user" :user="userStore.user" />
         </div>
@@ -116,19 +108,32 @@
       </aside>
 
       <section class="workspace__content">
-        <label class="workspace__mobile-switcher-label" for="workspace-switcher">
-          {{ t('workspace.mobile.currentWorkspace') }}
-        </label>
-        <select
-          id="workspace-switcher"
-          v-model="selectedWorkspaceId"
-          class="workspace__mobile-switcher"
-          :aria-label="t('workspace.mobile.selectWorkspace')"
-        >
-          <option v-for="workspace in workspaces" :key="workspace.id" :value="workspace.id">
-            {{ workspace.name }}
-          </option>
-        </select>
+        <div class="workspace__mobile-controls">
+          <div class="min-w-0 flex-1">
+            <label class="workspace__mobile-switcher-label" for="workspace-switcher">
+              {{ t('workspace.mobile.currentWorkspace') }}
+            </label>
+            <select
+              id="workspace-switcher"
+              v-model="selectedWorkspaceId"
+              class="workspace__mobile-switcher"
+              :aria-label="t('workspace.mobile.selectWorkspace')"
+            >
+              <option v-for="workspace in workspaces" :key="workspace.id" :value="workspace.id">
+                {{ workspace.name }}
+              </option>
+            </select>
+          </div>
+          <Button
+            v-if="selectedWorkspace"
+            type="button"
+            variant="outline"
+            size="lg"
+            @click="openCreateDialog"
+          >
+            {{ t('workspace.actions.createWorkspace') }}
+          </Button>
+        </div>
 
         <div v-if="isLoading" class="workspace__content-skeleton" aria-busy="true">
           <Skeleton class="h-3 w-16" />
