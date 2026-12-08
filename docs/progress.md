@@ -32,6 +32,7 @@
 
 1. **Rate limit 收尾**：R-1～R-7 已完成（[規格](features/rate-limit.md) §10）。第一階段使用 `TRUST_PROXY_HOPS=1`，部署後確認 log 的 `ip` 為使用者 IP。接上 Cloudflare 後依 [部署計畫](operations/deployment.md) 調整並重新驗證。
 2. **頭像上線**：GCP Cloud Storage 的 11-1～11-3 已完成，11-4 的 prod bucket 與 `kanban-app` 已建立。第一階段在 VM 上驗收 GCS 讀寫，Cloudflare Worker 留到網域與 HTTPS 就緒後設定。[頭像規格](features/avatar.md) §0.4.5
+   - 頭像上傳的 Nginx 設定已在本機驗證。正式環境尚未部署含此設定的新版 frontend image，部署後待驗收實際上傳與超限回應。[Nginx 驗收](features/avatar.md#136-nginx-頭像上傳驗收)
 3. **重建正式環境**：[部署計畫 §0.1](operations/deployment.md) 的 P1-1～P1-7 已完成。P1-8 待驗收容器內 GCS 讀寫與 VM 重開後自動啟動。第二階段接上 `nagareboard.com`、HTTPS 與頭像 Worker。`restart: unless-stopped` 已加入，logging §9.1 的上線前待辦仍在。
 4. **Google OAuth 正式環境驗收**。部署含改名功能的版本後，確認 `LOCAL` 與 `GOOGLE` 帳號的選單都能立即更新名稱，登出再登入仍保留。另補驗 Cookie 屬性與清除行為，以及真實 Google Workspace 帳號。[剩餘項目](features/google-oauth.md#待完成)
 
@@ -76,6 +77,7 @@
 
 | 日期       | 範圍                                                                                                                                                                                                                                                         | 結果                                                                                                                                                                                                                                                                                                                                   |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-08 | Nginx 頭像上傳限制（本機 Docker） | 頭像請求 body 上限設為 `6m`，前後端檔案上限維持 5 MiB。`nginx -t` 通過，含 5 MiB 檔案的 multipart 請求可轉送至模擬後端。頭像請求 body 超過 6 MiB 時由 Nginx 回 `413`，其他 API 仍適用預設 1 MiB 上限。[驗證明細](features/avatar.md#136-nginx-頭像上傳驗收) |
 | 2026-12-08 | 通知列表單筆已讀（方案 D） | Chrome 以模擬 API 在 1280、390、320 px 驗證時間靠左、單筆按鈕靠右下且顯示 1 px 細框。按 Enter 只標記該則通知，通知詳情不會開啟。上方「全部設為已讀」仍可標記剩餘未讀通知。前端 `vue-tsc --build`、`NotificationItem.vue` 的 ESLint 和 2 組通知相關 Vitest（6 個案例）皆通過。[通知元件](../frontend/src/components/notifications/NotificationItem/NotificationItem.vue) |
 | 2026-12-07 | 專案看板 Logo 導覽 | Chrome 使用模擬 API 驗證，滑鼠點擊 Logo 或聚焦後按 Enter 都會回到 `/workspace`，頁面不重新載入。前端 `vue-tsc --build` 與 `ProjectView.vue` 的 ESLint 通過。[看板 Logo](../frontend/src/views/projectView/ProjectView.vue) |
 | 2026-12-07 | 修改顯示名稱前後端驗證 | 後端 4 個 E2E 通過，涵蓋 `LOCAL`／`GOOGLE` 改名及重新登入後保留、帶他人 `userId` 回 `400`、未登入回 `401`。前端新增 5 個案例通過，涵蓋選單即時更新、名稱驗證、錯誤後重送及防止重複提交。完整後端 E2E 11 組／109 個案例、完整前端測試 38 組／264 個案例皆通過，兩端型別檢查通過。Chrome 以模擬 API 驗證桌面、手機直向及橫向。[逐項結果](features/google-oauth.md#修改顯示名稱驗證) |

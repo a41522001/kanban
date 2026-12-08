@@ -122,8 +122,8 @@ Backend signup 不建立 Session。SignupView 已依 code=2007 或 emailQueued=f
 - Development frontend/backend 同為 localhost，不混用 localhost 與 127.0.0.1。
 - Fetch 必須使用 credentials: include。
 - Backend CORS 只允許 FRONTEND_URL。
-- Cookie 的 path 為 /、HttpOnly=true；production 使用 Secure=true、SameSite=None，其餘環境為 Secure=false、SameSite=Lax。
-- 若 production frontend/backend 為 cross-site，需重新評估 SameSite=None 與 CSRF protection。
+- Cookie 的 path 為 /、HttpOnly=true、SameSite=Lax；production 使用 Secure=true，其餘環境為 Secure=false。
+- 若未來改為 cross-site 部署，需重新評估 SameSite=None 與 CSRF protection。
 - State-changing endpoint 後續加入 Origin/Referer 檢查或 CSRF token。
 
 ## 8. Socket Integration（第一版已完成）
