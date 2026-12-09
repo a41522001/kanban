@@ -24,7 +24,7 @@ const bootstrap = async (): Promise<void> => {
   const environment = configService.get('app.nodeEnv', { infer: true });
   const port = configService.get('app.port', { infer: true });
   const httpServer = app.getHttpServer();
-  socketService.initialize(httpServer);
+  await socketService.initialize(httpServer);
   app.useLogger(app.get(Logger));
   if (environment === 'development') {
     const mediaRoot = resolve(

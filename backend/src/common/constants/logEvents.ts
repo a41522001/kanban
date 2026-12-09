@@ -52,6 +52,8 @@ export const LOG_EVENTS = {
   socketProjectJoinRejected: 'socket.project.join_rejected',
   socketCardDragRejected: 'socket.card_drag.rejected',
   socketCardDragLockFailed: 'socket.card_drag.lock_failed',
+  socketDisconnectUserBroadcastFailed:
+    'socket.disconnect_user.broadcast_failed',
 } as const;
 
 /** 所有合法 event 字串組成的型別，可用來約束 `AppException` 的 `event`。 */

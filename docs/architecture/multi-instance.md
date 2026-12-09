@@ -2,7 +2,7 @@
 
 日期：2026-12-08。規則由使用者以 grill 逐項確認（Q1–Q13，2026-12-08）。
 
-**注意**：本文描述的各項改動目前皆為**目標設計（尚未實作）**；實作完成並通過驗證後，再同步更新 [進度](../progress.md) 與相關文件。
+狀態：**Step 1–Step 7 已完成**（2026-12-09），整體進度與驗證摘要已同步至 [進度](../progress.md)。
 
 ---
 
@@ -83,13 +83,13 @@
 2. **定義強型別 `InterServerEvents`**（取代 `DefaultEventsMap`）：
    ```ts
    interface InterServerEvents {
-     'auth:disconnectUser': (userId: string, callback: () => void) => void;
+     'auth:disconnectUser': (userId: string, ack: (ok: true) => void) => void;
    }
    ```
-3. **監聽跨實例指令**：`SocketService.initialize` 註冊 `this.io.on('auth:disconnectUser', (userId, callback) => { this.disconnectUserLocal(userId); callback(); })`。
+3. **監聽跨實例指令**：`SocketService.initialize` 註冊 `this.io.on('auth:disconnectUser', (userId, ack) => { this.disconnectUserLocal(userId); ack(true); })`。
 4. **`async disconnectUser(userId: string): Promise<void>` 執行流程**：
    - 先執行本機 `this.disconnectUserLocal(userId)`（涵蓋本機已連線與握手中的 socket）。
-   - 若已掛載 `this.io`，以 `this.io.timeout(1000).serverSideEmitWithAck('auth:disconnectUser', userId)` 通知其他所有實例各自執行 `disconnectUserLocal(userId)` 並等待 ack（單一實例執行時，Redis Adapter 透過 `PUBSUB NUMSUB` 得知無其他節點會立即回傳空陣列，不阻塞）。
+   - 若已掛載 `this.io`，以 `this.io.serverSideEmitWithAck('auth:disconnectUser', userId)` 通知其他所有實例各自執行 `disconnectUserLocal(userId)` 並等待 ack；逾時上限於 `createAdapter(pubClient, subClient, { requestsTimeout: 1_000 })` 設定（單一實例執行時，Redis Adapter 透過 `PUBSUB NUMSUB` 得知無其他節點會立即回傳空陣列，不阻塞）。
 5. **跨實例零競態保證**：
    - `AuthService.resetPassword` 在跨實例帳號鎖內**先**完成 Redis `revokeAllForUser(userId)`，**再**呼叫 `await this.socketService.disconnectUser(userId)`。
    - 若其他實例上正在握手的連線 `S` 的二次驗證發生在撤銷後 → 直接被拒絕；若發生在撤銷前 → `S` 必然已在該實例的 `socketsByUser` 中，廣播到達時必定被斷開。
@@ -142,7 +142,7 @@
 
 - 新增獨立的 **`compose.multi.yml`** 與 **`frontend/nginx.multi.conf`**，不影響既有的 `compose.yml`（本機開發）與 `compose.prod.yml`（正式部署）。
 - 拓撲：`nginx`（`frontend` image 掛載 `nginx.multi.conf`）→ `upstream backend_pool`（`backend-1:4001`、`backend-2:4001`）+ `worker` + `migrate`（一次性 migration 服務，`backend-1`／`backend-2` 以 `condition: service_completed_successfully` 等待）+ `postgres` + `redis`。
-- `nginx.multi.conf` 額外加上 `add_header X-Upstream-Addr $upstream_addr;` 供開發者於瀏覽器 DevTools Network 直接觀測負載平衡落點。
+- `nginx.multi.conf` 額外加上 `add_header X-Upstream-Addr $upstream_addr always;` 供開發者於瀏覽器 DevTools Network 直接觀測負載平衡落點。
 
 ---
 
@@ -169,14 +169,21 @@
 
 ---
 
-## 9. 實作步驟
+## 9. 實作步驟與驗收紀錄
 
 | 步驟 | 內容 | 狀態 |
 | --- | --- | --- |
-| Step 1 | 安裝 `@socket.io/redis-adapter`，於 `RedisService` 新增 Adapter 專用 `pubClient`／`subClient` 建立方法 | ⬜ 待實作 |
-| Step 2 | `SocketService` 掛載 Redis Adapter、實作跨實例 `disconnectUser`（`InterServerEvents` + `serverSideEmitWithAck` + 1000ms 逾時與 `LOG_EVENTS`）、更新 `main.ts` 與單元測試 | ⬜ 待實作 |
-| Step 3 | `AuthService.withAccountLock` 改用 `RedisLockService.withLock`（10s TTL / 2s 等待 / 50ms 重試）並更新單元測試 | ⬜ 待實作 |
-| Step 4 | 前端 `socket.ts` 固定 `transports: ['websocket']` 並跑前端測試驗證 | ⬜ 待實作 |
-| Step 5 | 更新 `socket.e2e.spec.ts` 並新增雙實例 `multiInstance.e2e.spec.ts` 覆蓋 5 大跨台場景 | ⬜ 待實作 |
-| Step 6 | `backend/Dockerfile` 與 `cd.yml` 解耦 migration；新增 `compose.multi.yml` 與 `frontend/nginx.multi.conf` 並在本機實際開雙容器驗證 | ⬜ 待實作 |
-| Step 7 | 回填本文件實作與驗收紀錄，同步更新 `socketio-auth.md`、`forgot-password.md`、`board.md` 與 `progress.md` | ⬜ 待實作 |
+| Step 1 | 安裝 `@socket.io/redis-adapter`，於 `RedisService` 新增 Adapter 專用 `pubClient`／`subClient` 建立方法（[redis.service.ts](../../backend/src/infrastructure/redis/redis.service.ts)） | ✅ |
+| Step 2 | `SocketService` 掛載 Redis Adapter、實作跨實例 `disconnectUser`（`InterServerEvents` + `serverSideEmitWithAck` + `requestsTimeout: 1_000` 與 `LOG_EVENTS.socketDisconnectUserBroadcastFailed`）、更新 `main.ts`、`auth.service.ts` 與 `socket.service.spec.ts`（+6 測試） | ✅ |
+| Step 3 | `AuthService.withAccountLock` 改用 `RedisLockService.withLock`（10s TTL / 2s 等待 / 50ms 重試）並更新 `auth.service.spec.ts`（+3 測試） | ✅ |
+| Step 4 | 前端 [socket.ts](../../frontend/src/services/socket.ts) 固定 `transports: ['websocket']`，並於 `socket.spec.ts` 補上驗證（22/22 通過、`vue-tsc --build` 與 ESLint 通過） | ✅ |
+| Step 5 | 更新 `socket.e2e.spec.ts` 並新增雙實例 [multiInstance.e2e.spec.ts](../../backend/test/multiInstance.e2e.spec.ts)（8 個案例覆蓋 5 大跨台場景） | ✅ |
+| Step 6 | `backend/Dockerfile` 與 `.github/workflows/cd.yml` 解耦 migration；新增 [compose.multi.yml](../../compose.multi.yml) 與 [nginx.multi.conf](../../frontend/nginx.multi.conf) 並於本機雙容器實測啟動 | ✅ |
+| Step 7 | 回填本文件實作與驗收紀錄，同步更新 `socketio-auth.md`、`forgot-password.md`、`board.md` 與 `progress.md` | ✅ |
+
+### 9.1 驗證紀錄（2026-12-09）
+
+- **後端完整單元測試**（`backend/` Jest）：50 suites 通過、2 skipped；617 tests 通過、2 skipped（含 `socket.service.spec.ts` 新增 6 案、`auth.service.spec.ts` 新增 3 案）；`tsc --noEmit` 與相關檔案 ESLint 通過。
+- **後端完整隔離 E2E**（`node scripts/runBackend.e2e.mjs`）：12 / 12 suites、117 / 117 tests 通過，無 open handle 警告；其中 `multiInstance.e2e.spec.ts` 8 個案例完整覆蓋 5 組雙實例場景（Board 跨台更新／搬移與連續 `boardRevision`、跨台卡片拖曳鎖與斷線釋放、跨台邀請通知與工作區成員異動、跨台輪轉後登出 §7.2、跨台忘記密碼斷線與握手競態、跨台帳號鎖互斥與 503 逾時）。
+- **前端驗證**：`socket.spec.ts` 22 / 22 通過、`vue-tsc --build` 與 ESLint 通過。
+- **本機雙容器 Docker Compose 驗證**（`compose.multi.yml`）：7 個服務（`migrate` Exited 0，`frontend`、`backend-1`、`backend-2`、`worker`、`postgres`、`redis` 皆正常啟動）；Chrome DevTools Network 確認兩次 WebSocket 連線（`ws://localhost:8080/socket.io/?EIO=4&transport=websocket`，`101 Switching Protocols`）分別經 Nginx 路由至兩個不同後端容器（`x-upstream-addr: 192.168.16.4:4001` 與 `192.168.16.6:4001`）。

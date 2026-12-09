@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Server as HttpServer } from 'node:http';
-import { Server, type DefaultEventsMap, type Socket } from 'socket.io';
+import { Server, type Socket } from 'socket.io';
 import type { AppConfig } from '@/config';
 import {
   type BoardEventPayloads,
@@ -16,6 +16,7 @@ import {
   CARD_DRAG_LOCK_TTL_MS,
   CardDragAckStatus,
 } from '@kanban/contracts/socket';
+import { createAdapter } from '@socket.io/redis-adapter';
 import { SessionService } from '@/modules/session/session.service';
 import { AppException } from '@/common/exceptions/app.exception';
 import { ApiCode } from '@kanban/contracts/api';
@@ -23,7 +24,17 @@ import type { PublicNotification } from '@kanban/contracts/notification';
 import { LOG_EVENTS } from '@/common/constants/logEvents';
 import { SocketRepository } from './socket.repository';
 import { RedisLockService } from '@/infrastructure/redis/redisLock.service';
+import {
+  RedisService,
+  type SocketAdapterRedisClients,
+} from '@/infrastructure/redis/redis.service';
 import { redisKeys } from '@/infrastructure/redis/redis.keys';
+
+const DISCONNECT_USER_BROADCAST_TIMEOUT_MS = 1_000;
+interface InterServerEvents {
+  'auth:disconnectUser': (userId: string, ack: (ok: true) => void) => void;
+}
+
 interface SocketData {
   userId: string;
   familyId: string;
@@ -34,7 +45,7 @@ interface SocketData {
 type AccountSocket = Socket<
   ClientToServerEvents,
   ServerToClientEvents,
-  DefaultEventsMap,
+  InterServerEvents,
   SocketData
 >;
 
@@ -43,9 +54,10 @@ export class SocketService implements OnModuleDestroy {
   private io: Server<
     ClientToServerEvents,
     ServerToClientEvents,
-    DefaultEventsMap,
+    InterServerEvents,
     SocketData
   > | null = null;
+  private adapterClients: SocketAdapterRedisClients | null = null;
   private readonly logger = new Logger(SocketService.name);
   private readonly socketsByUser = new Map<string, Set<AccountSocket>>();
   constructor(
@@ -53,6 +65,7 @@ export class SocketService implements OnModuleDestroy {
     private readonly sessionService: SessionService,
     private readonly socketRepository: SocketRepository,
     private readonly redisLockService: RedisLockService,
+    private readonly redisService: RedisService,
   ) {}
 
   // #region room
@@ -68,24 +81,43 @@ export class SocketService implements OnModuleDestroy {
   private getFamilyRoom = (familyId: string) => `family:${familyId}`;
   // #endregion
 
-  initialize(httpServer: HttpServer): void {
+  async initialize(httpServer: HttpServer): Promise<void> {
     if (this.io) {
       return;
     }
     const frontendURL = this.configService.get('app.frontendUrl', {
       infer: true,
     });
+    const adapterClients = this.redisService.createSocketAdapterClients();
+
+    try {
+      await Promise.all([
+        adapterClients.pubClient.connect(),
+        adapterClients.subClient.connect(),
+      ]);
+    } catch (error) {
+      await this.closeAdapterClients(adapterClients);
+      throw error;
+    }
+    this.adapterClients = adapterClients;
 
     this.io = new Server<
       ClientToServerEvents,
       ServerToClientEvents,
-      DefaultEventsMap,
+      InterServerEvents,
       SocketData
     >(httpServer, {
       cors: {
         origin: frontendURL,
         credentials: true,
       },
+      adapter: createAdapter(
+        adapterClients.pubClient,
+        adapterClients.subClient,
+        {
+          requestsTimeout: DISCONNECT_USER_BROADCAST_TIMEOUT_MS,
+        },
+      ),
     });
     // socket middleware
     this.io.use((socket, next) => {
@@ -221,6 +253,10 @@ export class SocketService implements OnModuleDestroy {
         });
       });
     });
+    this.io.on('auth:disconnectUser', (userId, ack) => {
+      this.disconnectUserLocal(userId);
+      ack(true);
+    });
   }
 
   /** 登出後斷開同一次登入（family）的所有 Socket，包含輪轉前建立的連線 */
@@ -264,7 +300,27 @@ export class SocketService implements OnModuleDestroy {
       .emit(event, ...([payload] as Parameters<ServerToClientEvents[E]>));
   }
 
-  disconnectUser(userId: string): void {
+  async disconnectUser(userId: string): Promise<void> {
+    this.disconnectUserLocal(userId);
+    if (!this.io) {
+      return;
+    }
+
+    try {
+      await this.io.serverSideEmitWithAck('auth:disconnectUser', userId);
+    } catch (error: unknown) {
+      this.logger.warn(
+        {
+          event: LOG_EVENTS.socketDisconnectUserBroadcastFailed,
+          err: error,
+          userId,
+        },
+        '跨實例斷開使用者 Socket 廣播失敗或逾時',
+      );
+    }
+  }
+
+  private disconnectUserLocal(userId: string): void {
     const sockets = this.socketsByUser.get(userId);
     if (!sockets) return;
 
@@ -276,12 +332,13 @@ export class SocketService implements OnModuleDestroy {
       }
     }
   }
+
   /** 驗證socket */
   private authenticateSocket = async (
     socket: Socket<
       ClientToServerEvents,
       ServerToClientEvents,
-      DefaultEventsMap,
+      InterServerEvents,
       SocketData
     >,
   ): Promise<void> => {
@@ -319,7 +376,7 @@ export class SocketService implements OnModuleDestroy {
     socket: Socket<
       ClientToServerEvents,
       ServerToClientEvents,
-      DefaultEventsMap,
+      InterServerEvents,
       SocketData
     >,
     workspaceId: string,
@@ -342,7 +399,7 @@ export class SocketService implements OnModuleDestroy {
     socket: Socket<
       ClientToServerEvents,
       ServerToClientEvents,
-      DefaultEventsMap,
+      InterServerEvents,
       SocketData
     >,
     projectId: string,
@@ -385,7 +442,7 @@ export class SocketService implements OnModuleDestroy {
     socket: Socket<
       ClientToServerEvents,
       ServerToClientEvents,
-      DefaultEventsMap,
+      InterServerEvents,
       SocketData
     >,
   ): Promise<void> {
@@ -416,7 +473,7 @@ export class SocketService implements OnModuleDestroy {
     socket: Socket<
       ClientToServerEvents,
       ServerToClientEvents,
-      DefaultEventsMap,
+      InterServerEvents,
       SocketData
     >,
     payload: CardDragPayload,
@@ -491,7 +548,7 @@ export class SocketService implements OnModuleDestroy {
     socket: Socket<
       ClientToServerEvents,
       ServerToClientEvents,
-      DefaultEventsMap,
+      InterServerEvents,
       SocketData
     >,
     payload: CardDragPayload,
@@ -556,12 +613,25 @@ export class SocketService implements OnModuleDestroy {
     }
   }
 
+  private async closeAdapterClients(
+    clients: SocketAdapterRedisClients,
+  ): Promise<void> {
+    await Promise.allSettled([
+      clients.pubClient.isOpen ? clients.pubClient.quit() : Promise.resolve(),
+      clients.subClient.isOpen ? clients.subClient.quit() : Promise.resolve(),
+    ]);
+  }
+
   async onModuleDestroy(): Promise<void> {
-    if (!this.io) {
-      return;
+    if (this.io) {
+      await this.io.close();
+      this.io = null;
     }
 
-    await this.io.close();
-    this.io = null;
+    if (this.adapterClients) {
+      const clients = this.adapterClients;
+      this.adapterClients = null;
+      await this.closeAdapterClients(clients);
+    }
   }
 }

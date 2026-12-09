@@ -179,7 +179,7 @@ describe('Socket.IO (e2e)', () => {
     // main.ts attaches Socket.IO to the HTTP server after listen; do the same here.
     const httpServer = app.getHttpServer() as unknown as HttpServer;
     const socketService = app.get(SocketService);
-    socketService.initialize(httpServer);
+    await socketService.initialize(httpServer);
     // The server instance is private; tests read it only to inspect room membership.
     serverIo = (socketService as unknown as { io: Server }).io;
     baseUrl = `http://127.0.0.1:${(httpServer.address() as AddressInfo).port}`;

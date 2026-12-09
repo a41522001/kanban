@@ -1,0 +1,86 @@
+name: kanban-multi
+
+x-backend-common: &backend-common
+  image: kanban-backend:multi
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+  env_file: ./backend/.env.e2e.example
+  environment:
+    NODE_ENV: development
+    PORT: 4001
+    FRONTEND_URL: http://localhost:8080
+    DATABASE_URL: postgresql://kanban_multi:kanban_multi@postgres:5432/kanban_multi?schema=public
+    REDIS_URL: redis://redis:6379
+    AVATAR_STORAGE_DRIVER: local
+    AVATAR_PUBLIC_BASE_URL: http://localhost:8080/media
+    TRUST_PROXY_HOPS: 1
+
+services:
+  frontend:
+    image: kanban-frontend:multi
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "8080:80"
+    volumes:
+      - ./frontend/nginx.multi.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on: 
+      - backend-1
+      - backend-2
+      
+  migrate:
+    <<: *backend-common
+    command: ["sh", "-c", "cd backend && npx --no prisma migrate deploy"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend-1:
+    <<: *backend-common
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  backend-2:
+    <<: *backend-common
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+        
+  worker:
+    <<: *backend-common
+    command: ["node", "backend/dist/src/worker/main.js"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:18.1
+    environment:
+      POSTGRES_USER: kanban_multi
+      POSTGRES_PASSWORD: kanban_multi
+      POSTGRES_DB: kanban_multi
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kanban_multi -d kanban_multi"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:8.8-alpine
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20

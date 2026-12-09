@@ -30,4 +30,4 @@ COPY --from=builder /app/packages/contracts/package.json ./packages/contracts/pa
 COPY --from=builder /app/packages/contracts/dist ./packages/contracts/dist
 # 安裝啟動 script 所需的 pnpm
 RUN npm install -g pnpm@11.25.0
-CMD ["sh", "-c", "cd backend && npx --no prisma migrate deploy && exec node dist/src/main.js"]
+CMD ["node", "backend/dist/src/main.js"]
