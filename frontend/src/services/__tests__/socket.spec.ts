@@ -23,7 +23,9 @@ fakeSocket.on.mockImplementation((event, handler) => {
   fakeSocket.handlers.set(event, list);
 });
 
-vi.mock('socket.io-client', () => ({ io: () => fakeSocket }));
+const ioMock = vi.fn((..._args: unknown[]) => fakeSocket);
+
+vi.mock('socket.io-client', () => ({ io: (...args: unknown[]) => ioMock(...args) }));
 
 /** Simulates the server accepting a (re)connection. */
 const fireConnect = () => {
@@ -38,7 +40,21 @@ const loadModule = async () => {
 
 describe('socket service', () => {
   beforeEach(() => {
+    ioMock.mockClear();
     fakeSocket.emit.mockClear();
+  });
+
+  it('應固定使用 websocket 傳輸並啟用 withCredentials 與 autoConnect: false', async () => {
+    await loadModule();
+
+    expect(ioMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        autoConnect: false,
+        withCredentials: true,
+        transports: ['websocket'],
+      }),
+    );
   });
 
   it('重連時重新加入目前的 Workspace room', async () => {

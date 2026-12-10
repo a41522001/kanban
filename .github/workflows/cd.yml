@@ -74,5 +74,7 @@ jobs:
             echo "IMAGE_TAG=${{ github.sha }}" > .env
             cp compose.prod.yml compose.yml
             docker compose pull
+            docker compose up -d --wait postgres
+            docker compose run --rm --no-deps backend sh -c "cd backend && npx --no prisma migrate deploy"
             docker compose up -d
             docker image prune -af

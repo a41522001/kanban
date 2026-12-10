@@ -1,6 +1,6 @@
 # 忘記密碼與全裝置登出
 
-規格確認於 2026-12-02。第一版適用於單一 API instance。沿用 [Redis Session](../architecture/session.md)、[Socket.IO 驗證](../architecture/socketio-auth.md)、[登入與註冊限流](rate-limit.md) 以及 [BullMQ 寄信 Worker](email-verification-worker.md)。
+規格確認於 2026-12-02（第一版適用於單一 API instance；2026-12-09 已升級支援多 API instance，見 [Multi-Instance 規格](../architecture/multi-instance.md)）。沿用 [Redis Session](../architecture/session.md)、[Socket.IO 驗證](../architecture/socketio-auth.md)、[登入與註冊限流](rate-limit.md) 以及 [BullMQ 寄信 Worker](email-verification-worker.md)。
 
 ## 1. 申請與寄信
 
@@ -18,7 +18,7 @@
 
 ## 3. 帳號鎖與全裝置撤銷
 
-登入簽發與密碼重設共用單一 API 程序內、依帳號分開的鎖。等待只發生在取得鎖時，初版建議設為 2 秒上限。鎖在操作結束後釋放。bcrypt 計算安排在取得鎖前，避免拉長等待。
+登入簽發與密碼重設共用依帳號分開的分散式 Redis 帳號鎖（`RedisLockService.withLock`，key `lock:auth:account:{userId}`，10 秒 TTL，2026-12-09 由單機進程內鎖升級）。等待只發生在取得鎖時，上限為 2 秒（每 50ms 重試）。鎖在操作結束後釋放。bcrypt 計算安排在取得鎖前，避免拉長等待。
 
 1. **登入簽發。** 完成 bcrypt 比對後，取得帳號鎖並重查當前 `passwordHash`。只有當它仍是最初用於驗證的 hash，才能建立 Redis Session。這能阻止已驗過舊密碼的並行登入在重設後補發 Session。
 2. **重設前檢查。** 取得帳號鎖後重查帳號資格與目前密碼指紋，再用同一次 Redis 檢查確認 token 是最新、尚未到期，且指紋相符。檢查通過才開始撤銷。
@@ -26,7 +26,7 @@
 4. **主動斷開 Socket。** 在帳號鎖內斷開該帳號已登記在撤銷範圍內的所有連線。握手通過第一階段驗證後，先登記到可供撤銷的伺服器端範圍，再重新核對 Redis Session。二次驗證通過後才加入通知等業務 room、啟用業務事件。已登記的連線會被掃描斷開，晚登記的舊連線會在二次驗證被拒絕。新登入的 Session 簽發會等到此次重設釋放帳號鎖。
 5. **提交新密碼。** Redis 撤銷與 Socket 斷線完成後，沿用 `updateMany()`，依帳號 ID、帳號資格與舊 `passwordHash` 更新密碼。更新筆數為 1 才視為成功。確認提交成功後釋放帳號鎖，再清理本次使用的 token。清理時須確認仍在操作同一 token，避免誤刪後續啟用的連結。最後排入密碼變更通知，引導使用者以新密碼手動登入。
 
-已通過 HTTP Guard 的請求可能在重設後完成。全裝置撤銷涵蓋新的 HTTP 驗證、建立中的 Socket 握手與已建立的 Socket。擴成多 API instance 前，需要跨程序的帳號操作協調與 Socket.IO 跨 instance 撤銷。
+已通過 HTTP Guard 的請求可能在重設後完成。全裝置撤銷涵蓋新的 HTTP 驗證、建立中的 Socket 握手與已建立的 Socket。2026-12-09 已透過 Redis 帳號鎖與 Socket.IO Redis Adapter `serverSideEmitWithAck` 完成跨多 API instance 協調與撤銷（見 [Multi-Instance 規格](../architecture/multi-instance.md) 與 `test/multiInstance.e2e.spec.ts`）。
 
 ## 4. 失敗與重試
 

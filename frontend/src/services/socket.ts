@@ -23,6 +23,7 @@ export const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(
   {
     autoConnect: false,
     withCredentials: true,
+    transports: ['websocket'],
   },
 );
 

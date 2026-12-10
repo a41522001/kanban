@@ -6,25 +6,49 @@ import type { SessionService } from '@/modules/session/session.service';
 import { SocketService } from './socket.service';
 import type { SocketRepository } from './socket.repository';
 import type { RedisLockService } from '@/infrastructure/redis/redisLock.service';
+import type {
+  RedisService,
+  SocketAdapterRedisClients,
+} from '@/infrastructure/redis/redis.service';
 
 type Handler = (...args: any[]) => unknown;
 
-// Captures the middleware and connection handler registered by SocketService.initialize().
-const mockServerHandlers: { use?: Handler; connection?: Handler } = {};
+// Captures the middleware and server event handlers registered by SocketService.initialize().
+const mockServerHandlers: {
+  use?: Handler;
+  connection?: Handler;
+  disconnectUser?: Handler;
+} = {};
 const mockDisconnectSockets = jest.fn();
 const mockIn = jest.fn(() => ({ disconnectSockets: mockDisconnectSockets }));
+const mockServerClose = jest.fn().mockResolvedValue(undefined);
+const mockServerSideEmitWithAck = jest.fn().mockResolvedValue([]);
+const mockCreateAdapter = jest.fn<string, unknown[]>(
+  () => 'mock-redis-adapter',
+);
+const mockServerConstructor = jest.fn().mockImplementation(() => ({
+  use: (handler: Handler) => {
+    mockServerHandlers.use = handler;
+  },
+  on: (event: string, handler: Handler) => {
+    if (event === 'connection') mockServerHandlers.connection = handler;
+    if (event === 'auth:disconnectUser') {
+      mockServerHandlers.disconnectUser = handler;
+    }
+  },
+  in: mockIn,
+  close: mockServerClose,
+  serverSideEmitWithAck: mockServerSideEmitWithAck,
+}));
 
 jest.mock('socket.io', () => ({
-  Server: jest.fn().mockImplementation(() => ({
-    use: (handler: Handler) => {
-      mockServerHandlers.use = handler;
-    },
-    on: (event: string, handler: Handler) => {
-      if (event === 'connection') mockServerHandlers.connection = handler;
-    },
-    in: mockIn,
-    close: jest.fn(),
-  })),
+  Server: function (...args: unknown[]): unknown {
+    return mockServerConstructor(...args);
+  },
+}));
+
+jest.mock('@socket.io/redis-adapter', () => ({
+  createAdapter: (...args: unknown[]) => mockCreateAdapter(...args),
 }));
 
 type Membership = Awaited<
@@ -75,7 +99,9 @@ const createFakeSocket = () => {
       readyState: 'open',
       once: jest.fn(),
       off: jest.fn(),
+      close: jest.fn(),
     },
+    disconnect: jest.fn(),
     rooms,
     handlers,
     /** Everything sent through socket.to(room).emit(...), i.e. to the room except this socket. */
@@ -122,6 +148,9 @@ describe('SocketService', () => {
   let releaseLock: jest.Mock;
   let socket: ReturnType<typeof createFakeSocket>;
   let service: SocketService;
+  let pubClient: { isOpen: boolean; connect: jest.Mock; quit: jest.Mock };
+  let subClient: { isOpen: boolean; connect: jest.Mock; quit: jest.Mock };
+  let createSocketAdapterClients: jest.Mock<SocketAdapterRedisClients, []>;
 
   /** Resolves the pending membership check for one Workspace. */
   const finishCheck = async (
@@ -166,6 +195,34 @@ describe('SocketService', () => {
     acquireLock = jest.fn().mockResolvedValue(true);
     releaseLock = jest.fn().mockResolvedValue(true);
 
+    mockServerConstructor.mockClear();
+    mockCreateAdapter.mockClear();
+    mockServerClose.mockReset().mockResolvedValue(undefined);
+    mockServerSideEmitWithAck.mockReset().mockResolvedValue([]);
+    pubClient = {
+      isOpen: false,
+      connect: jest.fn().mockImplementation(() => {
+        pubClient.isOpen = true;
+        return Promise.resolve();
+      }),
+      quit: jest.fn().mockImplementation(() => {
+        pubClient.isOpen = false;
+        return Promise.resolve();
+      }),
+    };
+    subClient = {
+      isOpen: false,
+      connect: jest.fn().mockImplementation(() => {
+        subClient.isOpen = true;
+        return Promise.resolve();
+      }),
+      quit: jest.fn().mockImplementation(() => {
+        subClient.isOpen = false;
+        return Promise.resolve();
+      }),
+    };
+    createSocketAdapterClients = jest.fn(() => ({ pubClient, subClient }));
+
     service = new SocketService(
       { get: () => 'http://localhost:5173' } as unknown as ConfigService<
         AppConfig,
@@ -180,8 +237,11 @@ describe('SocketService', () => {
         acquire: acquireLock,
         release: releaseLock,
       } as unknown as RedisLockService,
+      {
+        createSocketAdapterClients,
+      } as unknown as RedisService,
     );
-    service.initialize({} as HttpServer);
+    await service.initialize({} as HttpServer);
 
     socket = createFakeSocket();
     const next = jest.fn();
@@ -740,6 +800,141 @@ describe('SocketService', () => {
           '斷線時釋放卡片拖曳鎖失敗',
         );
       });
+    });
+  });
+
+  describe('Redis Adapter 與跨實例 disconnectUser', () => {
+    it('initialize 應連線 pub/sub client 並掛載 Redis Adapter（1000ms requestsTimeout）', () => {
+      expect(pubClient.connect).toHaveBeenCalledTimes(1);
+      expect(subClient.connect).toHaveBeenCalledTimes(1);
+      expect(mockCreateAdapter).toHaveBeenCalledWith(pubClient, subClient, {
+        requestsTimeout: 1_000,
+      });
+      expect(mockServerConstructor).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          adapter: 'mock-redis-adapter',
+        }),
+      );
+    });
+
+    it('adapter 其中一條連線失敗時應 fail-fast 並清理已開啟的另一條連線', async () => {
+      // Arrange
+      const freshPub = {
+        isOpen: false,
+        connect: jest.fn().mockImplementation(() => {
+          freshPub.isOpen = true;
+          return Promise.resolve();
+        }),
+        quit: jest.fn().mockResolvedValue(undefined),
+      };
+      const freshSub = {
+        isOpen: false,
+        connect: jest.fn().mockRejectedValue(new Error('sub connect failed')),
+        quit: jest.fn().mockResolvedValue(undefined),
+      };
+      const freshService = new SocketService(
+        { get: () => 'http://localhost:5173' } as unknown as ConfigService<
+          AppConfig,
+          true
+        >,
+        { authenticateSocketSession } as unknown as SessionService,
+        {
+          findWorkspaceMembership,
+          findProjectMembership,
+        } as unknown as SocketRepository,
+        {
+          acquire: acquireLock,
+          release: releaseLock,
+        } as unknown as RedisLockService,
+        {
+          createSocketAdapterClients: () => ({
+            pubClient: freshPub,
+            subClient: freshSub,
+          }),
+        } as unknown as RedisService,
+      );
+
+      // Act & Assert
+      await expect(freshService.initialize({} as HttpServer)).rejects.toThrow(
+        'sub connect failed',
+      );
+      expect(freshPub.quit).toHaveBeenCalledTimes(1);
+      expect(freshSub.quit).not.toHaveBeenCalled();
+    });
+
+    it('onModuleDestroy 應先關閉 Socket.IO Server 再關閉 pub/sub client', async () => {
+      // Arrange
+      const order: string[] = [];
+      mockServerClose.mockImplementation(() => {
+        order.push('io.close');
+        return Promise.resolve();
+      });
+      pubClient.quit.mockImplementation(() => {
+        order.push('pub.quit');
+        pubClient.isOpen = false;
+        return Promise.resolve();
+      });
+      subClient.quit.mockImplementation(() => {
+        order.push('sub.quit');
+        subClient.isOpen = false;
+        return Promise.resolve();
+      });
+
+      // Act
+      await service.onModuleDestroy();
+
+      // Assert
+      expect(order[0]).toBe('io.close');
+      expect(order.slice(1).sort()).toEqual(['pub.quit', 'sub.quit']);
+    });
+
+    it('disconnectUser 應斷開本機連線並透過 serverSideEmitWithAck 通知其他實例', async () => {
+      // Act
+      await service.disconnectUser('user-1');
+
+      // Assert
+      expect(socket.disconnect).toHaveBeenCalledWith(true);
+      expect(mockServerSideEmitWithAck).toHaveBeenCalledWith(
+        'auth:disconnectUser',
+        'user-1',
+      );
+    });
+
+    it('跨實例 disconnectUser 逾時或失敗時應記 warn 且不向外拋錯', async () => {
+      // Arrange
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      mockServerSideEmitWithAck.mockRejectedValue(new Error('timeout'));
+
+      // Act & Assert
+      await expect(service.disconnectUser('user-1')).resolves.toBeUndefined();
+      expect(socket.disconnect).toHaveBeenCalledWith(true);
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'socket.disconnect_user.broadcast_failed',
+          userId: 'user-1',
+        }),
+        '跨實例斷開使用者 Socket 廣播失敗或逾時',
+      );
+    });
+
+    it('收到其他實例的 auth:disconnectUser 時應斷開本機已連線與握手中的連線並回 ack(true)', async () => {
+      // Arrange: 新增一條仍在握手中（connected = false）的同帳號連線
+      const handshakingSocket = createFakeSocket();
+      handshakingSocket.id = 'socket-handshaking';
+      handshakingSocket.connected = false;
+      const next = jest.fn();
+      await mockServerHandlers.use!(handshakingSocket, next);
+      await flushPromises();
+      const ack = jest.fn();
+
+      // Act
+      mockServerHandlers.disconnectUser!('user-1', ack);
+
+      // Assert
+      expect(socket.disconnect).toHaveBeenCalledWith(true);
+      expect(handshakingSocket.conn.close).toHaveBeenCalledTimes(1);
+      expect(ack).toHaveBeenCalledWith(true);
     });
   });
 });

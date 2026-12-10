@@ -13,6 +13,8 @@ import type { User } from '@/generated/prisma/client';
 import { AppException } from '@/common/exceptions/app.exception';
 import { LOG_EVENTS } from '@/common/constants/logEvents';
 import { RateLimitService } from '@/infrastructure/redis/rateLimit.service';
+import { RedisLockService } from '@/infrastructure/redis/redisLock.service';
+import { redisKeys } from '@/infrastructure/redis/redis.keys';
 describe('AuthService', () => {
   let authService: AuthService;
   let userService: UserService;
@@ -20,6 +22,7 @@ describe('AuthService', () => {
   let socketService: SocketService;
   let queueService: QueueService;
   let rateLimitService: RateLimitService;
+  let redisLockService: RedisLockService;
   // A documentation-range address (RFC 5737), as req.ip would be after trust proxy.
   const ip = '203.0.113.5';
   const pendingUser: User = {
@@ -105,6 +108,21 @@ describe('AuthService', () => {
             refundLogin: jest.fn().mockResolvedValue(undefined),
           },
         },
+        {
+          provide: RedisLockService,
+          useValue: {
+            withLock: jest.fn(
+              async <T>(
+                _key: string,
+                _ttlMs: number,
+                fn: () => Promise<T>,
+              ) => ({
+                acquired: true as const,
+                result: await fn(),
+              }),
+            ),
+          },
+        },
       ],
     }).compile();
 
@@ -114,6 +132,7 @@ describe('AuthService', () => {
     socketService = module.get<SocketService>(SocketService);
     queueService = module.get<QueueService>(QueueService);
     rateLimitService = module.get<RateLimitService>(RateLimitService);
+    redisLockService = module.get<RedisLockService>(RedisLockService);
   });
 
   afterEach(() => {
@@ -737,6 +756,76 @@ describe('AuthService', () => {
       await authService.logout('sessionId');
 
       expect(disconnectFamilySpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('跨實例帳號鎖（RedisLockService）', () => {
+    const req = { email: 'test@test.com', password: 'password123' };
+    const verifiedUser: User = {
+      ...pendingUser,
+      emailVerifiedAt: new Date(),
+    };
+
+    it('登入簽發應以正確 key、10 秒 TTL 與 2 秒重試參數呼叫 withLock', async () => {
+      // Arrange
+      jest.spyOn(userService, 'getByEmail').mockResolvedValue(verifiedUser);
+      jest.spyOn(userService, 'getById').mockResolvedValue(verifiedUser);
+      jest.spyOn(bcrypt, 'compare').mockResolvedValue(true as never);
+      jest
+        .spyOn(sessionService, 'saveCurrentSession')
+        .mockResolvedValue('session-id');
+      const withLockSpy = jest.spyOn(redisLockService, 'withLock');
+
+      // Act
+      const result = await authService.login(req, ip);
+
+      // Assert
+      expect(result).toBe('session-id');
+      expect(withLockSpy).toHaveBeenCalledWith(
+        redisKeys.authAccountLock(verifiedUser.id),
+        10_000,
+        expect.any(Function),
+        { waitMs: 2_000, retryIntervalMs: 50 },
+      );
+    });
+
+    it('等待帳號鎖逾時（acquired: false）應回傳 503 且不簽發 Session', async () => {
+      // Arrange
+      jest.spyOn(userService, 'getByEmail').mockResolvedValue(verifiedUser);
+      jest.spyOn(bcrypt, 'compare').mockResolvedValue(true as never);
+      jest
+        .spyOn(redisLockService, 'withLock')
+        .mockResolvedValue({ acquired: false });
+      const getByIdSpy = jest.spyOn(userService, 'getById');
+      const saveSessionSpy = jest.spyOn(sessionService, 'saveCurrentSession');
+
+      // Act & Assert
+      await expect(authService.login(req, ip)).rejects.toMatchObject({
+        code: ApiCode.RequestError,
+        message: '帳號處理中，請稍後再試',
+      });
+      await expect(
+        authService
+          .login(req, ip)
+          .catch((error: AppException) => error.getStatus()),
+      ).resolves.toBe(503);
+      expect(getByIdSpy).not.toHaveBeenCalled();
+      expect(saveSessionSpy).not.toHaveBeenCalled();
+    });
+
+    it('Redis 帳號鎖故障時應 fail-closed 直接拋錯，不簽發 Session', async () => {
+      // Arrange
+      const redisError = new Error('redis down');
+      jest.spyOn(userService, 'getByEmail').mockResolvedValue(verifiedUser);
+      jest.spyOn(bcrypt, 'compare').mockResolvedValue(true as never);
+      jest.spyOn(redisLockService, 'withLock').mockRejectedValue(redisError);
+      const getByIdSpy = jest.spyOn(userService, 'getById');
+      const saveSessionSpy = jest.spyOn(sessionService, 'saveCurrentSession');
+
+      // Act & Assert
+      await expect(authService.login(req, ip)).rejects.toBe(redisError);
+      expect(getByIdSpy).not.toHaveBeenCalled();
+      expect(saveSessionSpy).not.toHaveBeenCalled();
     });
   });
 });

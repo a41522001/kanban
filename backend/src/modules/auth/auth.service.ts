@@ -22,18 +22,19 @@ import { redisKeys } from '@/infrastructure/redis/redis.keys';
 import { LOG_EVENTS } from '@/common/constants/logEvents';
 import { RateLimitService } from '@/infrastructure/redis/rateLimit.service';
 import { z } from 'zod';
-import { performance } from 'node:perf_hooks';
-import { setTimeout as delay } from 'node:timers/promises';
+import { RedisLockService } from '@/infrastructure/redis/redisLock.service';
 const resetTokenOwnerSchema = z.object({
   userId: z.string().uuid(),
 });
+const ACCOUNT_LOCK_TTL_MS = 10_000;
+const ACCOUNT_LOCK_WAIT_MS = 2_000;
+const ACCOUNT_LOCK_RETRY_INTERVAL_MS = 50;
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
   private readonly rateLimitEmailVerifySeconds: number;
   // 要在開發環境測試送信時記得改成false
   private readonly devAutoVerifyEmail: boolean = true;
-  private readonly lockedAccountIds = new Set<string>();
   constructor(
     private readonly configService: ConfigService<AppConfig, true>,
     private readonly sessionService: SessionService,
@@ -41,6 +42,7 @@ export class AuthService {
     private readonly socketService: SocketService,
     private readonly queueService: QueueService,
     private readonly redisService: RedisService,
+    private readonly redisLockService: RedisLockService,
     private readonly rateLimitService: RateLimitService,
   ) {
     this.rateLimitEmailVerifySeconds = this.configService.get(
@@ -328,7 +330,7 @@ export class AuthService {
 
         // 先完成撤銷，才送出密碼更新。
         await this.sessionService.revokeAllForUser(userId);
-        this.socketService.disconnectUser(userId);
+        await this.socketService.disconnectUser(userId);
 
         const updated = await this.userService.updatePasswordIfUnchanged(
           userId,
@@ -410,13 +412,17 @@ export class AuthService {
     userId: string,
     work: () => Promise<T>,
   ): Promise<T> {
-    const deadline = performance.now() + 2_000;
+    const outcome = await this.redisLockService.withLock(
+      redisKeys.authAccountLock(userId),
+      ACCOUNT_LOCK_TTL_MS,
+      work,
+      {
+        waitMs: ACCOUNT_LOCK_WAIT_MS,
+        retryIntervalMs: ACCOUNT_LOCK_RETRY_INTERVAL_MS,
+      },
+    );
 
-    while (this.lockedAccountIds.has(userId) && performance.now() < deadline) {
-      await delay(Math.min(50, deadline - performance.now()));
-    }
-
-    if (performance.now() >= deadline) {
+    if (!outcome.acquired) {
       throw new AppException({
         status: HttpStatus.SERVICE_UNAVAILABLE,
         code: ApiCode.RequestError,
@@ -424,11 +430,6 @@ export class AuthService {
       });
     }
 
-    this.lockedAccountIds.add(userId);
-    try {
-      return await work();
-    } finally {
-      this.lockedAccountIds.delete(userId);
-    }
+    return outcome.result;
   }
 }
