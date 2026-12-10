@@ -143,7 +143,7 @@ Socket middleware 使用 `authenticateSocketSession()` 查詢 Current 或 Grace 
 3. 處理握手驗證與加入 room 之間的競態：加入 room 後重新確認 Session 仍有效，初始化失敗時斷線並處理錯誤。
 4. 用真實 Socket.IO client 驗證「A 連線 → HTTP 輪轉成 B → B 登出 → A 的連線斷開且 A/B 都不能重新連線」，並確認同一使用者的另一個登入家族不受影響。
 
-目前使用 Socket.IO 預設 adapter，斷線只涵蓋同一個後端 instance；若部署多個 instance，另需跨 instance 的 adapter 或訊息機制。Redis 儲存 Session 本身不會同步 Socket.IO room。
+2026-12-09 已導入 `@socket.io/redis-adapter`（[Multi-Instance 規格](multi-instance.md)）：room 廣播與 `disconnectFamily` 自動跨實例生效，重設密碼的 `disconnectUser` 另透過 `serverSideEmitWithAck('auth:disconnectUser')` 通知所有實例斷開各自記憶體中的 `socketsByUser`（含握手進行中的連線）。
 
 ## 8. Logging
 
@@ -202,4 +202,4 @@ Socket middleware 使用 `authenticateSocketSession()` 查詢 Current 或 Grace 
 - [ ] join room 與每個 mutation 都有 authorization。
 - [ ] 統一 Socket error code 與前端 `connect_error` 處理。
 - [ ] 建立 reconnect recovery 流程。
-- [ ] connection、permission、event、reconnect 測試通過。2026-11-09 `test/socket.e2e.spec.ts`（14 tests，真實 `socket.io-client`）涵蓋：handshake（無／無效 Cookie 拒絕、user／family room、room 名稱不含原始 Session ID）、project／workspace room 權限、快速切換、看板事件廣播（含發送者、跨專案隔離、leave 後不收、409 不廣播）、7.2 輪轉後登出。尚缺：reconnect（目前由前端 unit test 與 Chrome 手動驗證）、Origin、多 instance。
+- [ ] connection、permission、event、reconnect 測試通過。2026-11-09 `test/socket.e2e.spec.ts`（14 tests，真實 `socket.io-client`）涵蓋：handshake（無／無效 Cookie 拒絕、user／family room、room 名稱不含原始 Session ID）、project／workspace room 權限、快速切換、看板事件廣播（含發送者、跨專案隔離、leave 後不收、409 不廣播）、7.2 輪轉後登出。2026-12-09 新增 `test/multiInstance.e2e.spec.ts`（8 tests，雙 NestJS 實例 + 真實 Redis Adapter）補齊多 instance 驗證。尚缺：reconnect（目前由前端 unit test 與 Chrome 手動驗證）、Origin。

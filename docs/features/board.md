@@ -296,7 +296,7 @@ D 不改變資料正確性的做法：正確性仍由 PostgreSQL（`boardRevisio
 - 晚進專案的人看不到已經在拖的卡片（Q5）：拖曳只有幾秒，錯過只是少一次提示；做的話要 `fetchSockets()` 掃 room。
 - 不顯示是誰在拖（Q6）：不需要多查名字，也不多帶使用者識別資料；之後要加只需在事件多一個欄位。
 - 強制鎖（Q7）：要改 B 的 contracts、DTO、「移動至…」流程，只多擋了直接打 API 的人，而他們本來也不會讓資料壞掉。
-- 多 instance 廣播：鎖本身存在 Redis，多 instance 也互斥；但目前沒有 Socket.IO Redis adapter，`socket.to(room)` 只送到同一台 instance 的連線（所有 board 事件都一樣）。部署多台前要加 `@socket.io/redis-adapter`。
+- 多 instance 廣播：2026-12-09 已導入 `@socket.io/redis-adapter`（見 [Multi-Instance 規格](../architecture/multi-instance.md)），所有看板事件與拖曳鎖開始／結束廣播皆已支援跨實例同步；跨實例下 `board:cardMoved` 與 `board:cardDragEnded` 送達其他人的順序可能相差數毫秒反轉，不影響資料一致性。
 
 ### 8.3 欄位拖曳存檔（Q4、Q13、Q14）
 
