@@ -1,4 +1,4 @@
-import { HttpStatus, NotFoundException } from '@nestjs/common';
+import { HttpStatus } from '@nestjs/common';
 import { WorkspacesService } from '@/modules/workspaces/workspaces.service';
 import { ProjectRepository } from './project.repository';
 import { ProjectService } from './project.service';
@@ -9,6 +9,7 @@ import { SocketService } from '@/modules/socket/socket.service';
 import { Prisma } from '@/generated/prisma/client';
 import type { ProjectListItemRecord } from './project.type';
 import { ApiCode } from '@kanban/contracts/api';
+import { AppException } from '@/common/exceptions/app.exception';
 describe('ProjectService', () => {
   let projectService: ProjectService;
   let projectRepository: ProjectRepository;
@@ -31,6 +32,11 @@ describe('ProjectService', () => {
             getSingleProjectMember: jest.fn(),
             getProjectMemberAddedNotificationDetail: jest.fn(),
             switchPinnedStatus: jest.fn(),
+            lockProjectRow: jest.fn(),
+            findMemberById: jest.fn(),
+            countOwners: jest.fn(),
+            updateMemberRole: jest.fn(),
+            deleteMember: jest.fn(),
           },
         },
         {
@@ -58,6 +64,11 @@ describe('ProjectService', () => {
           provide: SocketService,
           useValue: {
             emitNotificationCreated: jest.fn(),
+            evictUserFromProject: jest.fn().mockResolvedValue(undefined),
+            releaseUserProjectDragLock: jest.fn().mockResolvedValue(undefined),
+            emitProjectMemberRemoved: jest.fn(),
+            emitProjectRoleChanged: jest.fn(),
+            emitProjectMemberChanged: jest.fn(),
           },
         },
       ],
@@ -108,6 +119,7 @@ describe('ProjectService', () => {
           pinnedAt: null,
           createdById: '1',
           archivedAt: null,
+          role: 'OWNER',
         },
         {
           id: 'project-2',
@@ -122,6 +134,7 @@ describe('ProjectService', () => {
           pinnedAt: null,
           createdById: '2',
           archivedAt: null,
+          role: 'VIEWER',
         },
       ];
 
@@ -145,6 +158,7 @@ describe('ProjectService', () => {
           createdAt: now.toISOString(),
           updatedAt: now.toISOString(),
           pinnedAt: null,
+          currentUserRole: 'OWNER',
         },
         {
           id: 'project-2',
@@ -155,6 +169,7 @@ describe('ProjectService', () => {
           createdAt: now.toISOString(),
           updatedAt: now.toISOString(),
           pinnedAt: null,
+          currentUserRole: 'VIEWER',
         },
       ]);
     });
@@ -286,7 +301,11 @@ describe('ProjectService', () => {
 
       const result = await projectService.findMembership(userId, projectId);
 
-      expect(findMembershipSpy).toHaveBeenCalledWith(userId, projectId);
+      expect(findMembershipSpy).toHaveBeenCalledWith(
+        userId,
+        projectId,
+        undefined,
+      );
       expect(result).toEqual({
         memberId: 'project-member-1',
         memberName: 'Alex',
@@ -305,7 +324,11 @@ describe('ProjectService', () => {
 
       const result = await projectService.findMembership(userId, projectId);
 
-      expect(findMembershipSpy).toHaveBeenCalledWith(userId, projectId);
+      expect(findMembershipSpy).toHaveBeenCalledWith(
+        userId,
+        projectId,
+        undefined,
+      );
       expect(result).toBeNull();
     });
   });
@@ -698,11 +721,13 @@ describe('ProjectService', () => {
       const mockMembers = [
         {
           id: 'member-1',
+          userId: userId,
           role: 'OWNER' as const,
           user: { displayName: 'Alice', avatar: null },
         },
         {
           id: 'member-2',
+          userId: 'user-2',
           role: 'EDITOR' as const,
           user: {
             displayName: 'Bob',
@@ -714,6 +739,7 @@ describe('ProjectService', () => {
         },
         {
           id: 'member-3',
+          userId: 'user-3',
           role: 'VIEWER' as const,
           user: {
             displayName: 'Carol',
@@ -742,23 +768,26 @@ describe('ProjectService', () => {
           role: 'OWNER',
           displayName: 'Alice',
           avatarUrl: null,
+          isCurrentUser: true,
         },
         {
           memberId: 'member-2',
           role: 'EDITOR',
           displayName: 'Bob',
           avatarUrl: '/media/avatars/bob/sm.webp',
+          isCurrentUser: false,
         },
         {
           memberId: 'member-3',
           role: 'VIEWER',
           displayName: 'Carol',
           avatarUrl: '/media/avatars/carol/md.webp',
+          isCurrentUser: false,
         },
       ]);
     });
 
-    it('使用者非專案成員時拋出 NotFoundException', async () => {
+    it('使用者非專案成員時拋出 404 ResourceNotFound', async () => {
       jest.spyOn(projectRepository, 'findMembership').mockResolvedValue(null);
 
       const getSingleProjectMemberSpy = jest.spyOn(
@@ -768,12 +797,15 @@ describe('ProjectService', () => {
 
       await expect(
         projectService.getSingleProjectMember(userId, projectId),
-      ).rejects.toThrow(NotFoundException);
+      ).rejects.toMatchObject({
+        status: HttpStatus.NOT_FOUND,
+        code: ApiCode.ResourceNotFound,
+      });
 
       expect(getSingleProjectMemberSpy).not.toHaveBeenCalled();
     });
 
-    it('專案已被封存時拋出 NotFoundException', async () => {
+    it('專案已被封存時拋出 404 ResourceNotFound', async () => {
       jest.spyOn(projectRepository, 'findMembership').mockResolvedValue({
         ...ownerMembership,
         project: {
@@ -789,7 +821,34 @@ describe('ProjectService', () => {
 
       await expect(
         projectService.getSingleProjectMember(userId, projectId),
-      ).rejects.toThrow(NotFoundException);
+      ).rejects.toMatchObject({
+        status: HttpStatus.NOT_FOUND,
+        code: ApiCode.ResourceNotFound,
+      });
+
+      expect(getSingleProjectMemberSpy).not.toHaveBeenCalled();
+    });
+
+    it('工作區已被封存時拋出 404 ResourceNotFound', async () => {
+      jest.spyOn(projectRepository, 'findMembership').mockResolvedValue({
+        ...ownerMembership,
+        project: {
+          ...ownerMembership.project,
+          workspace: { archivedAt: new Date() },
+        },
+      });
+
+      const getSingleProjectMemberSpy = jest.spyOn(
+        projectRepository,
+        'getSingleProjectMember',
+      );
+
+      await expect(
+        projectService.getSingleProjectMember(userId, projectId),
+      ).rejects.toMatchObject({
+        status: HttpStatus.NOT_FOUND,
+        code: ApiCode.ResourceNotFound,
+      });
 
       expect(getSingleProjectMemberSpy).not.toHaveBeenCalled();
     });
@@ -1070,6 +1129,555 @@ describe('ProjectService', () => {
         code: ApiCode.RequestError,
         message: '更新失敗請重試',
       });
+    });
+  });
+
+  /** 修改專案成員角色 */
+  describe('updateProjectMemberRole', () => {
+    const projectId = 'project-1';
+    const workspaceId = 'workspace-1';
+    const operatorId = 'owner-user';
+    const targetMemberId = 'member-target';
+    const targetUserId = 'user-target';
+    const txMock = {} as Prisma.TransactionClient;
+
+    const ownerMembership = {
+      id: 'member-owner',
+      role: 'OWNER' as const,
+      project: {
+        name: 'Flowboard',
+        archivedAt: null,
+        workspaceId,
+        workspace: { archivedAt: null },
+      },
+      user: { displayName: 'Owner' },
+    };
+
+    const activeWorkspaceMember = {
+      memberId: 'wm-owner',
+      memberName: 'Owner',
+      role: 'OWNER' as const,
+      workspaceName: 'Workspace',
+      workspaceArchivedAt: null,
+    };
+
+    const setupOwnerAndTx = () => {
+      jest
+        .spyOn(projectRepository, 'findMembership')
+        .mockResolvedValue(ownerMembership);
+      jest
+        .spyOn(workspacesService, 'findMembership')
+        .mockResolvedValue(activeWorkspaceMember);
+      jest
+        .spyOn(prismaService, '$transaction')
+        .mockImplementation((cb: unknown) =>
+          (cb as (tx: Prisma.TransactionClient) => Promise<unknown>)(txMock),
+        );
+      jest
+        .spyOn(projectRepository, 'lockProjectRow')
+        .mockResolvedValue({ id: projectId, workspaceId });
+    };
+
+    it('將 EDITOR 升級為 OWNER：不釋放拖曳鎖、推播 roleChanged 與 memberChanged', async () => {
+      // Arrange
+      setupOwnerAndTx();
+      jest.spyOn(projectRepository, 'findMemberById').mockResolvedValue({
+        id: targetMemberId,
+        userId: targetUserId,
+        role: 'EDITOR',
+      });
+      const updateMemberRoleSpy = jest
+        .spyOn(projectRepository, 'updateMemberRole')
+        .mockResolvedValue(1);
+      const releaseDragLockSpy = jest.spyOn(
+        socketService,
+        'releaseUserProjectDragLock',
+      );
+      const evictSpy = jest.spyOn(socketService, 'evictUserFromProject');
+      const roleChangedSpy = jest.spyOn(
+        socketService,
+        'emitProjectRoleChanged',
+      );
+      const memberChangedSpy = jest.spyOn(
+        socketService,
+        'emitProjectMemberChanged',
+      );
+
+      // Act
+      const result = await projectService.updateProjectMemberRole(
+        { projectId, memberId: targetMemberId, role: 'OWNER' },
+        operatorId,
+      );
+
+      // Assert
+      expect(result).toEqual({ memberId: targetMemberId, role: 'OWNER' });
+      expect(updateMemberRoleSpy).toHaveBeenCalledWith(
+        projectId,
+        targetMemberId,
+        'OWNER',
+        txMock,
+      );
+      expect(releaseDragLockSpy).not.toHaveBeenCalled();
+      expect(evictSpy).not.toHaveBeenCalled();
+      expect(roleChangedSpy).toHaveBeenCalledWith(targetUserId, {
+        projectId,
+        role: 'OWNER',
+      });
+      expect(memberChangedSpy).toHaveBeenCalledWith(projectId, workspaceId);
+    });
+
+    it('將 EDITOR 降級為 VIEWER：先釋放拖曳鎖，再推播 roleChanged 與 memberChanged，不踢出 room', async () => {
+      // Arrange
+      setupOwnerAndTx();
+      jest.spyOn(projectRepository, 'findMemberById').mockResolvedValue({
+        id: targetMemberId,
+        userId: targetUserId,
+        role: 'EDITOR',
+      });
+      jest.spyOn(projectRepository, 'updateMemberRole').mockResolvedValue(1);
+      const order: string[] = [];
+      jest
+        .spyOn(socketService, 'releaseUserProjectDragLock')
+        .mockImplementation(() => {
+          order.push('releaseDragLock');
+          return Promise.resolve();
+        });
+      jest
+        .spyOn(socketService, 'emitProjectRoleChanged')
+        .mockImplementation(() => {
+          order.push('emitRoleChanged');
+        });
+      jest
+        .spyOn(socketService, 'emitProjectMemberChanged')
+        .mockImplementation(() => {
+          order.push('emitMemberChanged');
+        });
+      const evictSpy = jest.spyOn(socketService, 'evictUserFromProject');
+
+      // Act
+      const result = await projectService.updateProjectMemberRole(
+        { projectId, memberId: targetMemberId, role: 'VIEWER' },
+        operatorId,
+      );
+
+      // Assert
+      expect(result).toEqual({ memberId: targetMemberId, role: 'VIEWER' });
+      expect(order).toEqual([
+        'releaseDragLock',
+        'emitRoleChanged',
+        'emitMemberChanged',
+      ]);
+      expect(evictSpy).not.toHaveBeenCalled();
+    });
+
+    it('新舊角色相同時冪等回傳 200，不更新 DB 也不推播 Socket', async () => {
+      // Arrange
+      setupOwnerAndTx();
+      jest.spyOn(projectRepository, 'findMemberById').mockResolvedValue({
+        id: targetMemberId,
+        userId: targetUserId,
+        role: 'EDITOR',
+      });
+      const updateMemberRoleSpy = jest.spyOn(
+        projectRepository,
+        'updateMemberRole',
+      );
+      const roleChangedSpy = jest.spyOn(
+        socketService,
+        'emitProjectRoleChanged',
+      );
+      const memberChangedSpy = jest.spyOn(
+        socketService,
+        'emitProjectMemberChanged',
+      );
+
+      // Act
+      const result = await projectService.updateProjectMemberRole(
+        { projectId, memberId: targetMemberId, role: 'EDITOR' },
+        operatorId,
+      );
+
+      // Assert
+      expect(result).toEqual({ memberId: targetMemberId, role: 'EDITOR' });
+      expect(updateMemberRoleSpy).not.toHaveBeenCalled();
+      expect(roleChangedSpy).not.toHaveBeenCalled();
+      expect(memberChangedSpy).not.toHaveBeenCalled();
+    });
+
+    it('嘗試修改自己的角色時拋出 400 RequestError', async () => {
+      // Arrange
+      setupOwnerAndTx();
+      jest.spyOn(projectRepository, 'findMemberById').mockResolvedValue({
+        id: 'member-owner',
+        userId: operatorId,
+        role: 'OWNER',
+      });
+      const updateMemberRoleSpy = jest.spyOn(
+        projectRepository,
+        'updateMemberRole',
+      );
+
+      // Act & Assert
+      await expect(
+        projectService.updateProjectMemberRole(
+          { projectId, memberId: 'member-owner', role: 'EDITOR' },
+          operatorId,
+        ),
+      ).rejects.toMatchObject({
+        status: HttpStatus.BAD_REQUEST,
+        code: ApiCode.RequestError,
+      });
+      expect(updateMemberRoleSpy).not.toHaveBeenCalled();
+    });
+
+    it('目標成員不存在時拋出 404 ResourceNotFound', async () => {
+      // Arrange
+      setupOwnerAndTx();
+      jest.spyOn(projectRepository, 'findMemberById').mockResolvedValue(null);
+
+      // Act & Assert
+      await expect(
+        projectService.updateProjectMemberRole(
+          { projectId, memberId: targetMemberId, role: 'EDITOR' },
+          operatorId,
+        ),
+      ).rejects.toMatchObject({
+        status: HttpStatus.NOT_FOUND,
+        code: ApiCode.ResourceNotFound,
+      });
+    });
+
+    it('降級最後一位 OWNER 時拋出 409 ProjectLastOwnerConflict 且不發 Socket', async () => {
+      // Arrange
+      setupOwnerAndTx();
+      jest.spyOn(projectRepository, 'findMemberById').mockResolvedValue({
+        id: targetMemberId,
+        userId: targetUserId,
+        role: 'OWNER',
+      });
+      jest.spyOn(projectRepository, 'countOwners').mockResolvedValue(1);
+      const updateMemberRoleSpy = jest.spyOn(
+        projectRepository,
+        'updateMemberRole',
+      );
+      const roleChangedSpy = jest.spyOn(
+        socketService,
+        'emitProjectRoleChanged',
+      );
+
+      // Act & Assert
+      await expect(
+        projectService.updateProjectMemberRole(
+          { projectId, memberId: targetMemberId, role: 'EDITOR' },
+          operatorId,
+        ),
+      ).rejects.toMatchObject({
+        status: HttpStatus.CONFLICT,
+        code: ApiCode.ProjectLastOwnerConflict,
+      });
+      expect(updateMemberRoleSpy).not.toHaveBeenCalled();
+      expect(roleChangedSpy).not.toHaveBeenCalled();
+    });
+
+    it('非 OWNER 試圖修改角色時拋出 403 且不進 Transaction', async () => {
+      // Arrange
+      jest.spyOn(projectRepository, 'findMembership').mockResolvedValue({
+        ...ownerMembership,
+        role: 'EDITOR',
+      });
+      const transactionSpy = jest.spyOn(prismaService, '$transaction');
+
+      // Act & Assert
+      await expect(
+        projectService.updateProjectMemberRole(
+          { projectId, memberId: targetMemberId, role: 'VIEWER' },
+          operatorId,
+        ),
+      ).rejects.toBeInstanceOf(AppException);
+      expect(transactionSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  /** 移除專案成員 */
+  describe('removeProjectMember', () => {
+    const projectId = 'project-1';
+    const workspaceId = 'workspace-1';
+    const operatorId = 'owner-user';
+    const targetMemberId = 'member-target';
+    const targetUserId = 'user-target';
+    const txMock = {} as Prisma.TransactionClient;
+
+    const ownerMembership = {
+      id: 'member-owner',
+      role: 'OWNER' as const,
+      project: {
+        name: 'Flowboard',
+        archivedAt: null,
+        workspaceId,
+        workspace: { archivedAt: null },
+      },
+      user: { displayName: 'Owner' },
+    };
+
+    const setupOwnerAndTx = () => {
+      jest
+        .spyOn(projectRepository, 'findMembership')
+        .mockResolvedValue(ownerMembership);
+      jest.spyOn(workspacesService, 'findMembership').mockResolvedValue({
+        memberId: 'wm-owner',
+        memberName: 'Owner',
+        role: 'OWNER',
+        workspaceName: 'Workspace',
+        workspaceArchivedAt: null,
+      });
+      jest
+        .spyOn(prismaService, '$transaction')
+        .mockImplementation((cb: unknown) =>
+          (cb as (tx: Prisma.TransactionClient) => Promise<unknown>)(txMock),
+        );
+      jest
+        .spyOn(projectRepository, 'lockProjectRow')
+        .mockResolvedValue({ id: projectId, workspaceId });
+    };
+
+    it('移除成員成功時依序執行 evictUserFromProject → memberRemoved(removed) → memberChanged', async () => {
+      // Arrange
+      setupOwnerAndTx();
+      jest.spyOn(projectRepository, 'findMemberById').mockResolvedValue({
+        id: targetMemberId,
+        userId: targetUserId,
+        role: 'EDITOR',
+      });
+      const deleteMemberSpy = jest
+        .spyOn(projectRepository, 'deleteMember')
+        .mockResolvedValue(1);
+      const order: string[] = [];
+      jest
+        .spyOn(socketService, 'evictUserFromProject')
+        .mockImplementation(() => {
+          order.push('evict');
+          return Promise.resolve();
+        });
+      const memberRemovedSpy = jest
+        .spyOn(socketService, 'emitProjectMemberRemoved')
+        .mockImplementation(() => {
+          order.push('memberRemoved');
+        });
+      const memberChangedSpy = jest
+        .spyOn(socketService, 'emitProjectMemberChanged')
+        .mockImplementation(() => {
+          order.push('memberChanged');
+        });
+
+      // Act
+      await projectService.removeProjectMember(
+        { projectId, memberId: targetMemberId },
+        operatorId,
+      );
+
+      // Assert
+      expect(deleteMemberSpy).toHaveBeenCalledWith(
+        projectId,
+        targetMemberId,
+        txMock,
+      );
+      expect(order).toEqual(['evict', 'memberRemoved', 'memberChanged']);
+      expect(memberRemovedSpy).toHaveBeenCalledWith(targetUserId, {
+        projectId,
+        reason: 'removed',
+      });
+      expect(memberChangedSpy).toHaveBeenCalledWith(projectId, workspaceId);
+    });
+
+    it('嘗試移除自己時拋出 400 RequestError', async () => {
+      // Arrange
+      setupOwnerAndTx();
+      jest.spyOn(projectRepository, 'findMemberById').mockResolvedValue({
+        id: 'member-owner',
+        userId: operatorId,
+        role: 'OWNER',
+      });
+      const deleteMemberSpy = jest.spyOn(projectRepository, 'deleteMember');
+
+      // Act & Assert
+      await expect(
+        projectService.removeProjectMember(
+          { projectId, memberId: 'member-owner' },
+          operatorId,
+        ),
+      ).rejects.toMatchObject({
+        status: HttpStatus.BAD_REQUEST,
+        code: ApiCode.RequestError,
+      });
+      expect(deleteMemberSpy).not.toHaveBeenCalled();
+    });
+
+    it('移除另一位 OWNER 且剩餘 2 位 OWNER 時成功刪除', async () => {
+      // Arrange
+      setupOwnerAndTx();
+      jest.spyOn(projectRepository, 'findMemberById').mockResolvedValue({
+        id: targetMemberId,
+        userId: targetUserId,
+        role: 'OWNER',
+      });
+      const countOwnersSpy = jest
+        .spyOn(projectRepository, 'countOwners')
+        .mockResolvedValue(2);
+      const deleteMemberSpy = jest
+        .spyOn(projectRepository, 'deleteMember')
+        .mockResolvedValue(1);
+      const evictSpy = jest.spyOn(socketService, 'evictUserFromProject');
+
+      // Act
+      await projectService.removeProjectMember(
+        { projectId, memberId: targetMemberId },
+        operatorId,
+      );
+
+      // Assert
+      expect(countOwnersSpy).toHaveBeenCalledWith(projectId, txMock);
+      expect(deleteMemberSpy).toHaveBeenCalledTimes(1);
+      expect(evictSpy).toHaveBeenCalledWith(targetUserId, projectId);
+    });
+
+    it('移除最後一位 OWNER 時拋出 409 ProjectLastOwnerConflict', async () => {
+      // Arrange
+      setupOwnerAndTx();
+      jest.spyOn(projectRepository, 'findMemberById').mockResolvedValue({
+        id: targetMemberId,
+        userId: targetUserId,
+        role: 'OWNER',
+      });
+      jest.spyOn(projectRepository, 'countOwners').mockResolvedValue(1);
+      const deleteMemberSpy = jest.spyOn(projectRepository, 'deleteMember');
+      const evictSpy = jest.spyOn(socketService, 'evictUserFromProject');
+
+      // Act & Assert
+      await expect(
+        projectService.removeProjectMember(
+          { projectId, memberId: targetMemberId },
+          operatorId,
+        ),
+      ).rejects.toMatchObject({
+        status: HttpStatus.CONFLICT,
+        code: ApiCode.ProjectLastOwnerConflict,
+      });
+      expect(deleteMemberSpy).not.toHaveBeenCalled();
+      expect(evictSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  /** 自行離開專案 */
+  describe('leaveProject', () => {
+    const projectId = 'project-1';
+    const workspaceId = 'workspace-1';
+    const userId = 'user-1';
+    const txMock = {} as Prisma.TransactionClient;
+
+    const setupTx = () => {
+      jest
+        .spyOn(prismaService, '$transaction')
+        .mockImplementation((cb: unknown) =>
+          (cb as (tx: Prisma.TransactionClient) => Promise<unknown>)(txMock),
+        );
+      jest
+        .spyOn(projectRepository, 'lockProjectRow')
+        .mockResolvedValue({ id: projectId, workspaceId });
+    };
+
+    it('EDITOR 離開專案成功：evictUserFromProject + memberRemoved(left) + memberChanged', async () => {
+      // Arrange
+      setupTx();
+      jest.spyOn(projectRepository, 'findMembership').mockResolvedValue({
+        id: 'member-1',
+        role: 'EDITOR',
+        project: {
+          name: 'Flowboard',
+          archivedAt: null,
+          workspaceId,
+          workspace: { archivedAt: null },
+        },
+        user: { displayName: 'Editor' },
+      });
+      const countOwnersSpy = jest.spyOn(projectRepository, 'countOwners');
+      const deleteMemberSpy = jest
+        .spyOn(projectRepository, 'deleteMember')
+        .mockResolvedValue(1);
+      const evictSpy = jest.spyOn(socketService, 'evictUserFromProject');
+      const memberRemovedSpy = jest.spyOn(
+        socketService,
+        'emitProjectMemberRemoved',
+      );
+      const memberChangedSpy = jest.spyOn(
+        socketService,
+        'emitProjectMemberChanged',
+      );
+
+      // Act
+      await projectService.leaveProject({ projectId }, userId);
+
+      // Assert
+      expect(countOwnersSpy).not.toHaveBeenCalled();
+      expect(deleteMemberSpy).toHaveBeenCalledWith(
+        projectId,
+        'member-1',
+        txMock,
+      );
+      expect(evictSpy).toHaveBeenCalledWith(userId, projectId);
+      expect(memberRemovedSpy).toHaveBeenCalledWith(userId, {
+        projectId,
+        reason: 'left',
+      });
+      expect(memberChangedSpy).toHaveBeenCalledWith(projectId, workspaceId);
+    });
+
+    it('最後一位 OWNER 離開專案時拋出 409 ProjectLastOwnerConflict', async () => {
+      // Arrange
+      setupTx();
+      jest.spyOn(projectRepository, 'findMembership').mockResolvedValue({
+        id: 'member-owner',
+        role: 'OWNER',
+        project: {
+          name: 'Flowboard',
+          archivedAt: null,
+          workspaceId,
+          workspace: { archivedAt: null },
+        },
+        user: { displayName: 'Owner' },
+      });
+      jest.spyOn(projectRepository, 'countOwners').mockResolvedValue(1);
+      const deleteMemberSpy = jest.spyOn(projectRepository, 'deleteMember');
+      const evictSpy = jest.spyOn(socketService, 'evictUserFromProject');
+
+      // Act & Assert
+      await expect(
+        projectService.leaveProject({ projectId }, userId),
+      ).rejects.toMatchObject({
+        status: HttpStatus.CONFLICT,
+        code: ApiCode.ProjectLastOwnerConflict,
+      });
+      expect(deleteMemberSpy).not.toHaveBeenCalled();
+      expect(evictSpy).not.toHaveBeenCalled();
+    });
+
+    it('非成員或專案／工作區已封存時拋出 404 ResourceNotFound', async () => {
+      // Arrange
+      jest
+        .spyOn(prismaService, '$transaction')
+        .mockImplementation((cb: unknown) =>
+          (cb as (tx: Prisma.TransactionClient) => Promise<unknown>)(txMock),
+        );
+      jest.spyOn(projectRepository, 'lockProjectRow').mockResolvedValue(null);
+      const evictSpy = jest.spyOn(socketService, 'evictUserFromProject');
+
+      // Act & Assert
+      await expect(
+        projectService.leaveProject({ projectId }, userId),
+      ).rejects.toMatchObject({
+        status: HttpStatus.NOT_FOUND,
+        code: ApiCode.ResourceNotFound,
+      });
+      expect(evictSpy).not.toHaveBeenCalled();
     });
   });
 });

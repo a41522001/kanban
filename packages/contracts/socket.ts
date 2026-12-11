@@ -1,5 +1,6 @@
 import type { PublicNotification } from './notification.js';
 import type { AddCategoryResult, AddColumnResult, ArchiveCardResult, CardMutationResult, MoveColumnResult } from './board.js';
+import type { ProjectRole } from './project.js';
 
 /** WebSocket echo 事件的資料。 */
 export type EchoPayload = {
@@ -15,6 +16,22 @@ export type WorkspaceMemberChangedPayload = {
 };
 /** 加入或離開 Project room 時使用的資料。 */
 export type ProjectRoomPayload = {
+  projectId: string;
+};
+/** 專案成員被移出或自行離開的原因。 */
+export type ProjectMemberRemovedReason = 'removed' | 'left';
+/** 通知當事人已被移出或已離開專案的事件資料。 */
+export type ProjectMemberRemovedPayload = {
+  projectId: string;
+  reason: ProjectMemberRemovedReason;
+};
+/** 通知當事人專案角色已變更的事件資料。 */
+export type ProjectRoleChangedPayload = {
+  projectId: string;
+  role: ProjectRole;
+};
+/** 通知專案或工作區內其他成員重新載入專案成員清單的事件資料。 */
+export type ProjectMemberChangedPayload = {
   projectId: string;
 };
 
@@ -63,6 +80,9 @@ export interface ServerToClientEvents {
   'demo:echoed': (payload: EchoPayload & { serverTime: string }) => void;
   'notification:created': (notification: PublicNotification) => void;
   'workspace:memberChanged': (payload: WorkspaceMemberChangedPayload) => void;
+  'project:memberRemoved': (payload: ProjectMemberRemovedPayload) => void;
+  'project:roleChanged': (payload: ProjectRoleChangedPayload) => void;
+  'project:memberChanged': (payload: ProjectMemberChangedPayload) => void;
   'board:columnCreated': (payload: BoardEventPayloads['board:columnCreated']) => void;
   'board:cardCreated': (payload: BoardEventPayloads['board:cardCreated']) => void;
   'board:cardUpdated': (payload: BoardEventPayloads['board:cardUpdated']) => void;

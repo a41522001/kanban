@@ -18,9 +18,21 @@ const mockServerHandlers: {
   use?: Handler;
   connection?: Handler;
   disconnectUser?: Handler;
+  projectEvictUser?: Handler;
+  projectReleaseDragLock?: Handler;
 } = {};
 const mockDisconnectSockets = jest.fn();
 const mockIn = jest.fn(() => ({ disconnectSockets: mockDisconnectSockets }));
+const mockRoomEmit = jest.fn();
+const mockToRooms: string[][] = [];
+const createToChain = (rooms: string[]) => ({
+  to: (room: string) => createToChain([...rooms, room]),
+  emit: (event: string, payload: unknown) => {
+    mockToRooms.push(rooms);
+    mockRoomEmit(rooms, event, payload);
+  },
+});
+const mockTo = jest.fn((room: string) => createToChain([room]));
 const mockServerClose = jest.fn().mockResolvedValue(undefined);
 const mockServerSideEmitWithAck = jest.fn().mockResolvedValue([]);
 const mockCreateAdapter = jest.fn<string, unknown[]>(
@@ -35,8 +47,15 @@ const mockServerConstructor = jest.fn().mockImplementation(() => ({
     if (event === 'auth:disconnectUser') {
       mockServerHandlers.disconnectUser = handler;
     }
+    if (event === 'project:evictUser') {
+      mockServerHandlers.projectEvictUser = handler;
+    }
+    if (event === 'project:releaseDragLock') {
+      mockServerHandlers.projectReleaseDragLock = handler;
+    }
   },
   in: mockIn,
+  to: mockTo,
   close: mockServerClose,
   serverSideEmitWithAck: mockServerSideEmitWithAck,
 }));
@@ -197,6 +216,9 @@ describe('SocketService', () => {
 
     mockServerConstructor.mockClear();
     mockCreateAdapter.mockClear();
+    mockTo.mockClear();
+    mockRoomEmit.mockClear();
+    mockToRooms.length = 0;
     mockServerClose.mockReset().mockResolvedValue(undefined);
     mockServerSideEmitWithAck.mockReset().mockResolvedValue([]);
     pubClient = {
@@ -935,6 +957,183 @@ describe('SocketService', () => {
       expect(socket.disconnect).toHaveBeenCalledWith(true);
       expect(handshakingSocket.conn.close).toHaveBeenCalledTimes(1);
       expect(ack).toHaveBeenCalledWith(true);
+    });
+  });
+
+  describe('專案成員跨實例驅逐、拖曳鎖釋放與事件推播', () => {
+    it('evictUserFromProject 應清本機 targetProjectId、釋放拖曳鎖、離開 room 並跨實例廣播', async () => {
+      // Arrange: 加入 P1 並開始拖曳卡片 C1
+      socket.handlers['project:into']({ projectId: 'P1' });
+      await finishProjectCheck('P1');
+      const dragAck = jest.fn();
+      socket.handlers['card:dragStart'](
+        { projectId: 'P1', cardId: 'C1' },
+        dragAck,
+      );
+      await finishProjectCheck('P1');
+      expect(dragAck).toHaveBeenCalledWith({ status: 'acquired' });
+      expect(projectRooms(socket)).toEqual(['project:P1']);
+
+      // Act
+      await service.evictUserFromProject('user-1', 'P1');
+
+      // Assert
+      expect(socket.data.targetProjectId).toBeNull();
+      expect(socket.data.draggingCard).toBeNull();
+      expect(releaseLock).toHaveBeenCalledWith(
+        'lock:cardDrag:P1:C1',
+        'socket-1',
+      );
+      expect(socket.broadcasts).toContainEqual({
+        room: 'project:P1',
+        event: 'board:cardDragEnded',
+        payload: { projectId: 'P1', cardId: 'C1' },
+      });
+      expect(projectRooms(socket)).toEqual([]);
+      expect(mockServerSideEmitWithAck).toHaveBeenCalledWith(
+        'project:evictUser',
+        { userId: 'user-1', projectId: 'P1' },
+      );
+    });
+
+    it('evictUserFromProject 應擋住仍在驗證中的 in-flight project:into', async () => {
+      // Arrange
+      socket.handlers['project:into']({ projectId: 'P1' });
+      await service.evictUserFromProject('user-1', 'P1');
+
+      // Act: 原本的 DB 查詢現在才完成
+      await finishProjectCheck('P1');
+
+      // Assert
+      expect(projectRooms(socket)).toEqual([]);
+    });
+
+    it('evictUserFromProject 跨實例廣播逾時時應記 warn 且不拋錯', async () => {
+      // Arrange
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      mockServerSideEmitWithAck.mockRejectedValue(new Error('timeout'));
+
+      // Act & Assert
+      await expect(
+        service.evictUserFromProject('user-1', 'P1'),
+      ).resolves.toBeUndefined();
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'socket.project_evict_user.broadcast_failed',
+          userId: 'user-1',
+          projectId: 'P1',
+        }),
+        '跨實例移出專案成員廣播失敗或逾時',
+      );
+    });
+
+    it('releaseUserProjectDragLock 只釋放指定專案拖曳鎖，保留在 room 內並跨實例廣播', async () => {
+      // Arrange
+      socket.handlers['project:into']({ projectId: 'P1' });
+      await finishProjectCheck('P1');
+      const dragAck = jest.fn();
+      socket.handlers['card:dragStart'](
+        { projectId: 'P1', cardId: 'C1' },
+        dragAck,
+      );
+      await finishProjectCheck('P1');
+
+      // Act
+      await service.releaseUserProjectDragLock('user-1', 'P1');
+
+      // Assert
+      expect(socket.data.draggingCard).toBeNull();
+      expect(socket.data.targetProjectId).toBe('P1');
+      expect(projectRooms(socket)).toEqual(['project:P1']);
+      expect(releaseLock).toHaveBeenCalledWith(
+        'lock:cardDrag:P1:C1',
+        'socket-1',
+      );
+      expect(mockServerSideEmitWithAck).toHaveBeenCalledWith(
+        'project:releaseDragLock',
+        { userId: 'user-1', projectId: 'P1' },
+      );
+    });
+
+    it('收到其他實例的 project:evictUser 時即使釋放鎖失敗仍移出 room 並回 ack(true)', async () => {
+      // Arrange
+      socket.handlers['project:into']({ projectId: 'P1' });
+      await finishProjectCheck('P1');
+      const dragAck = jest.fn();
+      socket.handlers['card:dragStart'](
+        { projectId: 'P1', cardId: 'C1' },
+        dragAck,
+      );
+      await finishProjectCheck('P1');
+      releaseLock.mockRejectedValue(new Error('redis down'));
+      const ack = jest.fn();
+
+      // Act
+      mockServerHandlers.projectEvictUser!(
+        { userId: 'user-1', projectId: 'P1' },
+        ack,
+      );
+      await flushPromises();
+
+      // Assert
+      expect(projectRooms(socket)).toEqual([]);
+      expect(ack).toHaveBeenCalledWith(true);
+    });
+
+    it('收到其他實例的 project:releaseDragLock 時應釋放鎖並回 ack(true)', async () => {
+      // Arrange
+      socket.handlers['project:into']({ projectId: 'P1' });
+      await finishProjectCheck('P1');
+      const dragAck = jest.fn();
+      socket.handlers['card:dragStart'](
+        { projectId: 'P1', cardId: 'C1' },
+        dragAck,
+      );
+      await finishProjectCheck('P1');
+      const ack = jest.fn();
+
+      // Act
+      mockServerHandlers.projectReleaseDragLock!(
+        { userId: 'user-1', projectId: 'P1' },
+        ack,
+      );
+      await flushPromises();
+
+      // Assert
+      expect(socket.data.draggingCard).toBeNull();
+      expect(projectRooms(socket)).toEqual(['project:P1']);
+      expect(ack).toHaveBeenCalledWith(true);
+    });
+
+    it('三個專案成員事件應推播至正確的 room', () => {
+      service.emitProjectMemberRemoved('user-1', {
+        projectId: 'P1',
+        reason: 'removed',
+      });
+      service.emitProjectRoleChanged('user-1', {
+        projectId: 'P1',
+        role: 'VIEWER',
+      });
+      service.emitProjectMemberChanged('P1', 'W1');
+
+      expect(mockRoomEmit).toHaveBeenNthCalledWith(
+        1,
+        ['user:user-1'],
+        'project:memberRemoved',
+        { projectId: 'P1', reason: 'removed' },
+      );
+      expect(mockRoomEmit).toHaveBeenNthCalledWith(
+        2,
+        ['user:user-1'],
+        'project:roleChanged',
+        { projectId: 'P1', role: 'VIEWER' },
+      );
+      expect(mockRoomEmit).toHaveBeenNthCalledWith(
+        3,
+        ['project:P1', 'workspace:W1'],
+        'project:memberChanged',
+        { projectId: 'P1' },
+      );
     });
   });
 });

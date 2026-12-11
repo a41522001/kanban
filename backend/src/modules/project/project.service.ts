@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { ProjectRepository } from './project.repository';
 import { CreateProjectDto } from './dto/createProject.dto';
 import { WorkspacesService } from '@/modules/workspaces/workspaces.service';
@@ -15,8 +15,12 @@ import type {
   ProjectListItemDto,
   ProjectMemberAddedNotificationDetail,
   ProjectMemberDto,
+  UpdateProjectMemberRoleResult,
 } from '@kanban/contracts/project';
 import { DateTime } from 'luxon';
+import { UpdateProjectMemberRoleDto } from './dto/updateProjectMemberRole.dto';
+import { RemoveProjectMemberDto } from './dto/removeProjectMember.dto';
+import { LeaveProjectDto } from './dto/leaveProject.dto';
 @Injectable()
 export class ProjectService {
   constructor(
@@ -65,6 +69,7 @@ export class ProjectService {
         createdAt,
         updatedAt,
         pinnedAt,
+        role,
       } = item;
       return {
         name,
@@ -75,6 +80,7 @@ export class ProjectService {
         createdAt: createdAt.toISOString(),
         updatedAt: updatedAt.toISOString(),
         pinnedAt: pinnedAt?.toISOString() ?? null,
+        currentUserRole: role,
       };
     });
   }
@@ -83,10 +89,12 @@ export class ProjectService {
   async findMembership(
     userId: string,
     projectId: string,
+    tx?: Prisma.TransactionClient,
   ): Promise<null | FindMembershipResponse> {
     const result = await this.projectRepository.findMembership(
       userId,
       projectId,
+      tx,
     );
     if (result === null) {
       return null;
@@ -108,36 +116,7 @@ export class ProjectService {
     userId: string,
     projectId: string,
   ): Promise<MemberCandidate[]> {
-    const projectMembership = await this.findMembership(userId, projectId);
-
-    if (
-      !projectMembership ||
-      projectMembership.role !== 'OWNER' ||
-      projectMembership.projectArchivedAt !== null ||
-      projectMembership.workspaceArchivedAt !== null
-    ) {
-      throw new AppException({
-        status: HttpStatus.FORBIDDEN,
-        message: '你沒有管理此專案成員的權限',
-        code: ApiCode.RequestError,
-      });
-    }
-
-    const workspaceMembership = await this.workspaceService.findMembership(
-      userId,
-      projectMembership.workspaceId,
-    );
-
-    if (
-      !workspaceMembership ||
-      workspaceMembership.workspaceArchivedAt !== null
-    ) {
-      throw new AppException({
-        status: HttpStatus.FORBIDDEN,
-        message: '你已不是此工作區的有效成員',
-        code: ApiCode.RequestError,
-      });
-    }
+    await this.assertProjectOwnerInActiveWorkspace(userId, projectId);
 
     const candidates =
       await this.projectRepository.getMemberCandidates(projectId);
@@ -236,6 +215,7 @@ export class ProjectService {
       workspaceInviteeMember.userId,
       this.notificationService.toPublicNotification(newNotification),
     );
+    this.socketService.emitProjectMemberChanged(projectId, inviter.workspaceId);
   }
 
   /** 創建專案 */
@@ -283,19 +263,28 @@ export class ProjectService {
   ): Promise<ProjectMemberDto[]> {
     const membership = await this.findMembership(userId, projectId);
 
-    if (!membership || membership.projectArchivedAt) {
-      throw new NotFoundException('找不到專案或你沒有存取權限');
+    if (
+      !membership ||
+      membership.projectArchivedAt ||
+      membership.workspaceArchivedAt !== null
+    ) {
+      throw new AppException({
+        status: HttpStatus.NOT_FOUND,
+        code: ApiCode.ResourceNotFound,
+        message: '找不到專案或你沒有存取權限',
+      });
     }
 
     const result =
       await this.projectRepository.getSingleProjectMember(projectId);
-    return result.map(({ id, role, user }) => {
+    return result.map(({ id, role, user, userId: memberUserId }) => {
       const { displayName, avatar } = user;
       return {
         memberId: id,
         role: role,
         displayName: displayName,
         avatarUrl: avatar ? (avatar.smallUrl ?? avatar.mediumUrl) : null,
+        isCurrentUser: memberUserId === userId,
       };
     });
   }
@@ -383,5 +372,315 @@ export class ProjectService {
         code: ApiCode.RequestError,
       });
     }
+  }
+
+  async updateProjectMemberRole(
+    dto: UpdateProjectMemberRoleDto,
+    operatorId: string,
+  ): Promise<UpdateProjectMemberRoleResult> {
+    await this.assertProjectOwnerInActiveWorkspace(operatorId, dto.projectId);
+
+    const result = await this.prismaService.$transaction(async (tx) => {
+      const lockProjectResult = await this.projectRepository.lockProjectRow(
+        dto.projectId,
+        tx,
+      );
+      if (lockProjectResult === null) {
+        throw new AppException({
+          status: HttpStatus.FORBIDDEN,
+          message: '你沒有管理此專案成員的權限',
+          code: ApiCode.RequestError,
+        });
+      }
+      const membershipResult = await this.findMembership(
+        operatorId,
+        dto.projectId,
+        tx,
+      );
+      if (membershipResult === null || membershipResult.role !== 'OWNER') {
+        throw new AppException({
+          status: HttpStatus.FORBIDDEN,
+          message: '你沒有管理此專案成員的權限',
+          code: ApiCode.RequestError,
+        });
+      }
+      const target = await this.projectRepository.findMemberById(
+        dto.projectId,
+        dto.memberId,
+        tx,
+      );
+      if (target === null) {
+        throw new AppException({
+          status: HttpStatus.NOT_FOUND,
+          message: '找不到此專案成員',
+          code: ApiCode.ResourceNotFound,
+        });
+      }
+      if (target.userId === operatorId) {
+        throw new AppException({
+          status: HttpStatus.BAD_REQUEST,
+          message: '不可修改自己的專案角色',
+          code: ApiCode.RequestError,
+        });
+      }
+      if (target.role === dto.role) {
+        return {
+          changed: false,
+          targetUserId: target.userId,
+          workspaceId: lockProjectResult.workspaceId,
+        };
+      }
+      if (target.role === 'OWNER' && dto.role !== 'OWNER') {
+        const ownerCount = await this.projectRepository.countOwners(
+          dto.projectId,
+          tx,
+        );
+        if (ownerCount <= 1) {
+          throw new AppException({
+            status: HttpStatus.CONFLICT,
+            message: '專案至少須保留一位 OWNER，無法降級最後一位 OWNER',
+            code: ApiCode.ProjectLastOwnerConflict,
+          });
+        }
+      }
+      const updateCount = await this.projectRepository.updateMemberRole(
+        dto.projectId,
+        dto.memberId,
+        dto.role,
+        tx,
+      );
+      if (updateCount === 0) {
+        throw new AppException({
+          status: HttpStatus.NOT_FOUND,
+          message: '找不到此專案成員',
+          code: ApiCode.ResourceNotFound,
+        });
+      }
+      return {
+        changed: true,
+        targetUserId: target.userId,
+        workspaceId: lockProjectResult.workspaceId,
+      };
+    });
+
+    if (result.changed) {
+      if (dto.role === 'VIEWER') {
+        await this.socketService.releaseUserProjectDragLock(
+          result.targetUserId,
+          dto.projectId,
+        );
+      }
+      this.socketService.emitProjectRoleChanged(result.targetUserId, {
+        projectId: dto.projectId,
+        role: dto.role,
+      });
+      this.socketService.emitProjectMemberChanged(
+        dto.projectId,
+        result.workspaceId,
+      );
+    }
+
+    return {
+      memberId: dto.memberId,
+      role: dto.role,
+    };
+  }
+
+  /** 移除專案成員（僅專案 OWNER 可移除其他成員，且操作後須至少保留一位 OWNER）。 */
+  async removeProjectMember(
+    dto: RemoveProjectMemberDto,
+    operatorId: string,
+  ): Promise<void> {
+    await this.assertProjectOwnerInActiveWorkspace(operatorId, dto.projectId);
+
+    const result = await this.prismaService.$transaction(async (tx) => {
+      const lockProjectResult = await this.projectRepository.lockProjectRow(
+        dto.projectId,
+        tx,
+      );
+      if (lockProjectResult === null) {
+        throw new AppException({
+          status: HttpStatus.FORBIDDEN,
+          message: '你沒有管理此專案成員的權限',
+          code: ApiCode.RequestError,
+        });
+      }
+      const membershipResult = await this.findMembership(
+        operatorId,
+        dto.projectId,
+        tx,
+      );
+      if (membershipResult === null || membershipResult.role !== 'OWNER') {
+        throw new AppException({
+          status: HttpStatus.FORBIDDEN,
+          message: '你沒有管理此專案成員的權限',
+          code: ApiCode.RequestError,
+        });
+      }
+      const target = await this.projectRepository.findMemberById(
+        dto.projectId,
+        dto.memberId,
+        tx,
+      );
+      if (target === null) {
+        throw new AppException({
+          status: HttpStatus.NOT_FOUND,
+          message: '找不到此專案成員',
+          code: ApiCode.ResourceNotFound,
+        });
+      }
+      if (target.userId === operatorId) {
+        throw new AppException({
+          status: HttpStatus.BAD_REQUEST,
+          message: '不可透過移除成員移除自己，請改用離開專案',
+          code: ApiCode.RequestError,
+        });
+      }
+      if (target.role === 'OWNER') {
+        const ownerCount = await this.projectRepository.countOwners(
+          dto.projectId,
+          tx,
+        );
+        if (ownerCount <= 1) {
+          throw new AppException({
+            status: HttpStatus.CONFLICT,
+            message: '專案至少須保留一位 OWNER，無法移除最後一位 OWNER',
+            code: ApiCode.ProjectLastOwnerConflict,
+          });
+        }
+      }
+      const deleteCount = await this.projectRepository.deleteMember(
+        dto.projectId,
+        dto.memberId,
+        tx,
+      );
+      if (deleteCount === 0) {
+        throw new AppException({
+          status: HttpStatus.NOT_FOUND,
+          message: '找不到此專案成員',
+          code: ApiCode.ResourceNotFound,
+        });
+      }
+      return {
+        targetUserId: target.userId,
+        workspaceId: lockProjectResult.workspaceId,
+      };
+    });
+
+    await this.socketService.evictUserFromProject(
+      result.targetUserId,
+      dto.projectId,
+    );
+    this.socketService.emitProjectMemberRemoved(result.targetUserId, {
+      projectId: dto.projectId,
+      reason: 'removed',
+    });
+    this.socketService.emitProjectMemberChanged(
+      dto.projectId,
+      result.workspaceId,
+    );
+  }
+
+  /** 自行離開專案（非最後一位 OWNER 皆可離開）。 */
+  async leaveProject(dto: LeaveProjectDto, userId: string): Promise<void> {
+    const result = await this.prismaService.$transaction(async (tx) => {
+      const lockProjectResult = await this.projectRepository.lockProjectRow(
+        dto.projectId,
+        tx,
+      );
+      if (lockProjectResult === null) {
+        throw new AppException({
+          status: HttpStatus.NOT_FOUND,
+          message: '找不到此專案或你沒有存取權限',
+          code: ApiCode.ResourceNotFound,
+        });
+      }
+      const self = await this.findMembership(userId, dto.projectId, tx);
+      if (self === null) {
+        throw new AppException({
+          status: HttpStatus.NOT_FOUND,
+          message: '找不到此專案或你沒有存取權限',
+          code: ApiCode.ResourceNotFound,
+        });
+      }
+      if (self.role === 'OWNER') {
+        const ownerCount = await this.projectRepository.countOwners(
+          dto.projectId,
+          tx,
+        );
+        if (ownerCount <= 1) {
+          throw new AppException({
+            status: HttpStatus.CONFLICT,
+            message:
+              '你是此專案唯一的 OWNER，請先指派其他成員為 OWNER 後再離開',
+            code: ApiCode.ProjectLastOwnerConflict,
+          });
+        }
+      }
+      const deleteCount = await this.projectRepository.deleteMember(
+        dto.projectId,
+        self.memberId,
+        tx,
+      );
+      if (deleteCount === 0) {
+        throw new AppException({
+          status: HttpStatus.NOT_FOUND,
+          message: '找不到此專案或你沒有存取權限',
+          code: ApiCode.ResourceNotFound,
+        });
+      }
+      return {
+        workspaceId: lockProjectResult.workspaceId,
+      };
+    });
+
+    await this.socketService.evictUserFromProject(userId, dto.projectId);
+    this.socketService.emitProjectMemberRemoved(userId, {
+      projectId: dto.projectId,
+      reason: 'left',
+    });
+    this.socketService.emitProjectMemberChanged(
+      dto.projectId,
+      result.workspaceId,
+    );
+  }
+
+  /** 驗證操作者為未封存專案的 OWNER，且仍為未封存工作區的有效成員。 */
+  private async assertProjectOwnerInActiveWorkspace(
+    operatorId: string,
+    projectId: string,
+  ): Promise<FindMembershipResponse> {
+    const projectMembership = await this.findMembership(operatorId, projectId);
+
+    if (
+      !projectMembership ||
+      projectMembership.role !== 'OWNER' ||
+      projectMembership.projectArchivedAt !== null ||
+      projectMembership.workspaceArchivedAt !== null
+    ) {
+      throw new AppException({
+        status: HttpStatus.FORBIDDEN,
+        message: '你沒有管理此專案成員的權限',
+        code: ApiCode.RequestError,
+      });
+    }
+
+    const workspaceMembership = await this.workspaceService.findMembership(
+      operatorId,
+      projectMembership.workspaceId,
+    );
+
+    if (
+      !workspaceMembership ||
+      workspaceMembership.workspaceArchivedAt !== null
+    ) {
+      throw new AppException({
+        status: HttpStatus.FORBIDDEN,
+        message: '你已不是此工作區的有效成員',
+        code: ApiCode.RequestError,
+      });
+    }
+
+    return projectMembership;
   }
 }

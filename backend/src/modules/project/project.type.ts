@@ -17,4 +17,5 @@ export interface FindMembershipResponse {
 }
 export type ProjectListItemRecord = Project & {
   pinnedAt: Date | null;
+  role: ProjectRole;
 };

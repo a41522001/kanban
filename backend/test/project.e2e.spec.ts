@@ -5,13 +5,15 @@ import request from 'supertest';
 import TestAgent from 'supertest/lib/agent';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
-import type { ApiResponse } from '@kanban/contracts/api';
+import { ApiCode, type ApiResponse } from '@kanban/contracts/api';
 import type { WorkspaceDto } from '@kanban/contracts/workspaces';
 import type { FindByRecipientResponse } from '@kanban/contracts/notification';
 import type {
   MemberCandidate,
   ProjectListItemDto,
   ProjectMemberAddedNotificationDetail,
+  ProjectMemberDto,
+  UpdateProjectMemberRoleResult,
 } from '@kanban/contracts/project';
 
 describe('Project (e2e)', () => {
@@ -237,6 +239,221 @@ describe('Project (e2e)', () => {
         role: 'EDITOR',
       })
       .expect(409);
+  });
+
+  describe('專案成員查詢、修改角色、移除與離開', () => {
+    const getMembers = async (agent: TestAgent) => {
+      const res = await agent.get(`/project/${projectId}/members`).expect(200);
+      return (res.body as ApiResponse<ProjectMemberDto[]>).data!;
+    };
+
+    it('GET /project/:workspaceId 應帶 currentUserRole；GET /project/:projectId/members 應帶 isCurrentUser 並拒絕非成員', async () => {
+      // Arrange & Act
+      const ownerProjectsRes = await ownerAgent
+        .get(`/project/${workspaceId}`)
+        .expect(200);
+      const member1ProjectsRes = await member1Agent
+        .get(`/project/${workspaceId}`)
+        .expect(200);
+      const ownerMembers = await getMembers(ownerAgent);
+      const nonMemberRes = await member3Agent
+        .get(`/project/${projectId}/members`)
+        .expect(404);
+
+      // Assert
+      const ownerProjects = (
+        ownerProjectsRes.body as ApiResponse<ProjectListItemDto[]>
+      ).data!;
+      const member1Projects = (
+        member1ProjectsRes.body as ApiResponse<ProjectListItemDto[]>
+      ).data!;
+      expect(ownerProjects[0].currentUserRole).toBe('OWNER');
+      expect(member1Projects[0].currentUserRole).toBe('EDITOR');
+      expect(
+        ownerMembers.find((m) => m.displayName === workspaceOwner.name),
+      ).toMatchObject({ role: 'OWNER', isCurrentUser: true });
+      expect(
+        ownerMembers.find((m) => m.displayName === workspaceMember1.name),
+      ).toMatchObject({ role: 'EDITOR', isCurrentUser: false });
+      expect((nonMemberRes.body as ApiResponse<null>).code).toBe(
+        ApiCode.ResourceNotFound,
+      );
+    });
+
+    it('最後一位 OWNER 嘗試離開專案應回 409 ProjectLastOwnerConflict (8001)', async () => {
+      // Act
+      const res = await ownerAgent
+        .post('/project/leave')
+        .send({ projectId })
+        .expect(409);
+
+      // Assert
+      expect((res.body as ApiResponse<null>).code).toBe(
+        ApiCode.ProjectLastOwnerConflict,
+      );
+    });
+
+    it('OWNER 可將成員1升級為 OWNER 再降級為 VIEWER；不可改自己角色；非 OWNER 不可改角色', async () => {
+      // Arrange
+      const members = await getMembers(ownerAgent);
+      const ownerMember = members.find(
+        (m) => m.displayName === workspaceOwner.name,
+      )!;
+      const member1 = members.find(
+        (m) => m.displayName === workspaceMember1.name,
+      )!;
+
+      // Act & Assert: 不可修改自己角色
+      const selfRes = await ownerAgent
+        .patch('/project/updateMemberRole')
+        .send({ projectId, memberId: ownerMember.memberId, role: 'EDITOR' })
+        .expect(400);
+      expect((selfRes.body as ApiResponse<null>).code).toBe(
+        ApiCode.RequestError,
+      );
+
+      // Act & Assert: 非 OWNER 不可改角色
+      await member1Agent
+        .patch('/project/updateMemberRole')
+        .send({ projectId, memberId: ownerMember.memberId, role: 'VIEWER' })
+        .expect(403);
+
+      // Act & Assert: OWNER 升級 member1 → OWNER
+      const promoteRes = await ownerAgent
+        .patch('/project/updateMemberRole')
+        .send({ projectId, memberId: member1.memberId, role: 'OWNER' })
+        .expect(200);
+      expect(
+        (promoteRes.body as ApiResponse<UpdateProjectMemberRoleResult>).data,
+      ).toEqual({ memberId: member1.memberId, role: 'OWNER' });
+
+      // Act & Assert: 同角色冪等回 200
+      await ownerAgent
+        .patch('/project/updateMemberRole')
+        .send({ projectId, memberId: member1.memberId, role: 'OWNER' })
+        .expect(200);
+
+      // Act & Assert: 降級回 VIEWER
+      const demoteRes = await ownerAgent
+        .patch('/project/updateMemberRole')
+        .send({ projectId, memberId: member1.memberId, role: 'VIEWER' })
+        .expect(200);
+      expect(
+        (demoteRes.body as ApiResponse<UpdateProjectMemberRoleResult>).data,
+      ).toEqual({ memberId: member1.memberId, role: 'VIEWER' });
+
+      const updatedMembers = await getMembers(ownerAgent);
+      expect(
+        updatedMembers.find((m) => m.memberId === member1.memberId)?.role,
+      ).toBe('VIEWER');
+    });
+
+    it('兩位 OWNER 同時互相移除對方時，行鎖保證至少保留一位 OWNER（1 個 200、1 個 403/409）', async () => {
+      // Arrange: 建一個獨立專案並把 member2 加為第二位 OWNER
+      const createRes = await ownerAgent
+        .post('/project/')
+        .send({ name: 'Concurrent Owner Project', workspaceId })
+        .expect(201);
+      expect(createRes.status).toBe(201);
+      const listRes = await ownerAgent
+        .get(`/project/${workspaceId}`)
+        .expect(200);
+      const concurrentProject = (
+        listRes.body as ApiResponse<ProjectListItemDto[]>
+      ).data!.find((p) => p.name === 'Concurrent Owner Project')!;
+      const member2Candidate = memberCandidate.find(
+        (c) => c.displayName === workspaceMember2.name,
+      )!;
+      await ownerAgent
+        .post('/project/addMember/')
+        .send({
+          projectId: concurrentProject.id,
+          workspaceMemberId: member2Candidate.workspaceMemberId,
+          role: 'EDITOR',
+        })
+        .expect(201);
+      const initialMembers = (
+        await ownerAgent
+          .get(`/project/${concurrentProject.id}/members`)
+          .expect(200)
+      ).body as ApiResponse<ProjectMemberDto[]>;
+      const ownerRow = initialMembers.data!.find(
+        (m) => m.displayName === workspaceOwner.name,
+      )!;
+      const member2Row = initialMembers.data!.find(
+        (m) => m.displayName === workspaceMember2.name,
+      )!;
+      await ownerAgent
+        .patch('/project/updateMemberRole')
+        .send({
+          projectId: concurrentProject.id,
+          memberId: member2Row.memberId,
+          role: 'OWNER',
+        })
+        .expect(200);
+
+      // Act: 兩位 OWNER 同時互相移除對方
+      const [resA, resB] = await Promise.all([
+        ownerAgent.post('/project/removeMember').send({
+          projectId: concurrentProject.id,
+          memberId: member2Row.memberId,
+        }),
+        member2Agent.post('/project/removeMember').send({
+          projectId: concurrentProject.id,
+          memberId: ownerRow.memberId,
+        }),
+      ]);
+
+      // Assert: 恰好一位成功（200），另一位被鎖內重驗擋下（403 或 409）
+      const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+      expect(statuses[0]).toBe(200);
+      expect([403, 409]).toContain(statuses[1]);
+    });
+
+    it('OWNER 移除自己回 400；移除他人成功後對方無法再讀取成員；EDITOR 可自行離開專案', async () => {
+      // Arrange: 加入 member2 為 EDITOR
+      const member2Candidate = memberCandidate.find(
+        (c) => c.displayName === workspaceMember2.name,
+      )!;
+      await ownerAgent
+        .post('/project/addMember/')
+        .send({
+          projectId,
+          workspaceMemberId: member2Candidate.workspaceMemberId,
+          role: 'EDITOR',
+        })
+        .expect(201);
+      const members = await getMembers(ownerAgent);
+      const ownerRow = members.find(
+        (m) => m.displayName === workspaceOwner.name,
+      )!;
+      const member1Row = members.find(
+        (m) => m.displayName === workspaceMember1.name,
+      )!;
+
+      // Act & Assert: 禁止在 removeMember 移除自己
+      await ownerAgent
+        .post('/project/removeMember')
+        .send({ projectId, memberId: ownerRow.memberId })
+        .expect(400);
+
+      // Act & Assert: OWNER 移除 member1 成功，且 member1 無法再查成員
+      await ownerAgent
+        .post('/project/removeMember')
+        .send({ projectId, memberId: member1Row.memberId })
+        .expect(200);
+      await member1Agent.get(`/project/${projectId}/members`).expect(404);
+
+      // Act & Assert: member2 自行離開專案成功，再次離開回 404 ResourceNotFound
+      await member2Agent.post('/project/leave').send({ projectId }).expect(200);
+      const leaveAgain = await member2Agent
+        .post('/project/leave')
+        .send({ projectId })
+        .expect(404);
+      expect((leaveAgain.body as ApiResponse<null>).code).toBe(
+        ApiCode.ResourceNotFound,
+      );
+    });
   });
 
   afterAll(async () => {

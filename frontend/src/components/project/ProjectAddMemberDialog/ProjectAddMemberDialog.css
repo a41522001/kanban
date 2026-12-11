@@ -33,6 +33,69 @@
 .project-add-member-dialog__context-copy span {
   @apply text-xs text-content-secondary;
 }
+.project-add-member-dialog__tabs {
+  @apply mt-4 grid grid-cols-2 gap-1 rounded-control bg-surface-subtle p-1;
+}
+.project-add-member-dialog__tab {
+  @apply min-h-9 cursor-pointer rounded-[0.4375rem] px-3 py-1.5 text-sm font-semibold text-content-secondary transition-colors hover:text-content-primary focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-action-primary/20 disabled:cursor-not-allowed disabled:opacity-50;
+}
+.project-add-member-dialog__tab--active {
+  @apply bg-surface font-bold text-content-primary shadow-xs;
+}
+.project-add-member-dialog__section-bar {
+  @apply flex items-center justify-between gap-2;
+}
+.project-add-member-dialog__section-hint {
+  @apply text-xs text-content-secondary;
+}
+.project-add-member-dialog__member-list {
+  @apply mt-2.5 grid max-h-[20rem] gap-2 overflow-y-auto pr-1;
+}
+.project-add-member-dialog__member-row {
+  @apply flex flex-wrap items-center gap-3 rounded-control border border-border bg-surface px-3 py-2.5 sm:flex-nowrap;
+}
+.project-add-member-dialog__member-row--self {
+  @apply bg-surface-subtle;
+}
+.project-add-member-dialog__member-copy {
+  @apply flex min-w-0 flex-1 flex-col;
+}
+.project-add-member-dialog__member-name-line {
+  @apply flex items-center gap-1.5;
+}
+.project-add-member-dialog__member-copy strong {
+  @apply truncate text-sm text-content-primary;
+}
+.project-add-member-dialog__member-copy small {
+  @apply truncate text-xs text-content-secondary;
+}
+.project-add-member-dialog__self-badge {
+  @apply shrink-0 rounded-full bg-board-page px-2 py-0.5 text-[0.6875rem] font-bold text-content-secondary;
+}
+.project-add-member-dialog__member-controls {
+  @apply flex w-full shrink-0 items-center justify-end gap-2 sm:w-auto;
+}
+.project-add-member-dialog__role-pill {
+  @apply rounded-full bg-board-page px-2.5 py-1 text-xs font-bold text-content-secondary;
+}
+.project-add-member-dialog__role-pill[data-role='OWNER'] {
+  @apply bg-action-primary-soft text-action-primary;
+}
+.project-add-member-dialog__role-pill[data-role='EDITOR'] {
+  @apply bg-flow-active/30 text-content-primary;
+}
+.project-add-member-dialog__self-note {
+  @apply text-xs text-content-secondary;
+}
+.project-add-member-dialog__role-select {
+  @apply h-9 cursor-pointer rounded-control border border-border bg-surface px-2.5 text-xs font-bold text-content-primary focus-visible:border-action-primary focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-action-primary/20 disabled:cursor-not-allowed disabled:opacity-50;
+}
+.project-add-member-dialog__remove-button {
+  @apply inline-flex h-9 cursor-pointer items-center gap-1 rounded-control border border-feedback-danger/30 bg-feedback-danger-soft px-2.5 text-xs font-bold text-feedback-danger transition-colors hover:bg-feedback-danger/10 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-feedback-danger/20 disabled:cursor-not-allowed disabled:opacity-50;
+}
+.project-add-member-dialog__rule-hint {
+  @apply mt-4 rounded-control border border-border bg-surface-subtle px-3 py-2 text-xs leading-5 text-content-secondary;
+}
 .project-add-member-dialog__search-section {
   @apply mt-5 grid gap-1.5;
 }

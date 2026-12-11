@@ -78,6 +78,7 @@
             input-id="name"
             :label="t('auth.fields.name.label')"
             required
+            reserve-error-space
             :error="fieldErrors.displayName"
           >
             <Input
@@ -100,6 +101,7 @@
             input-id="email"
             :label="t('auth.fields.email.label')"
             required
+            reserve-error-space
             :error="fieldErrors.email"
           >
             <Input
@@ -122,6 +124,7 @@
             input-id="password"
             :label="t('auth.fields.password.label')"
             required
+            reserve-error-space
             :error="fieldErrors.password"
           >
             <Input
@@ -145,6 +148,7 @@
             input-id="confirmPassword"
             :label="t('auth.fields.confirmPassword.label')"
             required
+            reserve-error-space
             :error="fieldErrors.confirmPassword"
           >
             <Input
@@ -180,14 +184,16 @@
                 t('auth.signup.agreeToPolicy')
               }}</label>
             </div>
-            <p
-              v-if="fieldErrors.checkPolicy"
-              id="policy-error"
-              class="signup__policy-error"
-              role="alert"
-            >
-              {{ fieldErrors.checkPolicy[0] }}
-            </p>
+            <div class="signup__policy-message" data-slot="field-message">
+              <p
+                v-if="fieldErrors.checkPolicy"
+                id="policy-error"
+                class="signup__policy-error"
+                role="alert"
+              >
+                {{ fieldErrors.checkPolicy[0] }}
+              </p>
+            </div>
           </div>
           <Button
             type="submit"

@@ -2,11 +2,15 @@ import type { ApiResponse } from '@kanban/contracts/api';
 import type {
   AddProjectMemberRequest,
   CreateProjectRequest,
+  LeaveProjectRequest,
   MemberCandidate,
   PinnedProjectRequest,
   ProjectMemberAddedNotificationDetail,
   ProjectListItemDto,
   ProjectMemberDto,
+  RemoveProjectMemberRequest,
+  UpdateProjectMemberRoleRequest,
+  UpdateProjectMemberRoleResult,
 } from '@kanban/contracts/project';
 import api from './http';
 
@@ -72,6 +76,43 @@ export const addProjectMemberApi = async (
 ): Promise<ApiResponse<null>> => {
   const response = await api<ApiResponse<null>, AddProjectMemberRequest>({
     url: '/project/addMember',
+    method: 'post',
+    data,
+  });
+
+  return response.data;
+};
+
+export const updateProjectMemberRoleApi = async (
+  data: UpdateProjectMemberRoleRequest,
+): Promise<ApiResponse<UpdateProjectMemberRoleResult>> => {
+  const response = await api<
+    ApiResponse<UpdateProjectMemberRoleResult>,
+    UpdateProjectMemberRoleRequest
+  >({
+    url: '/project/updateMemberRole',
+    method: 'patch',
+    data,
+  });
+
+  return response.data;
+};
+
+export const removeProjectMemberApi = async (
+  data: RemoveProjectMemberRequest,
+): Promise<ApiResponse<null>> => {
+  const response = await api<ApiResponse<null>, RemoveProjectMemberRequest>({
+    url: '/project/removeMember',
+    method: 'post',
+    data,
+  });
+
+  return response.data;
+};
+
+export const leaveProjectApi = async (data: LeaveProjectRequest): Promise<ApiResponse<null>> => {
+  const response = await api<ApiResponse<null>, LeaveProjectRequest>({
+    url: '/project/leave',
     method: 'post',
     data,
   });

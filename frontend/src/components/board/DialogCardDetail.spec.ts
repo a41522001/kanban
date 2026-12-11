@@ -98,7 +98,10 @@ const mountDialog = (
         DialogDescription: passthroughStub,
         DialogFooter: passthroughStub,
         DialogClose: passthroughStub,
-        AlertDialog: passthroughStub,
+        AlertDialog: {
+          props: ['open'],
+          template: '<div data-testid="archive-confirm" :data-open="String(Boolean(open))"><slot /></div>',
+        },
         AlertDialogContent: passthroughStub,
         AlertDialogHeader: passthroughStub,
         AlertDialogTitle: passthroughStub,
@@ -385,5 +388,16 @@ describe('DialogCardDetail', () => {
 
     const withoutCategory = mountDialog(false);
     expect(withoutCategory.get('[data-testid="read-only"]').text()).toContain('沒有類別');
+  });
+
+  it('封存確認開啟期間若失去編輯權限（降為 VIEWER），自動關閉封存確認視窗', async () => {
+    const wrapper = mountDialog(true);
+    await findButton(wrapper, '封存卡片').trigger('click');
+
+    expect(wrapper.get('[data-testid="archive-confirm"]').attributes('data-open')).toBe('true');
+
+    await wrapper.setProps({ canEdit: false });
+    expect(wrapper.get('[data-testid="archive-confirm"]').attributes('data-open')).toBe('false');
+    expect(wrapper.find('[data-testid="read-only"]').exists()).toBe(true);
   });
 });

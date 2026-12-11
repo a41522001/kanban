@@ -31,6 +31,9 @@ describe('ProjectController', () => {
             getProjectsByWorkspaceIdAndUserId: jest.fn(),
             getProjectMemberAddedNotificationDetail: jest.fn(),
             switchPinnedStatus: jest.fn(),
+            updateProjectMemberRole: jest.fn(),
+            removeProjectMember: jest.fn(),
+            leaveProject: jest.fn(),
           },
         },
       ],
@@ -129,12 +132,14 @@ describe('ProjectController', () => {
           displayName: '1',
           role: 'OWNER',
           avatarUrl: null,
+          isCurrentUser: true,
         },
         {
           memberId: '2',
           displayName: '2',
           role: 'EDITOR',
           avatarUrl: '/media/avatars/2/sm.webp',
+          isCurrentUser: false,
         },
       ];
       const getSingleProjectMemberSpy = jest
@@ -163,6 +168,7 @@ describe('ProjectController', () => {
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
           pinnedAt: null,
+          currentUserRole: 'OWNER',
         },
       ];
       const getProjectsByWorkspaceIdAndUserIdSpy = jest
@@ -245,6 +251,77 @@ describe('ProjectController', () => {
         pinned,
       );
       expect(result).toEqual({ data: null, message: '更新成功' });
+    });
+  });
+
+  /** 修改專案成員角色 */
+  describe('updateProjectMemberRole', () => {
+    it('委派給 projectService 並回傳更新結果', async () => {
+      // Arrange
+      const dto = {
+        projectId: 'project-1',
+        memberId: 'member-2',
+        role: 'OWNER' as const,
+      };
+      const updated = { memberId: 'member-2', role: 'OWNER' as const };
+      const spy = jest
+        .spyOn(projectService, 'updateProjectMemberRole')
+        .mockResolvedValueOnce(updated);
+
+      // Act
+      const result = await controller.updateProjectMemberRole(
+        dto,
+        createRequest('owner-1'),
+      );
+
+      // Assert
+      expect(spy).toHaveBeenCalledWith(dto, 'owner-1');
+      expect(result).toEqual({
+        data: updated,
+        message: '更新專案成員角色成功',
+      });
+    });
+  });
+
+  /** 移除專案成員 */
+  describe('removeProjectMember', () => {
+    it('委派給 projectService 並回傳 null data', async () => {
+      // Arrange
+      const dto = { projectId: 'project-1', memberId: 'member-2' };
+      const spy = jest
+        .spyOn(projectService, 'removeProjectMember')
+        .mockResolvedValueOnce();
+
+      // Act
+      const result = await controller.removeProjectMember(
+        dto,
+        createRequest('owner-1'),
+      );
+
+      // Assert
+      expect(spy).toHaveBeenCalledWith(dto, 'owner-1');
+      expect(result).toEqual({ data: null, message: '移除專案成員成功' });
+    });
+  });
+
+  /** 自行離開專案 */
+  describe('leaveProject', () => {
+    it('委派給 projectService 並回傳 null data', async () => {
+      // Arrange
+      const dto = { projectId: 'project-1' };
+      const spy = jest
+        .spyOn(projectService, 'leaveProject')
+        .mockResolvedValueOnce();
+
+      // Act
+      const result = await controller.leaveProject(
+        dto,
+        createRequest('user-1'),
+      );
+
+      // Assert
+      expect(spy).toHaveBeenCalledWith(dto, 'user-1');
+      expect(result).toEqual({ data: null, message: '已離開專案' });
     });
   });
 });
