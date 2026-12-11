@@ -38,3 +38,37 @@ jobs:
 
       - name: 執行單元測試
         run: pnpm run test:backend
+
+  test-frontend-e2e:
+    name: 前端 E2E(Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: 抓取程式碼
+        uses: actions/checkout@v7
+
+      - name: 安裝 Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: 安裝 pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: 安裝依賴
+        run: pnpm install --frozen-lockfile
+
+      - name: 安裝 Chromium 與 Linux 系統依賴
+        run: pnpm --filter frontend exec playwright install --with-deps --only-shell chromium
+
+      - name: 執行前端 E2E
+        run: pnpm test:frontend:e2e
+
+      - name: 上傳 Playwright HTML 報告
+        if: ${{ !cancelled() && hashFiles('frontend/playwright-report/index.html') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-chromium
+          path: frontend/playwright-report/
+          retention-days: 7
