@@ -7,17 +7,32 @@
 
     <slot :invalid="hasError" :described-by="describedBy" />
 
-    <p
-      v-if="errorMessage"
-      :id="errorId"
-      class="text-sm text-feedback-danger"
-      role="alert"
-    >
-      {{ errorMessage }}
-    </p>
-    <p v-else-if="hint" :id="hintId" class="text-sm text-content-secondary">
-      {{ hint }}
-    </p>
+    <div v-if="reserveErrorSpace" class="min-h-5" data-slot="field-message">
+      <p
+        v-if="errorMessage"
+        :id="errorId"
+        class="text-sm leading-5 text-feedback-danger"
+        role="alert"
+      >
+        {{ errorMessage }}
+      </p>
+      <p v-else-if="hint" :id="hintId" class="text-sm leading-5 text-content-secondary">
+        {{ hint }}
+      </p>
+    </div>
+    <template v-else>
+      <p
+        v-if="errorMessage"
+        :id="errorId"
+        class="text-sm text-feedback-danger"
+        role="alert"
+      >
+        {{ errorMessage }}
+      </p>
+      <p v-else-if="hint" :id="hintId" class="text-sm text-content-secondary">
+        {{ hint }}
+      </p>
+    </template>
   </div>
 </template>
 
@@ -30,6 +45,7 @@ interface Props {
   required?: boolean;
   hint?: string;
   error?: string | string[];
+  reserveErrorSpace?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -38,6 +54,7 @@ const props = withDefaults(defineProps<Props>(), {
   required: false,
   hint: undefined,
   error: undefined,
+  reserveErrorSpace: false,
 });
 
 const errorMessage = computed(() => {

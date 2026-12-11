@@ -80,6 +80,7 @@
             input-id="email"
             :label="t('auth.fields.email.label')"
             required
+            reserve-error-space
             :error="fieldErrors.email"
           >
             <Input
@@ -103,6 +104,7 @@
             input-id="password"
             :label="t('auth.fields.password.label')"
             required
+            reserve-error-space
             :error="fieldErrors.password"
           >
             <Input

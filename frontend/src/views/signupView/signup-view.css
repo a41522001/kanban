@@ -74,7 +74,7 @@
 }
 
 .signup__content {
-  @apply flex justify-center bg-auth-page px-6 py-8 sm:px-8 sm:py-10 lg:items-center lg:px-10;
+  @apply flex justify-center bg-auth-page px-6 py-6 sm:px-8 sm:py-8 lg:items-center lg:px-10;
 }
 
 .signup__panel {
@@ -99,15 +99,15 @@
 }
 
 .signup__title {
-  @apply my-2 text-3xl font-bold text-content-primary sm:my-3 sm:text-4xl;
+  @apply my-2 text-3xl font-bold text-content-primary sm:my-2.5 sm:text-4xl;
 }
 
 .signup__form {
-  @apply mt-8 flex flex-col sm:mt-11;
+  @apply mt-5 flex flex-col sm:mt-6;
 }
 
 .signup__field {
-  @apply mb-7 flex flex-col gap-3.5 sm:mb-9;
+  @apply mb-2 flex flex-col gap-1.5 sm:mb-2.5;
 }
 
 .signup__label {
@@ -115,7 +115,7 @@
 }
 
 .signup__policy {
-  @apply mb-7 sm:mb-9;
+  @apply mb-2 flex flex-col gap-1.5 sm:mb-3;
 }
 
 .signup__policy-choice {
@@ -134,12 +134,16 @@
   @apply text-sm text-content-secondary;
 }
 
+.signup__policy-message {
+  @apply min-h-5;
+}
+
 .signup__policy-error {
-  @apply mt-2 text-sm text-feedback-danger;
+  @apply text-sm leading-5 text-feedback-danger;
 }
 
 .signup__divider {
-  @apply my-6 flex items-center sm:my-9;
+  @apply my-4 flex items-center sm:my-5;
 }
 
 .signup__divider-line {
@@ -151,7 +155,7 @@
 }
 
 .signup__google-button {
-  @apply mb-10 sm:mb-15;
+  @apply mb-5 sm:mb-6;
 }
 
 .signup__google-icon {
