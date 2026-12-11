@@ -2,13 +2,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { ApiCode, type ApiResponse } from '@kanban/contracts/api';
 import type { ProjectListItemDto, ProjectMemberDto } from '@kanban/contracts/project';
-import { getProjectMembersApi, getProjectsApi, setProjectPinnedApi } from '@/services/project';
+import {
+  getProjectMembersApi,
+  getProjectsApi,
+  leaveProjectApi,
+  setProjectPinnedApi,
+} from '@/services/project';
 import { useProjectStore } from '@/stores/project';
 
 vi.mock('@/services/project', () => ({
   createProjectApi: vi.fn(),
   getProjectMembersApi: vi.fn(),
   getProjectsApi: vi.fn(),
+  leaveProjectApi: vi.fn(),
   setProjectPinnedApi: vi.fn(),
 }));
 
@@ -28,6 +34,7 @@ const project = (id: string, workspaceId: string): ProjectListItemDto => ({
   createdAt: '2026-09-18T00:00:00.000Z',
   updatedAt: '2026-09-18T00:00:00.000Z',
   pinnedAt: null,
+  currentUserRole: 'OWNER',
 });
 
 describe('Project Store', () => {
@@ -35,6 +42,7 @@ describe('Project Store', () => {
     setActivePinia(createPinia());
     vi.mocked(getProjectsApi).mockReset();
     vi.mocked(getProjectMembersApi).mockReset();
+    vi.mocked(leaveProjectApi).mockReset();
     vi.mocked(setProjectPinnedApi).mockReset();
   });
 
@@ -60,7 +68,13 @@ describe('Project Store', () => {
 
   it('同一專案的並行 member 請求只送出一次並快取結果', async () => {
     const members: ProjectMemberDto[] = [
-      { memberId: 'member-1', displayName: 'Ada', role: 'EDITOR', avatarUrl: null },
+      {
+        memberId: 'member-1',
+        displayName: 'Ada',
+        role: 'EDITOR',
+        avatarUrl: null,
+        isCurrentUser: true,
+      },
     ];
     vi.mocked(getProjectMembersApi).mockResolvedValue(apiResponse(members));
     const store = useProjectStore();
@@ -105,5 +119,55 @@ describe('Project Store', () => {
     expect(setProjectPinnedApi).toHaveBeenCalledWith('project-a', false);
     expect(store.projects.map(({ id }) => id)).toEqual(['project-b', 'project-a']);
     expect(store.projects[1]?.pinnedAt).toBeNull();
+  });
+
+  it('leaveProject 成功後從 store 移除該專案與成員快取並清掉選取', async () => {
+    vi.mocked(leaveProjectApi).mockResolvedValue(apiResponse(null));
+    const store = useProjectStore();
+    store.projects = [project('project-a', 'workspace-a'), project('project-b', 'workspace-a')];
+    store.selectedProjectId = 'project-a';
+    store.membersByProjectId['project-a'] = [
+      {
+        memberId: 'member-1',
+        displayName: 'Ada',
+        role: 'EDITOR',
+        avatarUrl: null,
+        isCurrentUser: true,
+      },
+    ];
+
+    await store.leaveProject('project-a');
+
+    expect(leaveProjectApi).toHaveBeenCalledWith({ projectId: 'project-a' });
+    expect(store.projects.map(({ id }) => id)).toEqual(['project-b']);
+    expect(store.selectedProjectId).toBeNull();
+    expect(store.membersByProjectId['project-a']).toBeUndefined();
+  });
+
+  it('updateProjectCurrentUserRole 同時更新專案清單與成員清單中本人的角色', () => {
+    const store = useProjectStore();
+    store.projects = [project('project-a', 'workspace-a')];
+    store.membersByProjectId['project-a'] = [
+      {
+        memberId: 'member-1',
+        displayName: 'Ada',
+        role: 'OWNER',
+        avatarUrl: null,
+        isCurrentUser: true,
+      },
+      {
+        memberId: 'member-2',
+        displayName: 'Bob',
+        role: 'OWNER',
+        avatarUrl: null,
+        isCurrentUser: false,
+      },
+    ];
+
+    store.updateProjectCurrentUserRole('project-a', 'VIEWER');
+
+    expect(store.projects[0]?.currentUserRole).toBe('VIEWER');
+    expect(store.membersByProjectId['project-a']?.[0]?.role).toBe('VIEWER');
+    expect(store.membersByProjectId['project-a']?.[1]?.role).toBe('OWNER');
   });
 });

@@ -324,9 +324,10 @@
                       :project="project"
                       :members="membersByProjectId[project.id] ?? []"
                       :loading="isProjectMembersLoading(project.id)"
-                      :can-manage-members="canInviteMembers"
+                      :can-manage-members="project.currentUserRole === 'OWNER'"
                       @manage-members="openProjectMemberDialog(project.id)"
                       @enter-board="enterProject(project.id)"
+                      @leave-project="openLeaveProjectConfirm(project)"
                     />
                   </div>
                 </article>
@@ -337,9 +338,10 @@
                   :project="selectedProject"
                   :members="membersByProjectId[selectedProject.id] ?? []"
                   :loading="isProjectMembersLoading(selectedProject.id)"
-                  :can-manage-members="canInviteMembers"
+                  :can-manage-members="selectedProject.currentUserRole === 'OWNER'"
                   @manage-members="openProjectMemberDialog(selectedProject.id)"
                   @enter-board="enterProject(selectedProject.id)"
+                  @leave-project="openLeaveProjectConfirm(selectedProject)"
                 />
               </aside>
             </div>
@@ -406,8 +408,47 @@
       :project="projectToManage"
       :workspace-name="selectedWorkspace.name"
       :member-count="membersByProjectId[projectToManage.id]?.length ?? 0"
-      @added="handleProjectMemberAdded"
+      :members="membersByProjectId[projectToManage.id] ?? []"
+      :members-loading="isProjectMembersLoading(projectToManage.id)"
+      @added="handleProjectMembersUpdated"
+      @role-updated="handleProjectMembersUpdated"
+      @member-removed="handleProjectMembersUpdated"
     />
+
+    <AlertDialog :open="Boolean(projectPendingLeave)" @update:open="handleLeaveDialogOpenChange">
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {{
+              t('workspace.projectMembers.leaveConfirmTitle', {
+                project: projectPendingLeave?.name ?? '',
+              })
+            }}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {{ t('workspace.projectMembers.leaveConfirmDescription') }}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel :disabled="isLeavingProject">
+            {{ t('workspace.actions.cancel') }}
+          </AlertDialogCancel>
+          <Button
+            type="button"
+            variant="destructive"
+            :loading="isLeavingProject"
+            :disabled="isLeavingProject"
+            @click="void confirmLeaveProject()"
+          >
+            {{
+              isLeavingProject
+                ? t('workspace.projectMembers.leaving')
+                : t('workspace.projectMembers.leaveConfirmAction')
+            }}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </main>
 </template>
 
@@ -431,6 +472,7 @@ import {
   UserPlus,
   UsersRound,
 } from 'lucide-vue-next';
+import { ApiCode } from '@kanban/contracts/api';
 import type { WorkspaceMemberDto, WorkspaceRole } from '@kanban/contracts/workspaces';
 import type { ProjectListItemDto, ProjectStatus } from '@kanban/contracts/project';
 import CreateProjectDialog from '@/components/project/CreateProjectDialog/CreateProjectDialog.vue';
@@ -444,6 +486,15 @@ import NotificationMenu from '@/components/notifications/NotificationMenu/Notifi
 import UserMenu from '@/components/account/UserMenu/UserMenu.vue';
 import WorkspaceInviteDialog from '@/components/workspace/WorkspaceInviteDialog/WorkspaceInviteDialog.vue';
 import { Button } from '@/components/ui/button';
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import {
   Dialog,
   DialogClose,
@@ -460,11 +511,22 @@ import { useUserStore } from '@/stores/user';
 import { useProjectStore } from '@/stores/project';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { validateWorkspaceName, workspaceNameMaxLength } from './workspace';
-import type { WorkspaceMemberChangedPayload } from '@kanban/contracts/socket';
+import type {
+  ProjectMemberChangedPayload,
+  ProjectMemberRemovedPayload,
+  ProjectRoleChangedPayload,
+  WorkspaceMemberChangedPayload,
+} from '@kanban/contracts/socket';
 
 import {
   emitWorkspaceInto,
   emitWorkspaceLeave,
+  offProjectMemberChanged,
+  offProjectMemberRemoved,
+  offProjectRoleChanged,
+  onProjectMemberChanged,
+  onProjectMemberRemoved,
+  onProjectRoleChanged,
   onWorkspaceMemberChanged,
   offWorkspaceMemberChanged,
   onReconnected,
@@ -489,10 +551,13 @@ const {
 } = storeToRefs(projectStore);
 const {
   isProjectMembersLoading,
+  leaveProject,
   loadProjectMembers,
   loadProjects,
+  removeProjectFromState,
   selectProject,
   setProjectPinned,
+  updateProjectCurrentUserRole,
 } = projectStore;
 
 const isCreateDialogOpen = ref(false);
@@ -622,13 +687,75 @@ const handleProjectCreated = () => {
 };
 
 const openProjectMemberDialog = (projectId: string) => {
-  if (!canInviteMembers.value) return;
+  const target = projects.value.find((project) => project.id === projectId);
+  if (!target || target.currentUserRole !== 'OWNER') return;
   projectToManageId.value = projectId;
   isProjectMemberDialogOpen.value = true;
+  void loadProjectMembers(projectId, true).catch(() => undefined);
 };
 
-const handleProjectMemberAdded = () => {
+const handleProjectMembersUpdated = () => {
   if (projectToManageId.value) void loadProjectMembers(projectToManageId.value, true);
+};
+
+const projectPendingLeave = ref<ProjectListItemDto | null>(null);
+const isLeavingProject = ref(false);
+const locallyLeavingProjectIds = new Map<string, ReturnType<typeof setTimeout>>();
+
+const markLocallyLeaving = (projectId: string) => {
+  const existing = locallyLeavingProjectIds.get(projectId);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(() => {
+    locallyLeavingProjectIds.delete(projectId);
+  }, 5_000);
+  locallyLeavingProjectIds.set(projectId, timer);
+};
+
+const consumeLocallyLeaving = (projectId: string) => {
+  const timer = locallyLeavingProjectIds.get(projectId);
+  if (!timer) return false;
+  clearTimeout(timer);
+  locallyLeavingProjectIds.delete(projectId);
+  return true;
+};
+
+const openLeaveProjectConfirm = (project: ProjectListItemDto) => {
+  if (isLeavingProject.value) return;
+  projectPendingLeave.value = project;
+};
+
+const handleLeaveDialogOpenChange = (value: boolean) => {
+  if (!value && !isLeavingProject.value) {
+    projectPendingLeave.value = null;
+  }
+};
+
+const confirmLeaveProject = async () => {
+  const target = projectPendingLeave.value;
+  if (!target || isLeavingProject.value) return;
+
+  isLeavingProject.value = true;
+  markLocallyLeaving(target.id);
+  try {
+    await leaveProject(target.id);
+    if (projectToManageId.value === target.id) {
+      isProjectMemberDialogOpen.value = false;
+      projectToManageId.value = null;
+    }
+    projectPendingLeave.value = null;
+    toast.success(t('workspace.projectMembers.leaveSuccess'));
+  } catch (error: unknown) {
+    consumeLocallyLeaving(target.id);
+    const apiError = getApiErrorResponse(error);
+    projectPendingLeave.value = null;
+    toast.error(
+      apiError?.code === ApiCode.ProjectLastOwnerConflict
+        ? t('workspace.projectMembers.lastOwnerError')
+        : (apiError?.message ?? t('workspace.projectMembers.leaveError')),
+    );
+  } finally {
+    isLeavingProject.value = false;
+  }
 };
 
 const enterProject = (projectId: string) => {
@@ -709,6 +836,57 @@ const handleWorkspaceMemberChanged = ({ workspaceId }: WorkspaceMemberChangedPay
   loadMembers(workspaceId);
 };
 
+const handleProjectMemberRemoved = ({ projectId, reason }: ProjectMemberRemovedPayload) => {
+  const removedProject = projects.value.find((project) => project.id === projectId);
+  if (projectToManageId.value === projectId) {
+    isProjectMemberDialogOpen.value = false;
+    projectToManageId.value = null;
+  }
+  if (projectPendingLeave.value?.id === projectId) {
+    projectPendingLeave.value = null;
+  }
+  removeProjectFromState(projectId);
+
+  if (consumeLocallyLeaving(projectId)) {
+    return;
+  }
+  if (!removedProject) {
+    return;
+  }
+  if (reason === 'removed') {
+    toast.info(t('workspace.projectMembers.removedNotice', { project: removedProject.name }));
+  } else {
+    toast.info(t('workspace.projectMembers.leftNotice', { project: removedProject.name }));
+  }
+};
+
+const handleProjectRoleChanged = ({ projectId, role }: ProjectRoleChangedPayload) => {
+  const existing = projects.value.find((project) => project.id === projectId);
+  if (!existing) return;
+
+  const wasOwner = existing.currentUserRole === 'OWNER';
+  updateProjectCurrentUserRole(projectId, role);
+
+  if (wasOwner && role !== 'OWNER' && projectToManageId.value === projectId) {
+    isProjectMemberDialogOpen.value = false;
+    projectToManageId.value = null;
+  }
+  toast.info(
+    t('workspace.projectMembers.roleChangedNotice', {
+      role: t(`workspace.projectMembers.roles.${role}.label`),
+    }),
+  );
+};
+
+const handleProjectMemberChanged = ({ projectId }: ProjectMemberChangedPayload) => {
+  const shouldRefresh =
+    Boolean(membersByProjectId.value[projectId]) ||
+    selectedProjectId.value === projectId ||
+    projectToManageId.value === projectId;
+  if (!shouldRefresh) return;
+  void loadProjectMembers(projectId, true).catch(() => undefined);
+};
+
 // memberChanged events sent while disconnected are lost, so refetch after reconnecting.
 const handleReconnected = () => {
   if (!selectedWorkspaceId.value) {
@@ -756,11 +934,21 @@ watch([isDesktop, projects], ([desktop, currentProjects]) => {
 
 onMounted(() => {
   onWorkspaceMemberChanged(handleWorkspaceMemberChanged);
+  onProjectMemberRemoved(handleProjectMemberRemoved);
+  onProjectRoleChanged(handleProjectRoleChanged);
+  onProjectMemberChanged(handleProjectMemberChanged);
   onReconnected(handleReconnected);
   void loadWorkspaces();
 });
 onUnmounted(() => {
+  for (const timer of locallyLeavingProjectIds.values()) {
+    clearTimeout(timer);
+  }
+  locallyLeavingProjectIds.clear();
   offWorkspaceMemberChanged(handleWorkspaceMemberChanged);
+  offProjectMemberRemoved(handleProjectMemberRemoved);
+  offProjectRoleChanged(handleProjectRoleChanged);
+  offProjectMemberChanged(handleProjectMemberChanged);
   offReconnected(handleReconnected);
   if (selectedWorkspaceId.value) {
     emitWorkspaceLeave(selectedWorkspaceId.value);

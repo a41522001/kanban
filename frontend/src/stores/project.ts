@@ -4,11 +4,13 @@ import type {
   CreateProjectRequest,
   ProjectListItemDto,
   ProjectMemberDto,
+  ProjectRole,
 } from '@kanban/contracts/project';
 import {
   createProjectApi,
   getProjectMembersApi,
   getProjectsApi,
+  leaveProjectApi,
   setProjectPinnedApi,
 } from '@/services/project';
 
@@ -121,6 +123,33 @@ export const useProjectStore = defineStore('projectStore', () => {
     );
   };
 
+  const removeProjectFromState = (projectId: string) => {
+    projects.value = projects.value.filter((project) => project.id !== projectId);
+    delete membersByProjectId.value[projectId];
+    loadingMemberIds.value.delete(projectId);
+    pendingMemberRequests.delete(projectId);
+    if (selectedProjectId.value === projectId) {
+      selectedProjectId.value = null;
+    }
+  };
+
+  const updateProjectCurrentUserRole = (projectId: string, role: ProjectRole) => {
+    projects.value = projects.value.map((project) =>
+      project.id === projectId ? { ...project, currentUserRole: role } : project,
+    );
+    const members = membersByProjectId.value[projectId];
+    if (members) {
+      membersByProjectId.value[projectId] = members.map((member) =>
+        member.isCurrentUser ? { ...member, role } : member,
+      );
+    }
+  };
+
+  const leaveProject = async (projectId: string) => {
+    await leaveProjectApi({ projectId });
+    removeProjectFromState(projectId);
+  };
+
   const isProjectMembersLoading = (projectId: string) => loadingMemberIds.value.has(projectId);
 
   const resetProjects = () => {
@@ -150,6 +179,9 @@ export const useProjectStore = defineStore('projectStore', () => {
     loadProjectMembers,
     createProject,
     setProjectPinned,
+    leaveProject,
+    removeProjectFromState,
+    updateProjectCurrentUserRole,
     isProjectMembersLoading,
     resetProjects,
   };

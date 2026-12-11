@@ -714,4 +714,179 @@ describe('Multi-Instance (e2e)', () => {
       }
     });
   });
+
+  // ---- 5. 專案成員跨實例驅逐與降級 ----
+
+  describe('專案成員跨實例驅逐與角色變更', () => {
+    const createIsolatedProject = async () => {
+      const project = await prisma.project.create({
+        data: {
+          workspaceId: fixture.workspaceId,
+          name: `Multi member project ${randomUUID().slice(0, 6)}`,
+          createdById: users.owner.id,
+          members: {
+            create: [
+              { userId: users.owner.id, role: 'OWNER' },
+              { userId: users.editor.id, role: 'EDITOR' },
+            ],
+          },
+          boardColumns: {
+            create: [{ title: 'Todo', colorKey: 'coral', position: 1024 }],
+          },
+        },
+        include: {
+          members: true,
+          boardColumns: true,
+        },
+      });
+      const card = await prisma.card.create({
+        data: {
+          columnId: project.boardColumns[0].id,
+          title: 'Drag target card',
+          position: 1024,
+          createdById: users.owner.id,
+        },
+      });
+      const editorMember = project.members.find(
+        (m) => m.userId === users.editor.id,
+      )!;
+      return {
+        projectId: project.id,
+        columnId: project.boardColumns[0].id,
+        cardId: card.id,
+        editorMemberId: editorMember.id,
+      };
+    };
+
+    it('appA 移除成員時，跨實例釋放 appB 拖曳鎖、將其移出 project room 並推送 memberRemoved', async () => {
+      // Arrange
+      const { projectId, columnId, cardId, editorMemberId } =
+        await createIsolatedProject();
+      const ownerCookie = await loginOn(instanceA, users.owner);
+      const editorCookie = await loginOn(instanceB, users.editor);
+      const ownerSocket = await connectTo(instanceA, ownerCookie);
+      const editorSocket = await connectTo(instanceB, editorCookie);
+      const projectRoom = `project:${projectId}`;
+
+      ownerSocket.emit('project:into', { projectId });
+      editorSocket.emit('project:into', { projectId });
+      await Promise.all([
+        waitForRoom(instanceA, ownerSocket, projectRoom, true),
+        waitForRoom(instanceB, editorSocket, projectRoom, true),
+      ]);
+
+      // Editor 在 appB 拿到卡片拖曳鎖
+      const dragAck = (await editorSocket
+        .timeout(3000)
+        .emitWithAck('card:dragStart', {
+          projectId,
+          cardId,
+        })) as CardDragStartAck;
+      expect(dragAck.status).toBe('acquired');
+
+      const dragEndedOnOwner = nextEvent(ownerSocket, 'board:cardDragEnded');
+      const memberRemovedOnEditor = nextEvent(
+        editorSocket,
+        'project:memberRemoved',
+      );
+      const memberChangedOnOwner = nextEvent(
+        ownerSocket,
+        'project:memberChanged',
+      );
+
+      // Act: OWNER 在 appA 移除 editor
+      await request(instanceA.app.getHttpServer())
+        .post('/project/removeMember')
+        .set('Cookie', ownerCookie)
+        .send({ projectId, memberId: editorMemberId })
+        .expect(200);
+
+      // Assert: 跨實例拖曳鎖釋放、通知到達、editor 已離開 project room
+      expect(await waitFor(dragEndedOnOwner, 'owner 收到拖曳鎖解除')).toEqual({
+        projectId,
+        cardId,
+      });
+      expect(
+        await waitFor(memberRemovedOnEditor, 'editor 收到 memberRemoved'),
+      ).toEqual({ projectId, reason: 'removed' });
+      expect(
+        await waitFor(memberChangedOnOwner, 'owner 收到 memberChanged'),
+      ).toEqual({ projectId });
+      await waitForRoom(instanceB, editorSocket, projectRoom, false);
+
+      // 後續在該專案新增卡片時，已移出的 editor 不會再收到 board:cardCreated
+      let leakedCardEvent = false;
+      editorSocket.once('board:cardCreated', () => {
+        leakedCardEvent = true;
+      });
+      const ownerCreatedEvent = nextEvent(ownerSocket, 'board:cardCreated');
+      await request(instanceA.app.getHttpServer())
+        .post('/board/addCard')
+        .set('Cookie', ownerCookie)
+        .send({ columnId, title: 'After eviction' })
+        .expect(201);
+      await waitFor(ownerCreatedEvent, 'owner 收到新增卡片');
+      await delay(150);
+      expect(leakedCardEvent).toBe(false);
+    });
+
+    it('appA 將成員降級為 VIEWER 時，跨實例釋放 appB 拖曳鎖、推播 roleChanged，但保留在 project room', async () => {
+      // Arrange
+      const { projectId, columnId, cardId, editorMemberId } =
+        await createIsolatedProject();
+      const ownerCookie = await loginOn(instanceA, users.owner);
+      const editorCookie = await loginOn(instanceB, users.editor);
+      const ownerSocket = await connectTo(instanceA, ownerCookie);
+      const editorSocket = await connectTo(instanceB, editorCookie);
+      const projectRoom = `project:${projectId}`;
+
+      ownerSocket.emit('project:into', { projectId });
+      editorSocket.emit('project:into', { projectId });
+      await Promise.all([
+        waitForRoom(instanceA, ownerSocket, projectRoom, true),
+        waitForRoom(instanceB, editorSocket, projectRoom, true),
+      ]);
+
+      const dragAck = (await editorSocket
+        .timeout(3000)
+        .emitWithAck('card:dragStart', {
+          projectId,
+          cardId,
+        })) as CardDragStartAck;
+      expect(dragAck.status).toBe('acquired');
+
+      const dragEndedOnOwner = nextEvent(ownerSocket, 'board:cardDragEnded');
+      const roleChangedOnEditor = nextEvent(
+        editorSocket,
+        'project:roleChanged',
+      );
+
+      // Act: OWNER 在 appA 將 editor 降級為 VIEWER
+      await request(instanceA.app.getHttpServer())
+        .patch('/project/updateMemberRole')
+        .set('Cookie', ownerCookie)
+        .send({ projectId, memberId: editorMemberId, role: 'VIEWER' })
+        .expect(200);
+
+      // Assert
+      expect(await waitFor(dragEndedOnOwner, 'owner 收到拖曳鎖解除')).toEqual({
+        projectId,
+        cardId,
+      });
+      expect(
+        await waitFor(roleChangedOnEditor, 'editor 收到 roleChanged'),
+      ).toEqual({ projectId, role: 'VIEWER' });
+      await waitForRoom(instanceB, editorSocket, projectRoom, true);
+
+      // 降為 VIEWER 後仍留在 room，應照常收到新卡片廣播
+      const viewerCardEvent = nextEvent(editorSocket, 'board:cardCreated');
+      await request(instanceA.app.getHttpServer())
+        .post('/board/addCard')
+        .set('Cookie', ownerCookie)
+        .send({ columnId, title: 'Visible to viewer' })
+        .expect(201);
+      const received = await waitFor(viewerCardEvent, 'viewer 收到新增卡片');
+      expect(received.card.title).toBe('Visible to viewer');
+    });
+  });
 });

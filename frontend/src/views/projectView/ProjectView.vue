@@ -179,6 +179,8 @@ import DialogCardDetail from '@/components/board/DialogCardDetail.vue';
 import UserMenu from '@/components/account/UserMenu/UserMenu.vue';
 import { Button } from '@/components/ui/button';
 import { useUserStore } from '@/stores/user';
+import { useProjectStore } from '@/stores/project';
+import { useI18n } from 'vue-i18n';
 import type {
   AddCategoryResult,
   ArchiveCardResult,
@@ -193,7 +195,7 @@ import { getBoardSnapshotApi, moveCardApi, moveColumnApi } from '@/services/boar
 import { getApiErrorResponse } from '@/services/http';
 import { ApiCode } from '@kanban/contracts/api';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { RouterLink, useRoute } from 'vue-router';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { toast } from 'vue-sonner';
 import { GripVertical, Move, Plus, WifiOff } from 'lucide-vue-next';
 import { VueDraggable, type MoveEvent, type SortableEvent } from 'vue-draggable-plus';
@@ -201,7 +203,12 @@ import { findCardLocation, getAfterCardId, moveCardToColumnEnd } from './cardMov
 import { getAfterColumnId } from './columnMove';
 import { applyBoardChange, createBoardSync, type BoardChange } from './boardSync';
 import { createRemoteCardDragLocks, resolveCardDrop } from './cardDragLock';
-import type { CardDragAckStatus, CardDragPayload } from '@kanban/contracts/socket';
+import type {
+  CardDragAckStatus,
+  CardDragPayload,
+  ProjectMemberRemovedPayload,
+  ProjectRoleChangedPayload,
+} from '@kanban/contracts/socket';
 import {
   emitCardDragEnd,
   emitCardDragStart,
@@ -210,17 +217,24 @@ import {
   isConnected,
   offBoardEvents,
   offCardDragEvents,
+  offProjectMemberRemoved,
+  offProjectRoleChanged,
   offReconnected,
   onBoardEvents,
   onCardDragEvents,
+  onProjectMemberRemoved,
+  onProjectRoleChanged,
   onReconnected,
   type BoardEventHandlers,
   type CardDragEventHandlers,
 } from '@/services/socket';
 const isAddCardOpen = ref<boolean>(false);
 const addCardColumn = ref<BoardColumnSnapshot | null>(null);
+const { t } = useI18n();
 const userStore = useUserStore();
+const projectStore = useProjectStore();
 const route = useRoute();
+const router = useRouter();
 const boardColumns = ref<BoardColumnSnapshot[]>([]);
 // Revision of what is on screen; every change is checked against it (Board spec §7.3).
 const boardRevision = ref<string | null>(null);
@@ -284,8 +298,12 @@ const loadBoard = async ({ silent = false }: { silent?: boolean } = {}) => {
     boardRevision.value = response.data?.boardRevision ?? null;
     currentUserRole.value = response.data?.currentUserRole ?? null;
     categories.value = response.data?.categories ?? [];
-  } catch {
+  } catch (error) {
     if (requestId === loadSequence) {
+      if (getApiErrorResponse(error)?.code === ApiCode.ResourceNotFound) {
+        handleProjectAccessLost('removed');
+        return;
+      }
       loadError.value = true;
       // Replaying against a board that failed to load would only trigger more reloads.
       sync.clear();
@@ -397,6 +415,13 @@ const saveCardMove = async (cardId: string) => {
     receiveChange({ kind: 'cardMoved', result: response.data });
   } catch (error) {
     const apiError = getApiErrorResponse(error);
+    if (apiError?.code === ApiCode.ResourceNotFound) {
+      await loadBoard({ silent: true });
+      if (!hasExitedCurrentProject) {
+        toast.error('這張卡片已不存在，或你沒有編輯權限。看板已重新載入。');
+      }
+      return;
+    }
     toast.error(
       apiError?.code === ApiCode.CardMoveConflict
         ? '看板已被其他人變更，已重新載入。'
@@ -494,6 +519,13 @@ const saveColumnMove = async (columnId: string) => {
     receiveChange({ kind: 'columnMoved', result: response.data });
   } catch (error) {
     const apiError = getApiErrorResponse(error);
+    if (apiError?.code === ApiCode.ResourceNotFound) {
+      await loadBoard({ silent: true });
+      if (!hasExitedCurrentProject) {
+        toast.error('這個欄位已不存在，或你沒有編輯權限。看板已重新載入。');
+      }
+      return;
+    }
     toast.error(
       apiError?.code === ApiCode.ColumnMoveConflict
         ? '看板已被其他人變更，已重新載入。'
@@ -536,6 +568,60 @@ watch(selectedCard, (value) => {
   }
 });
 
+let hasExitedCurrentProject = false;
+
+const handleProjectAccessLost = (reason: ProjectMemberRemovedPayload['reason']) => {
+  if (hasExitedCurrentProject) return;
+  hasExitedCurrentProject = true;
+  const lostProjectId = projectId.value;
+  isAddCardOpen.value = false;
+  isCardOpen.value = false;
+  selectedCardId.value = null;
+  draggingCardId.value = null;
+  dragOverColumnId.value = null;
+  dragLock = null;
+  remoteDragLocks.clear();
+  sync.clear();
+  if (lostProjectId) {
+    projectStore.removeProjectFromState(lostProjectId);
+  }
+  toast.info(
+    reason === 'left'
+      ? t('workspace.projectMembers.leftGenericNotice')
+      : t('workspace.projectMembers.removedGenericNotice'),
+  );
+  void router.replace({ name: 'workspace' });
+};
+
+const handleProjectMemberRemoved = ({
+  projectId: eventProjectId,
+  reason,
+}: ProjectMemberRemovedPayload) => {
+  if (eventProjectId !== projectId.value) return;
+  handleProjectAccessLost(reason);
+};
+
+const handleProjectRoleChanged = ({
+  projectId: eventProjectId,
+  role,
+}: ProjectRoleChangedPayload) => {
+  if (eventProjectId !== projectId.value) return;
+  currentUserRole.value = role;
+  projectStore.updateProjectCurrentUserRole(eventProjectId, role);
+
+  if (role === 'VIEWER') {
+    isAddCardOpen.value = false;
+    dragLock = null;
+    toast.info(t('workspace.projectMembers.roleChangedToViewerNotice'));
+    return;
+  }
+  toast.info(
+    t('workspace.projectMembers.roleChangedNotice', {
+      role: t(`workspace.projectMembers.roles.${role}.label`),
+    }),
+  );
+};
+
 // Board events sent while disconnected are lost, so reload after reconnecting (Board spec §7.4).
 // Drag hints from before the disconnect may be stale; the server still blocks a real conflict.
 const handleReconnected = () => {
@@ -547,10 +633,13 @@ onMounted(() => {
   onReconnected(handleReconnected);
   onBoardEvents(boardEventHandlers);
   onCardDragEvents(cardDragEventHandlers);
+  onProjectMemberRemoved(handleProjectMemberRemoved);
+  onProjectRoleChanged(handleProjectRoleChanged);
   void loadBoard();
 });
 
 watch(projectId, () => {
+  hasExitedCurrentProject = false;
   remoteDragLocks.clear();
   void loadBoard();
 });
@@ -574,6 +663,8 @@ onUnmounted(() => {
   offReconnected(handleReconnected);
   offBoardEvents(boardEventHandlers);
   offCardDragEvents(cardDragEventHandlers);
+  offProjectMemberRemoved(handleProjectMemberRemoved);
+  offProjectRoleChanged(handleProjectRoleChanged);
   remoteDragLocks.clear();
   if (joinedProjectId) emitProjectLeave(joinedProjectId);
   joinedProjectId = null;

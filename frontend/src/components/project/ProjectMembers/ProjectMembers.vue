@@ -28,7 +28,7 @@
       {{ t('workspace.projects.noMembers') }}
     </p>
     <ul v-else class="project-members__list">
-      <li v-for="member in members" :key="member.memberId">
+      <li v-for="member in members" :key="member.memberId" class="project-members__item">
         <!-- The name is shown next to it, so the avatar is decorative. -->
         <Avatar
           :name="member.displayName"
@@ -36,7 +36,15 @@
           :size="32"
           aria-hidden="true"
         />
-        <span>{{ member.displayName }}</span>
+        <span class="project-members__identity">
+          <span class="project-members__name">{{ member.displayName }}</span>
+          <span v-if="member.isCurrentUser" class="project-members__self-tag">
+            {{ t('workspace.projects.currentUserTag') }}
+          </span>
+        </span>
+        <span class="project-members__role" :data-role="member.role">
+          {{ member.role }}
+        </span>
       </li>
     </ul>
 
@@ -54,12 +62,24 @@
         <ArrowRight :size="17" aria-hidden="true" />
       </Button>
     </div>
+
+    <div class="project-members__leave">
+      <Button
+        type="button"
+        variant="outline"
+        class="project-members__leave-button"
+        @click="$emit('leave-project')"
+      >
+        <LogOut :size="16" aria-hidden="true" />
+        {{ t('workspace.actions.leaveProject') }}
+      </Button>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { ArrowRight, UserPlus } from 'lucide-vue-next';
+import { ArrowRight, LogOut, UserPlus } from 'lucide-vue-next';
 import type { ProjectListItemDto, ProjectMemberDto } from '@kanban/contracts/project';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -71,7 +91,7 @@ defineProps<{
   loading: boolean;
   canManageMembers?: boolean;
 }>();
-defineEmits<{ 'enter-board': []; 'manage-members': [] }>();
+defineEmits<{ 'enter-board': []; 'manage-members': []; 'leave-project': [] }>();
 const { t } = useI18n();
 </script>
 

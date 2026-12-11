@@ -316,5 +316,26 @@ describe('socket service', () => {
         handlers['board:cardDragEnded'],
       );
     });
+
+    it('專案成員事件的 on／off 正確註冊與移除監聽器', async () => {
+      const socket = await loadModule();
+      const onRemoved = vi.fn();
+      const onRoleChanged = vi.fn();
+      const onMemberChanged = vi.fn();
+
+      socket.onProjectMemberRemoved(onRemoved);
+      socket.onProjectRoleChanged(onRoleChanged);
+      socket.onProjectMemberChanged(onMemberChanged);
+      socket.offProjectMemberRemoved(onRemoved);
+      socket.offProjectRoleChanged(onRoleChanged);
+      socket.offProjectMemberChanged(onMemberChanged);
+
+      expect(fakeSocket.on).toHaveBeenCalledWith('project:memberRemoved', onRemoved);
+      expect(fakeSocket.on).toHaveBeenCalledWith('project:roleChanged', onRoleChanged);
+      expect(fakeSocket.on).toHaveBeenCalledWith('project:memberChanged', onMemberChanged);
+      expect(fakeSocket.off).toHaveBeenCalledWith('project:memberRemoved', onRemoved);
+      expect(fakeSocket.off).toHaveBeenCalledWith('project:roleChanged', onRoleChanged);
+      expect(fakeSocket.off).toHaveBeenCalledWith('project:memberChanged', onMemberChanged);
+    });
   });
 });

@@ -6,11 +6,12 @@ import type {
   AddProjectMemberParams,
   ProjectListItemRecord,
 } from './project.type';
-import type { MemberCandidate } from '@kanban/contracts/project';
+import type { MemberCandidate, ProjectRole } from '@kanban/contracts/project';
 import { DEFAULT_BOARD_COLUMNS } from '@kanban/contracts/board';
 type ProjectMemberResponse = Prisma.ProjectMemberGetPayload<{
   select: {
     id: true;
+    userId: true;
     role: true;
     user: {
       select: {
@@ -102,6 +103,7 @@ export class ProjectRepository {
       select: {
         pinnedAt: true,
         project: true,
+        role: true,
       },
       orderBy: [
         {
@@ -122,7 +124,11 @@ export class ProjectRepository {
         },
       ],
     });
-    return result.map(({ project, pinnedAt }) => ({ ...project, pinnedAt }));
+    return result.map(({ project, pinnedAt, role }) => ({
+      ...project,
+      pinnedAt,
+      role,
+    }));
   }
 
   /** 取得所有專案及底下的成員by workspaceId */
@@ -176,8 +182,13 @@ export class ProjectRepository {
   }
 
   /** 找尋成員關係 */
-  async findMembership(userId: string, projectId: string) {
-    return this.prismaService.projectMember.findUnique({
+  async findMembership(
+    userId: string,
+    projectId: string,
+    tx?: Prisma.TransactionClient,
+  ) {
+    const db = tx ?? this.prismaService;
+    return db.projectMember.findUnique({
       where: {
         projectId_userId: {
           projectId,
@@ -251,6 +262,7 @@ export class ProjectRepository {
       },
       select: {
         id: true,
+        userId: true,
         role: true,
         user: {
           select: {
@@ -264,6 +276,7 @@ export class ProjectRepository {
           },
         },
       },
+      orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
     });
     return result;
   }
@@ -280,6 +293,86 @@ export class ProjectRepository {
       },
       where: {
         userId,
+        projectId,
+      },
+    });
+    return result.count;
+  }
+
+  /** 鎖住未封存專案的 projects 列（FOR UPDATE OF p），序列化會影響 OWNER 數量的併發異動。 */
+  async lockProjectRow(
+    projectId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<{ id: string; workspaceId: string } | null> {
+    const rows = await tx.$queryRaw<Array<{ id: string; workspaceId: string }>>`
+      SELECT 
+        p.id AS "id",
+        w.id AS "workspaceId"
+      FROM projects AS p
+      INNER JOIN workspaces AS w ON p.workspace_id = w.id
+      WHERE p.id = ${projectId}::uuid AND p.archived_at IS NULL AND w.archived_at IS NULL
+      FOR UPDATE OF p
+    `;
+    return rows[0] ?? null;
+  }
+
+  /** 依 projectId 與 memberId 查詢單一專案成員，同時限制 project scope 防止跨專案存取。 */
+  async findMemberById(
+    projectId: string,
+    memberId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<{ id: string; userId: string; role: ProjectRole } | null> {
+    const db = tx ?? this.prismaService;
+    return db.projectMember.findFirst({
+      where: { id: memberId, projectId },
+      select: { id: true, userId: true, role: true },
+    });
+  }
+
+  /** 計算指定專案目前的 OWNER 人數，供守住 ownerCount >= 1 不變量。 */
+  async countOwners(
+    projectId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    const db = tx ?? this.prismaService;
+    return db.projectMember.count({
+      where: {
+        projectId,
+        role: 'OWNER',
+      },
+    });
+  }
+
+  /** 更新指定專案成員的角色，回傳受影響筆數。 */
+  async updateMemberRole(
+    projectId: string,
+    memberId: string,
+    role: ProjectRole,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    const db = tx ?? this.prismaService;
+    const result = await db.projectMember.updateMany({
+      where: {
+        id: memberId,
+        projectId,
+      },
+      data: {
+        role,
+      },
+    });
+    return result.count;
+  }
+
+  /** 刪除指定專案成員，回傳受影響筆數。 */
+  async deleteMember(
+    projectId: string,
+    memberId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    const db = tx ?? this.prismaService;
+    const result = await db.projectMember.deleteMany({
+      where: {
+        id: memberId,
         projectId,
       },
     });

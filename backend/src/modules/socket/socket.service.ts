@@ -15,6 +15,8 @@ import {
   type CardDragPayload,
   CARD_DRAG_LOCK_TTL_MS,
   CardDragAckStatus,
+  type ProjectMemberRemovedPayload,
+  type ProjectRoleChangedPayload,
 } from '@kanban/contracts/socket';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { SessionService } from '@/modules/session/session.service';
@@ -33,6 +35,14 @@ import { redisKeys } from '@/infrastructure/redis/redis.keys';
 const DISCONNECT_USER_BROADCAST_TIMEOUT_MS = 1_000;
 interface InterServerEvents {
   'auth:disconnectUser': (userId: string, ack: (ok: true) => void) => void;
+  'project:evictUser': (
+    payload: { userId: string; projectId: string },
+    ack: (ok: true) => void,
+  ) => void;
+  'project:releaseDragLock': (
+    payload: { userId: string; projectId: string },
+    ack: (ok: true) => void,
+  ) => void;
 }
 
 interface SocketData {
@@ -81,6 +91,7 @@ export class SocketService implements OnModuleDestroy {
   private getFamilyRoom = (familyId: string) => `family:${familyId}`;
   // #endregion
 
+  /** 初始化 Socket.IO Server、掛載 Redis Adapter、驗證 middleware 與事件監聽。 */
   async initialize(httpServer: HttpServer): Promise<void> {
     if (this.io) {
       return;
@@ -257,6 +268,39 @@ export class SocketService implements OnModuleDestroy {
       this.disconnectUserLocal(userId);
       ack(true);
     });
+    this.io.on('project:evictUser', (payload, ack) => {
+      void this.evictUserFromProjectLocal(payload.userId, payload.projectId)
+        .catch((error: unknown) => {
+          this.logger.error(
+            {
+              event: LOG_EVENTS.socketProjectEvictUserBroadcastFailed,
+              err: error,
+              userId: payload.userId,
+              projectId: payload.projectId,
+            },
+            '處理跨實例移出專案成員失敗',
+          );
+        })
+        .finally(() => ack(true));
+    });
+    this.io.on('project:releaseDragLock', (payload, ack) => {
+      void this.releaseUserProjectDragLockLocal(
+        payload.userId,
+        payload.projectId,
+      )
+        .catch((error: unknown) => {
+          this.logger.error(
+            {
+              event: LOG_EVENTS.socketProjectReleaseDragLockBroadcastFailed,
+              err: error,
+              userId: payload.userId,
+              projectId: payload.projectId,
+            },
+            '處理跨實例釋放專案拖曳鎖失敗',
+          );
+        })
+        .finally(() => ack(true));
+    });
   }
 
   /** 登出後斷開同一次登入（family）的所有 Socket，包含輪轉前建立的連線 */
@@ -300,6 +344,40 @@ export class SocketService implements OnModuleDestroy {
       .emit(event, ...([payload] as Parameters<ServerToClientEvents[E]>));
   }
 
+  /** 推播專案成員已被移出或已離開事件給當事人所有連線 */
+  emitProjectMemberRemoved(
+    userId: string,
+    payload: ProjectMemberRemovedPayload,
+  ): void {
+    if (!this.io) {
+      return;
+    }
+    this.io.to(this.getUserRoom(userId)).emit('project:memberRemoved', payload);
+  }
+
+  /** 推播專案角色變更事件給當事人所有連線 */
+  emitProjectRoleChanged(
+    userId: string,
+    payload: ProjectRoleChangedPayload,
+  ): void {
+    if (!this.io) {
+      return;
+    }
+    this.io.to(this.getUserRoom(userId)).emit('project:roleChanged', payload);
+  }
+
+  /** 推播專案成員異動，通知同專案與同工作區內的其他連線刷新成員清單 */
+  emitProjectMemberChanged(projectId: string, workspaceId: string): void {
+    if (!this.io) {
+      return;
+    }
+    this.io
+      .to(this.getProjectRoom(projectId))
+      .to(this.getWorkspaceRoom(workspaceId))
+      .emit('project:memberChanged', { projectId });
+  }
+
+  /** 跨實例強制斷開指定使用者的所有 Socket 連線（本地斷線 + 廣播通知其他實例）。 */
   async disconnectUser(userId: string): Promise<void> {
     this.disconnectUserLocal(userId);
     if (!this.io) {
@@ -320,6 +398,60 @@ export class SocketService implements OnModuleDestroy {
     }
   }
 
+  /** 跨實例將指定使用者移出專案 room 並釋放其於該專案的卡片拖曳鎖。 */
+  async evictUserFromProject(userId: string, projectId: string): Promise<void> {
+    await this.evictUserFromProjectLocal(userId, projectId);
+    if (this.io === null) {
+      return;
+    }
+
+    try {
+      await this.io.serverSideEmitWithAck('project:evictUser', {
+        userId,
+        projectId,
+      });
+    } catch (error: unknown) {
+      this.logger.warn(
+        {
+          event: LOG_EVENTS.socketProjectEvictUserBroadcastFailed,
+          err: error,
+          userId,
+          projectId,
+        },
+        '跨實例移出專案成員廣播失敗或逾時',
+      );
+    }
+  }
+
+  /** 跨實例釋放指定使用者於專案內的卡片拖曳鎖（不移出 room，供降級為 VIEWER 使用）。 */
+  async releaseUserProjectDragLock(
+    userId: string,
+    projectId: string,
+  ): Promise<void> {
+    await this.releaseUserProjectDragLockLocal(userId, projectId);
+    if (this.io === null) {
+      return;
+    }
+
+    try {
+      await this.io.serverSideEmitWithAck('project:releaseDragLock', {
+        userId,
+        projectId,
+      });
+    } catch (error: unknown) {
+      this.logger.warn(
+        {
+          event: LOG_EVENTS.socketProjectReleaseDragLockBroadcastFailed,
+          err: error,
+          userId,
+          projectId,
+        },
+        '跨實例釋放專案拖曳鎖廣播失敗或逾時',
+      );
+    }
+  }
+
+  /** 斷開連在本實例記憶體中指定使用者的所有 Socket（含尚未完成握手者）。 */
   private disconnectUserLocal(userId: string): void {
     const sockets = this.socketsByUser.get(userId);
     if (!sockets) return;
@@ -564,6 +696,7 @@ export class SocketService implements OnModuleDestroy {
     await this.releaseDraggingCard(socket);
   }
 
+  /** 將已通過驗證的 Socket 登記到 socketsByUser，並在斷線／關閉時自動清除追蹤。 */
   private trackUserSocket(socket: AccountSocket): () => void {
     const { userId } = socket.data;
     const sockets = this.socketsByUser.get(userId) ?? new Set<AccountSocket>();
@@ -585,6 +718,7 @@ export class SocketService implements OnModuleDestroy {
     return untrack;
   }
 
+  /** 握手階段驗證 Session 並納入追蹤；登記後再驗證一次，避免與密碼重設全斷線產生競態。 */
   private async authenticateAndTrackSocket(
     socket: AccountSocket,
   ): Promise<void> {
@@ -613,6 +747,7 @@ export class SocketService implements OnModuleDestroy {
     }
   }
 
+  /** 關閉 Socket.IO Redis Adapter 專用的 pub/sub Redis 連線。 */
   private async closeAdapterClients(
     clients: SocketAdapterRedisClients,
   ): Promise<void> {
@@ -622,6 +757,67 @@ export class SocketService implements OnModuleDestroy {
     ]);
   }
 
+  private async evictUserFromProjectLocal(
+    userId: string,
+    projectId: string,
+  ): Promise<void> {
+    const sockets = this.socketsByUser.get(userId);
+    if (!sockets) {
+      return;
+    }
+
+    for (const socket of [...sockets]) {
+      if (socket.data.targetProjectId === projectId) {
+        socket.data.targetProjectId = null;
+      }
+      if (socket.data.draggingCard?.projectId === projectId) {
+        try {
+          await this.releaseDraggingCard(socket);
+        } catch (error: unknown) {
+          this.logger.error(
+            {
+              event: LOG_EVENTS.socketCardDragLockFailed,
+              err: error,
+              userId: socket.data.userId,
+              projectId,
+            },
+            '釋放卡片拖曳鎖失敗',
+          );
+        }
+      }
+      await socket.leave(this.getProjectRoom(projectId));
+    }
+  }
+
+  private async releaseUserProjectDragLockLocal(
+    userId: string,
+    projectId: string,
+  ): Promise<void> {
+    const sockets = this.socketsByUser.get(userId);
+    if (!sockets) {
+      return;
+    }
+
+    for (const socket of [...sockets]) {
+      if (socket.data.draggingCard?.projectId === projectId) {
+        try {
+          await this.releaseDraggingCard(socket);
+        } catch (error: unknown) {
+          this.logger.error(
+            {
+              event: LOG_EVENTS.socketCardDragLockFailed,
+              err: error,
+              userId: socket.data.userId,
+              projectId,
+            },
+            '釋放卡片拖曳鎖失敗',
+          );
+        }
+      }
+    }
+  }
+
+  /** 模組銷毀時依序關閉 Socket.IO Server 與 Redis Adapter 連線。 */
   async onModuleDestroy(): Promise<void> {
     if (this.io) {
       await this.io.close();

@@ -36,10 +36,27 @@
 .project-members__list {
   @apply mt-3 grid gap-2;
 }
-.project-members__list li {
+.project-members__item {
   @apply flex items-center gap-3 rounded-control bg-surface-subtle px-3 py-2 text-sm font-semibold;
 }
-.project-members__list img,
+.project-members__identity {
+  @apply flex min-w-0 flex-1 items-center gap-1.5;
+}
+.project-members__name {
+  @apply truncate text-content-primary;
+}
+.project-members__self-tag {
+  @apply shrink-0 rounded-full bg-board-page px-2 py-0.5 text-[0.6875rem] font-bold text-content-secondary;
+}
+.project-members__role {
+  @apply shrink-0 rounded-full bg-board-page px-2.5 py-0.5 text-[0.6875rem] font-bold tracking-wide text-content-secondary;
+}
+.project-members__role[data-role='OWNER'] {
+  @apply bg-action-primary-soft text-action-primary;
+}
+.project-members__role[data-role='EDITOR'] {
+  @apply bg-flow-active/30 text-content-primary;
+}
 .project-members__empty {
   @apply mt-3 rounded-control bg-surface-subtle p-4 text-sm text-content-secondary;
 }
@@ -48,4 +65,10 @@
 }
 .project-members__actions > * {
   @apply w-full;
+}
+.project-members__leave {
+  @apply mt-3 border-t border-border pt-3;
+}
+.project-members__leave-button {
+  @apply w-full border-feedback-danger/30 bg-feedback-danger-soft text-feedback-danger hover:bg-feedback-danger/10 hover:text-feedback-danger;
 }

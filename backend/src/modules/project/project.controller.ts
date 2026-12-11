@@ -36,8 +36,12 @@ import type {
   ProjectListItemDto,
   ProjectMemberAddedNotificationDetail,
   ProjectMemberDto,
+  UpdateProjectMemberRoleResult,
 } from '@kanban/contracts/project';
 import { PinnedProjectDto } from './dto/pinnedProject.dto';
+import { UpdateProjectMemberRoleDto } from './dto/updateProjectMemberRole.dto';
+import { RemoveProjectMemberDto } from './dto/removeProjectMember.dto';
+import { LeaveProjectDto } from './dto/leaveProject.dto';
 
 @ApiTags('Projects')
 @ApiCookieAuth()
@@ -193,4 +197,74 @@ export class ProjectController {
     );
     return { data: null, message: '更新成功' };
   }
+  // #endregion
+
+  // #region 修改專案成員角色
+  @ApiOperation({ summary: '修改專案成員角色' })
+  @ApiOkResponse({ description: '專案成員角色更新成功' })
+  @ApiBadRequestResponse({ description: '請求欄位驗證失敗或嘗試修改自己角色' })
+  @ApiForbiddenResponse({ description: '不是專案 OWNER、專案或工作區已封存' })
+  @ApiNotFoundResponse({ description: '找不到目標專案成員' })
+  @ApiConflictResponse({ description: '不可降級最後一位專案 OWNER' })
+  @Patch('updateMemberRole')
+  async updateProjectMemberRole(
+    @Body() updateProjectMemberRoleDto: UpdateProjectMemberRoleDto,
+    @Req() req: Request,
+  ): Promise<ApiResult<UpdateProjectMemberRoleResult>> {
+    const result = await this.projectService.updateProjectMemberRole(
+      updateProjectMemberRoleDto,
+      req.userId!,
+    );
+    return {
+      data: result,
+      message: '更新專案成員角色成功',
+    };
+  }
+  // #endregion
+
+  // #region 移除專案成員
+  @ApiOperation({ summary: '移除專案成員' })
+  @ApiOkResponse({ description: '專案成員移除成功' })
+  @ApiBadRequestResponse({ description: '請求欄位驗證失敗或嘗試移除自己' })
+  @ApiForbiddenResponse({ description: '不是專案 OWNER、專案或工作區已封存' })
+  @ApiNotFoundResponse({ description: '找不到目標專案成員' })
+  @ApiConflictResponse({ description: '不可移除最後一位專案 OWNER' })
+  @Post('removeMember')
+  @HttpCode(HttpStatus.OK)
+  async removeProjectMember(
+    @Body() removeProjectMemberDto: RemoveProjectMemberDto,
+    @Req() req: Request,
+  ): Promise<ApiResult<null>> {
+    await this.projectService.removeProjectMember(
+      removeProjectMemberDto,
+      req.userId!,
+    );
+    return {
+      data: null,
+      message: '移除專案成員成功',
+    };
+  }
+  // #endregion
+
+  // #region 自行離開專案
+  @ApiOperation({ summary: '自行離開專案' })
+  @ApiOkResponse({ description: '離開專案成功' })
+  @ApiBadRequestResponse({ description: '請求欄位驗證失敗' })
+  @ApiNotFoundResponse({
+    description: '找不到專案、非成員或專案／工作區已封存',
+  })
+  @ApiConflictResponse({ description: '最後一位專案 OWNER 無法離開專案' })
+  @Post('leave')
+  @HttpCode(HttpStatus.OK)
+  async leaveProject(
+    @Body() leaveProjectDto: LeaveProjectDto,
+    @Req() req: Request,
+  ): Promise<ApiResult<null>> {
+    await this.projectService.leaveProject(leaveProjectDto, req.userId!);
+    return {
+      data: null,
+      message: '已離開專案',
+    };
+  }
+  // #endregion
 }
