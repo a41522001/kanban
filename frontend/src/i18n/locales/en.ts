@@ -596,4 +596,7 @@ export const en = {
     invalidCredentials: 'Incorrect email address or password',
     requestFailed: 'Unable to complete the request. Please try again.',
   },
+  board: {
+    backToWorkspace: 'Back to workspace',
+  },
 };
