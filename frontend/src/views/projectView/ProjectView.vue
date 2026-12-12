@@ -2,9 +2,16 @@
   <main class="board">
     <header class="board__header">
       <div class="board__header-content">
-        <RouterLink class="board__logo" :to="{ name: 'workspace' }">
-          <Logo />
-        </RouterLink>
+        <div class="board__header-left">
+          <RouterLink class="board__logo" :to="{ name: 'workspace' }">
+            <Logo />
+          </RouterLink>
+          <span class="board__header-divider" aria-hidden="true" />
+          <RouterLink class="board__back-link" :to="{ name: 'workspace' }">
+            <ArrowLeft :size="16" aria-hidden="true" />
+            <span>{{ t('board.backToWorkspace') }}</span>
+          </RouterLink>
+        </div>
         <UserMenu v-if="userStore.user" :user="userStore.user" />
       </div>
     </header>
@@ -197,7 +204,7 @@ import { ApiCode } from '@kanban/contracts/api';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { toast } from 'vue-sonner';
-import { GripVertical, Move, Plus, WifiOff } from 'lucide-vue-next';
+import { ArrowLeft, GripVertical, Move, Plus, WifiOff } from 'lucide-vue-next';
 import { VueDraggable, type MoveEvent, type SortableEvent } from 'vue-draggable-plus';
 import { findCardLocation, getAfterCardId, moveCardToColumnEnd } from './cardMove';
 import { getAfterColumnId } from './columnMove';

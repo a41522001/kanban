@@ -577,4 +577,7 @@ export const zhTW = {
     invalidCredentials: '電子郵件或密碼錯誤',
     requestFailed: '目前無法完成請求，請稍後再試。',
   },
+  board: {
+    backToWorkspace: '返回工作區',
+  },
 };

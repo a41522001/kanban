@@ -12,12 +12,13 @@
         <DialogDescription>{{ t('displayNameDialog.description') }}</DialogDescription>
       </DialogHeader>
 
-      <form ref="form" class="grid gap-5" novalidate @submit.prevent="handleSubmit">
+      <form ref="form" class="grid gap-2" novalidate @submit.prevent="handleSubmit">
         <FormField
           :input-id="nameId"
           :label="t('auth.fields.name.label')"
           :error="nameError"
           required
+          reserve-error-space
         >
           <template #default="{ invalid, describedBy }">
             <Input

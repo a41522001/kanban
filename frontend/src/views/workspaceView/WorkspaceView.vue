@@ -362,6 +362,7 @@
             input-id="workspace-name"
             :label="t('workspace.dialog.nameLabel')"
             required
+            reserve-error-space
             :error="workspaceNameError"
           >
             <template #default="{ invalid, describedBy }">

@@ -1,6 +1,7 @@
 @reference '../../../styles/index.css';
 
-.project-add-member-dialog {
+/* DialogContent renders through a portal, so its root selector needs :global. */
+:global(.project-add-member-dialog) {
   @apply max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[600px] gap-0 overflow-y-auto rounded-frame border-border bg-surface p-6 shadow-card sm:p-8;
 }
 .project-add-member-dialog__header {
@@ -49,7 +50,7 @@
   @apply text-xs text-content-secondary;
 }
 .project-add-member-dialog__member-list {
-  @apply mt-2.5 grid max-h-[20rem] gap-2 overflow-y-auto pr-1;
+  @apply mt-2.5 grid max-h-[18rem] gap-2 overflow-y-auto pr-1;
 }
 .project-add-member-dialog__member-row {
   @apply flex flex-wrap items-center gap-3 rounded-control border border-border bg-surface px-3 py-2.5 sm:flex-nowrap;
@@ -111,7 +112,7 @@
   @apply min-w-0 flex-1 bg-transparent text-sm text-content-primary outline-none placeholder:text-content-tertiary disabled:cursor-not-allowed;
 }
 .project-add-member-dialog__body {
-  @apply mt-4 min-h-[22.875rem];
+  @apply mt-4;
 }
 .project-add-member-dialog__candidate-list {
   @apply mt-2 grid max-h-[15.5rem] gap-2 overflow-y-auto pr-1;
@@ -179,7 +180,7 @@
   @apply mt-3 text-xs text-content-secondary;
 }
 .project-add-member-dialog__state {
-  @apply flex min-h-56 flex-col items-center justify-center gap-2 rounded-surface bg-surface-subtle p-6 text-center text-content-secondary;
+  @apply flex min-h-44 flex-col items-center justify-center gap-2 rounded-surface bg-surface-subtle p-6 text-center text-content-secondary;
 }
 .project-add-member-dialog__state strong {
   @apply text-base text-content-primary;
@@ -198,8 +199,8 @@
 }
 
 @media (max-width: 639px) {
-  .project-add-member-dialog {
-    @apply h-[calc(100dvh-2rem)] max-h-[776px];
+  :global(.project-add-member-dialog) {
+    @apply max-h-[calc(100dvh-2rem)];
   }
   .project-add-member-dialog__body {
     @apply min-h-0 flex-1;

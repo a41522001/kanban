@@ -51,6 +51,7 @@
           input-id="workspace-invite-email"
           :label="t('workspace.invite.emailLabel')"
           required
+          reserve-error-space
           :hint="t('workspace.invite.emailHint')"
           :error="emailError"
         >

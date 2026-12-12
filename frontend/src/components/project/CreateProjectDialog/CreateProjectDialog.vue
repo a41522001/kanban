@@ -13,6 +13,7 @@
           input-id="project-name"
           :label="t('workspace.projectDialog.nameLabel')"
           required
+          reserve-error-space
           :error="nameError"
         >
           <template #default="{ invalid, describedBy }">

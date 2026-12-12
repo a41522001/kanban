@@ -94,7 +94,13 @@
             </DropdownMenu>
           </div>
 
-          <FormField input-id="card-detail-title" label="卡片標題" required :error="titleError">
+          <FormField
+            input-id="card-detail-title"
+            label="卡片標題"
+            required
+            reserve-error-space
+            :error="titleError"
+          >
             <template #default="{ invalid, describedBy }">
               <Input
                 id="card-detail-title"
