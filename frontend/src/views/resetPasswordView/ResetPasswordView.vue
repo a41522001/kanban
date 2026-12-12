@@ -12,6 +12,7 @@
           class="reset-password__field"
           :input-id="passwordId"
           :label="t('auth.resetPassword.password')"
+          reserve-error-space
           :hint="t('auth.resetPassword.passwordHint')"
           :error="passwordError"
         >
@@ -35,6 +36,7 @@
           class="reset-password__field reset-password__confirmation"
           :input-id="confirmationId"
           :label="t('auth.resetPassword.confirmation')"
+          reserve-error-space
           :error="confirmationError"
         >
           <Input

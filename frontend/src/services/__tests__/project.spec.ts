@@ -5,7 +5,10 @@ import {
   addProjectMemberApi,
   getProjectMemberAddedNotificationDetailApi,
   getProjectMemberCandidatesApi,
+  leaveProjectApi,
+  removeProjectMemberApi,
   setProjectPinnedApi,
+  updateProjectMemberRoleApi,
 } from '@/services/project';
 
 vi.mock('@/services/http', () => ({
@@ -71,6 +74,50 @@ describe('project member service', () => {
     expect(mockedApi).toHaveBeenCalledWith({
       url: '/project/notificationDetail/notification-1',
       method: 'get',
+    });
+  });
+
+  it('更新專案成員角色', async () => {
+    await updateProjectMemberRoleApi({
+      projectId: 'project-1',
+      memberId: 'member-2',
+      role: 'OWNER',
+    });
+
+    expect(mockedApi).toHaveBeenCalledWith({
+      url: '/project/updateMemberRole',
+      method: 'patch',
+      data: {
+        projectId: 'project-1',
+        memberId: 'member-2',
+        role: 'OWNER',
+      },
+    });
+  });
+
+  it('移除專案成員', async () => {
+    await removeProjectMemberApi({
+      projectId: 'project-1',
+      memberId: 'member-2',
+    });
+
+    expect(mockedApi).toHaveBeenCalledWith({
+      url: '/project/removeMember',
+      method: 'post',
+      data: {
+        projectId: 'project-1',
+        memberId: 'member-2',
+      },
+    });
+  });
+
+  it('自行離開專案', async () => {
+    await leaveProjectApi({ projectId: 'project-1' });
+
+    expect(mockedApi).toHaveBeenCalledWith({
+      url: '/project/leave',
+      method: 'post',
+      data: { projectId: 'project-1' },
     });
   });
 });

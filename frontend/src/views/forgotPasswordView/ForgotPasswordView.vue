@@ -30,6 +30,7 @@
           class="forgot-password__field"
           :input-id="emailId"
           :label="t('auth.fields.email.label')"
+          reserve-error-space
           :error="emailErrors"
         >
           <Input

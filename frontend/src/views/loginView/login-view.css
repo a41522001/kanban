@@ -74,7 +74,7 @@
 }
 
 .login__content {
-  @apply flex justify-center bg-auth-page px-6 py-8 sm:px-8 sm:py-10 lg:items-center lg:px-10;
+  @apply flex justify-center bg-auth-page px-6 py-6 sm:px-8 sm:py-8 lg:items-center lg:px-10;
 }
 
 .login__panel {
@@ -103,11 +103,11 @@
 }
 
 .login__form {
-  @apply mt-8 flex flex-col sm:mt-11;
+  @apply mt-6 flex flex-col sm:mt-8;
 }
 
 .login__field {
-  @apply mb-7 flex flex-col gap-3.5 sm:mb-9;
+  @apply mb-2 flex flex-col gap-2 sm:mb-3;
 }
 
 .login__label {
@@ -115,11 +115,11 @@
 }
 
 .login__forgot-password {
-  @apply ms-auto mb-6 cursor-pointer text-action-primary-hover hover:text-action-primary focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-action-primary/20 sm:mb-8;
+  @apply ms-auto mb-5 cursor-pointer text-action-primary-hover hover:text-action-primary focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-action-primary/20 sm:mb-6;
 }
 
 .login__divider {
-  @apply my-6 flex items-center sm:my-9;
+  @apply my-5 flex items-center sm:my-6;
 }
 
 .login__divider-line {
@@ -135,7 +135,7 @@
 }
 
 .login__google-button {
-  @apply mb-10 sm:mb-15;
+  @apply mb-6 sm:mb-8;
 }
 
 .login__google-icon {

@@ -94,7 +94,13 @@
             </DropdownMenu>
           </div>
 
-          <FormField input-id="card-detail-title" label="卡片標題" required :error="titleError">
+          <FormField
+            input-id="card-detail-title"
+            label="卡片標題"
+            required
+            reserve-error-space
+            :error="titleError"
+          >
             <template #default="{ invalid, describedBy }">
               <Input
                 id="card-detail-title"
@@ -312,6 +318,13 @@ const formMatches = (card: BoardCardSnapshot | null) =>
   title.value.trim() === card.title &&
   description.value.trim() === (card.description ?? '') &&
   categoryId.value === card.categoryId;
+
+// Close any open archive confirmation if the dialog closes or the user loses edit permission (e.g. demoted to VIEWER).
+watch([open, () => props.canEdit], ([isOpen, editable]) => {
+  if (!isOpen || !editable) {
+    isArchiveConfirmOpen.value = false;
+  }
+});
 
 // Opening the dialog or switching to another card always fills the form. Separate sources are
 // compared one by one, so a new card object with the same id (a move or an update) does not refill.

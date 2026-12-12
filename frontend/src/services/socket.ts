@@ -132,6 +132,25 @@ export const onWorkspaceMemberChanged = (
   socket.on('workspace:memberChanged', handler);
 };
 
+/** 監聽本人被移出或已離開專案 */
+export const onProjectMemberRemoved = (
+  handler: ServerToClientEvents['project:memberRemoved'],
+) => {
+  socket.on('project:memberRemoved', handler);
+};
+
+/** 監聽本人在專案的角色變更 */
+export const onProjectRoleChanged = (handler: ServerToClientEvents['project:roleChanged']) => {
+  socket.on('project:roleChanged', handler);
+};
+
+/** 監聽專案成員異動 */
+export const onProjectMemberChanged = (
+  handler: ServerToClientEvents['project:memberChanged'],
+) => {
+  socket.on('project:memberChanged', handler);
+};
+
 // #endregion
 
 // #region off
@@ -151,6 +170,25 @@ export const offWorkspaceMemberChanged = (
   handler: ServerToClientEvents['workspace:memberChanged'],
 ) => {
   socket.off('workspace:memberChanged', handler);
+};
+
+/** 移除監聽本人被移出或已離開專案 */
+export const offProjectMemberRemoved = (
+  handler: ServerToClientEvents['project:memberRemoved'],
+) => {
+  socket.off('project:memberRemoved', handler);
+};
+
+/** 移除監聽本人在專案的角色變更 */
+export const offProjectRoleChanged = (handler: ServerToClientEvents['project:roleChanged']) => {
+  socket.off('project:roleChanged', handler);
+};
+
+/** 移除監聽專案成員異動 */
+export const offProjectMemberChanged = (
+  handler: ServerToClientEvents['project:memberChanged'],
+) => {
+  socket.off('project:memberChanged', handler);
 };
 
 // #endregion

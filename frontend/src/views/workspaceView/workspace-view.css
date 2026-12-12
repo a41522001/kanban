@@ -330,12 +330,12 @@
   @apply mt-12 grid gap-4 md:grid-cols-2 xl:grid-cols-3;
 }
 
-.workspace__dialog {
-  @apply rounded-surface border-border bg-surface p-6 shadow-card;
+:global(.workspace__dialog) {
+  @apply max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-surface border-border bg-surface p-6 shadow-card;
 }
 
 .workspace__dialog-form {
-  @apply grid gap-6;
+  @apply grid gap-3;
 }
 
 .workspace__dialog-footer {

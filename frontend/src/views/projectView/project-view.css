@@ -5,11 +5,23 @@
 }
 
 .board__header {
-  @apply bg-content-primary px-7 py-4;
+  @apply bg-content-primary px-4 py-3.5 sm:px-7 sm:py-4;
 }
 
 .board__header-content {
-  @apply flex justify-between;
+  @apply flex items-center justify-between gap-4;
+}
+
+.board__header-left {
+  @apply flex min-w-0 items-center gap-3 sm:gap-4;
+}
+
+.board__header-divider {
+  @apply h-5 w-px shrink-0 bg-content-on-dark/20;
+}
+
+.board__back-link {
+  @apply inline-flex shrink-0 items-center gap-1.5 rounded-control border border-content-on-dark/20 bg-content-on-dark/10 px-3 py-1.5 text-sm font-semibold text-content-on-dark transition-colors hover:bg-content-on-dark/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action-primary;
 }
 
 .board__logo {

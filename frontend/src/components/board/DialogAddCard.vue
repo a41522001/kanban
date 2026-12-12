@@ -29,6 +29,7 @@
           input-id="card-title"
           label="卡片標題"
           required
+          reserve-error-space
           :error="titleError"
           hint="請用一句可執行、方便團隊理解的工作名稱。"
         >

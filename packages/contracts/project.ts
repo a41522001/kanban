@@ -26,6 +26,7 @@ export interface ProjectMemberDto {
   displayName: string;
   role: ProjectRole;
   avatarUrl: string | null;
+  isCurrentUser: boolean;
 }
 /** 專案列表中的專案摘要資料。 */
 export interface ProjectListItemDto {
@@ -37,6 +38,31 @@ export interface ProjectListItemDto {
   createdAt: string;
   updatedAt: string;
   pinnedAt: string | null;
+  currentUserRole: ProjectRole;
+}
+
+/** 修改專案成員角色時送出的請求資料。 */
+export interface UpdateProjectMemberRoleRequest {
+  projectId: string;
+  memberId: string;
+  role: ProjectRole;
+}
+
+/** 修改專案成員角色的回傳資料。 */
+export interface UpdateProjectMemberRoleResult {
+  memberId: string;
+  role: ProjectRole;
+}
+
+/** 移除專案成員時送出的請求資料。 */
+export interface RemoveProjectMemberRequest {
+  projectId: string;
+  memberId: string;
+}
+
+/** 自行離開專案時送出的請求資料。 */
+export interface LeaveProjectRequest {
+  projectId: string;
 }
 
 /** 可被加入目前專案的 Workspace 成員候選資料。 */

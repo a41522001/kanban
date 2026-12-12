@@ -21,7 +21,7 @@
       <form
         v-else-if="state === 'form'"
         ref="form"
-        class="mt-6 grid gap-5"
+        class="mt-6 grid gap-3"
         method="post"
         novalidate
         @submit.prevent="submit"
@@ -48,6 +48,7 @@
           :label="t('auth.fields.name.label')"
           :error="nameError"
           required
+          reserve-error-space
         >
           <Input
             :id="nameId"
@@ -76,9 +77,16 @@
             />
             <span>{{ t('auth.signup.agreeToPolicy') }}</span>
           </label>
-          <p v-if="termsError" :id="termsErrorId" class="text-sm text-feedback-danger" role="alert">
-            {{ termsError }}
-          </p>
+          <div class="min-h-5" data-slot="field-message">
+            <p
+              v-if="termsError"
+              :id="termsErrorId"
+              class="text-sm leading-5 text-feedback-danger"
+              role="alert"
+            >
+              {{ termsError }}
+            </p>
+          </div>
         </div>
         <p v-if="formError" class="text-sm text-feedback-danger" role="alert">
           {{ formError }}
