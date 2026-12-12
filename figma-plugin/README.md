@@ -28,7 +28,9 @@ npm run watch
 4. 選擇 `Plugins` → `Development` → `Flowboard Native Design Generator`。
 5. 本次 Board 階段 A+ 的類別與標籤畫面按 `Board Phase A+ · category, labels`；它只更新階段 A+ 區塊。Board 階段 A 的卡片畫面按 `Board Phase A · card dialogs, states`；它只更新階段 A 卡片區塊。頭像設定畫面按 `Avatar Settings · dialog, states, entry`；它只更新頭像區塊。驗證信畫面按 `Email Verification · 4 desktop screens`。`Generate All` 會重建全部 Generator 畫面，僅在要同步整個設計系統時使用。
 
-目前 UI 版本標記為 `v18`。按 `Password Recovery · 8 screens` 可在既有 Flowboard 檔案中生成忘記密碼與重設密碼區塊。此指令沿用共用 Button、Input 和既有色彩變數，將品牌元件與狀態圖示 variants 放在 `02 · Components`，並在 `03 · Screens` 的 `Auth / Password Recovery` 建立八張畫面。同一區塊重跑時依 Plugin 的標記替換。`Generate All` 也包含這些畫面。
+目前 UI 版本標記為 `v19`。在既有 Flowboard 檔案中按 `Board · 新增欄位`，即可生成桌面與手機設計稿。專用指令沿用文件裡的 Button 元件和色彩變數，重跑時依 Plugin 標記替換新增欄位的元件與畫面。`Generate All` 也包含這兩張畫面。
+
+v18 新增 `Password Recovery · 8 screens`。此指令沿用共用 Button、Input 和既有色彩變數，將品牌元件與狀態圖示 variants 放在 `02 · Components`，並在 `03 · Screens` 的 `Auth / Password Recovery` 建立八張畫面。同一區塊重跑時依 Plugin 的標記替換。`Generate All` 也包含這些畫面。
 
 v17 曾新增 `Board Phase A+ · category, labels` 按鈕：更新 `01 · Foundations` 的共用 tokens／styles，並只替換 `02 · Components` 的 `Board Phase A+ components` 區塊與 `03 · Screens` 的 `Board / Phase A+ Category & Labels` 區塊；需要既有的 Button、Task Card 與 v16 的 `Card Form Field`（先執行過 `Board Phase A` 或 `Generate All` 即可）。`Generate All` 也包含這些畫面。
 
@@ -52,6 +54,19 @@ v12 新增 `Project Member Candidate`、`Project Role Option`、`Project Add Mem
 
 2026-09-20 已在 Figma Desktop 的既有 `Flowboard — Native Design System` 連續執行兩次 v13 `Generate All`；兩次皆完成 Foundations、Components 與 Screens，`Flowboard Screens` 未累積重複 generated roots。已確認 `Project Member Added Notification Detail Dialog` 有 Desktop／Mobile 兩個 variants，兩個 Screen 均使用 Instances，並完成 runtime／visual check。
 
+
+## v19 新增欄位
+
+設計稿位於 `03 · Screens` → `Board / Add Column`。
+
+| SVG | Figma 畫面 | 表單狀態 |
+| --- | --- | --- |
+| [board-add-column-dialog.svg](../design/board-add-column-dialog.svg) | Desktop 1440 × 900 | 名稱已輸入，四個色票排成一列，新增按鈕可用 |
+| [board-add-column-dialog-mobile.svg](../design/board-add-column-dialog-mobile.svg) | Mobile 390 × 844 | 名稱為空，色票排成兩列，新增按鈕停用 |
+
+`02 · Components` → `Board Add Column components` 包含 `Board Column Swatch` 與 `Board Add Column Dialog`。色票有桌面和手機尺寸、四種顏色與選取狀態。畫布上的選項只顯示色點，選取時加上勾號與外框。對話框使用 Auto Layout、色票實例及共用 Button 實例。
+
+2026-12-07 在既有 `Flowboard — Native Design System` 中連續執行兩次 v19 的 `Board · 新增欄位`。尺寸檢查通過，畫布上確認兩個對話框的按鈕和色票完整顯示，圖層清單保留一個新增欄位區塊。
 
 ## v18 Password Recovery source-to-output manifest
 

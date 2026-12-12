@@ -5,7 +5,7 @@ const FONT_MEDIUM = { family: 'Noto Sans TC', style: 'Medium' } as FontName;
 const FONT_BOLD = { family: 'Noto Sans TC', style: 'Bold' } as FontName;
 let resolvedFonts = { regular: FONT, medium: FONT_MEDIUM, bold: FONT_BOLD };
 
-type GeneratorAction = 'all' | 'foundations' | 'components' | 'screens' | 'email-verification' | 'password-recovery' | 'avatar-settings' | 'board-phase-a' | 'board-phase-a-plus';
+type GeneratorAction = 'all' | 'foundations' | 'components' | 'screens' | 'email-verification' | 'password-recovery' | 'avatar-settings' | 'board-phase-a' | 'board-phase-a-plus' | 'board-add-column';
 type Direction = 'HORIZONTAL' | 'VERTICAL';
 type ColorMap = Record<string, string>;
 type NotificationViewport = 'Desktop' | 'Mobile';
@@ -1852,6 +1852,7 @@ async function buildComponents(replace = true): Promise<FrameNode> {
   createAvatarSettingsComponents(root);
   createBoardPhaseAComponents(root);
   createBoardPhaseAPlusComponents(root);
+  createAddColumnComponents(root);
 
   const inputRow = auto('Input', 'HORIZONTAL', { gap: 24 });
   root.appendChild(inputRow);
@@ -5477,6 +5478,293 @@ async function generateBoardPhaseAPlusOnly(): Promise<FrameNode> {
   return screensRoot;
 }
 
+type AddColumnViewport = 'Desktop' | 'Mobile';
+
+const addColumnSwatches = { Coral: 'flow/ready', Mint: 'flow/active', Amber: 'flow/review', Violet: 'flow/done' } as const;
+const addColumnColors = Object.keys(addColumnSwatches) as Array<keyof typeof addColumnSwatches>;
+const addColumnViewports = ['Desktop', 'Mobile'] as const;
+const addColumnComponentsTag = 'board-add-column-components';
+const addColumnScreensTag = 'board-add-column-screens';
+const addColumnSwatchName = 'Board Column Swatch';
+const addColumnDialogName = 'Board Add Column Dialog';
+const addColumnSectionName = 'Board / Add Column';
+
+function addColumnSwatch(viewport: AddColumnViewport, color: keyof typeof addColumnSwatches, selected: boolean): ComponentNode {
+  const mobile = viewport === 'Mobile';
+  const swatch = figma.createComponent();
+  swatch.name = `Viewport=${viewport}, Color=${color}, Selected=${selected ? 'Yes' : 'No'}`;
+  swatch.description = `欄位顏色 · ${color} · ${selected ? '已選取' : '未選取'}`;
+  swatch.layoutMode = 'HORIZONTAL';
+  fixed(swatch, mobile ? 155 : 108, mobile ? 48 : 60);
+  swatch.primaryAxisAlignItems = swatch.counterAxisAlignItems = 'CENTER';
+  setRadius(swatch, 'radius/md');
+  applyFill(swatch, selected ? 'action/primary-soft' : 'bg/surface');
+  applyStroke(swatch, selected ? 'action/primary-hover' : 'border/strong');
+
+  const dot = figma.createEllipse();
+  const diameter = mobile ? 24 : 28;
+  dot.name = `${color} color`;
+  dot.resize(diameter, diameter);
+  applyFill(dot, addColumnSwatches[color]);
+  swatch.appendChild(dot);
+
+  if (selected) {
+    const check = icon('Selected', '<path d="m5 12 4 4 9-9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>', mobile ? 20 : 16, 'text/primary');
+    swatch.appendChild(check);
+    check.layoutPositioning = 'ABSOLUTE';
+    check.x = swatch.width - (mobile ? 37 : 25);
+    check.y = mobile ? 14 : 8;
+    check.constraints = { horizontal: 'MAX', vertical: mobile ? 'CENTER' : 'MIN' };
+  }
+  return swatch;
+}
+
+function addColumnNameField(width: number, mobile: boolean): FrameNode {
+  const field = auto('欄位名稱 / Focused', 'VERTICAL', { gap: 4, padding: [mobile ? 21 : 22, 0, 0] });
+  const label = auto('Field label', 'HORIZONTAL', { gap: 6 });
+  label.appendChild(text('Label', '欄位名稱', 'Label / Medium'));
+  label.appendChild(text('Required', '*', 'Label / Medium', 'feedback/danger'));
+  field.appendChild(label);
+
+  const input = auto('Name input', 'HORIZONTAL', { gap: 2, padding: [0, 14], fill: 'bg/surface', stroke: 'action/primary', radius: 'radius/md' });
+  fixed(input, width, 48);
+  input.counterAxisAlignItems = 'CENTER';
+  input.effects = [{ type: 'DROP_SHADOW', color: { ...hex(colors['action/primary-soft']), a: 1 }, offset: { x: 0, y: 0 }, radius: 0, spread: 3, visible: true, blendMode: 'NORMAL' }];
+  input.appendChild(text(mobile ? 'Placeholder' : 'Value', mobile ? '例如：等待部署' : '等待部署', mobile ? 'Body / Large' : 'Body / Medium', mobile ? 'text/secondary' : 'text/primary'));
+  if (!mobile) input.appendChild(recoveryRectangle('Caret', 1, 18, 'text/primary', 0));
+  field.appendChild(input);
+  return field;
+}
+
+function addColumnDialog(viewport: AddColumnViewport): ComponentNode {
+  const mobile = viewport === 'Mobile';
+  const width = mobile ? 358 : 520;
+  const padding = mobile ? 20 : 32;
+  const contentWidth = width - padding * 2;
+  const dialog = figma.createComponent();
+  dialog.name = `Viewport=${viewport}`;
+  dialog.description = mobile ? '手機版 · 欄位名稱未輸入，新增欄位停用' : '桌面版 · 欄位名稱已輸入，可新增欄位';
+  dialog.layoutMode = 'VERTICAL';
+  dialog.counterAxisSizingMode = 'FIXED';
+  dialog.resize(width, 100);
+  dialog.primaryAxisSizingMode = 'AUTO';
+  setPadding(dialog, mobile ? 17 : 20, padding, mobile ? 28 : 20);
+  setRadius(dialog, 'radius/lg');
+  applyFill(dialog, 'bg/surface');
+  dialog.effects = [{ type: 'DROP_SHADOW', color: { ...hex(colors['text/on-coral']), a: 0.24 }, offset: { x: 0, y: mobile ? 12 : 14 }, radius: mobile ? 24 : 44, visible: true, blendMode: 'NORMAL' }];
+
+  const header = auto('Dialog header', 'HORIZONTAL');
+  fixed(header, contentWidth, 44);
+  header.primaryAxisAlignItems = 'SPACE_BETWEEN';
+  header.counterAxisAlignItems = 'CENTER';
+  header.appendChild(text('Title', '新增欄位', mobile ? 'Heading / Auth Card' : 'Heading / H2'));
+  header.appendChild(avatarIconButton('關閉對話框', CARD_ICONS.close, 44));
+  dialog.appendChild(header);
+
+  const divider = auto('Header separator', 'VERTICAL', { padding: [mobile ? 15 : 16, 0, 0] });
+  divider.appendChild(avatarDivider(contentWidth));
+  dialog.appendChild(divider);
+  dialog.appendChild(addColumnNameField(contentWidth, mobile));
+
+  const colorField = auto('欄位顏色', 'VERTICAL', { gap: 5, padding: [20, 0, 0] });
+  colorField.appendChild(text('Label', '欄位顏色', 'Label / Medium'));
+  const palette = auto('Swatches', 'VERTICAL', { gap: 8 });
+  const swatchesPerRow = mobile ? 2 : 4;
+  for (let index = 0; index < addColumnColors.length; index += swatchesPerRow) {
+    const row = auto('Swatch row', 'HORIZONTAL', { gap: 8 });
+    for (const color of addColumnColors.slice(index, index + swatchesPerRow)) {
+      const variant = componentVariant(addColumnSwatchName, `Viewport=${viewport}, Color=${color}, Selected=${color === 'Coral' ? 'Yes' : 'No'}`);
+      if (!variant) throw new Error(`Missing ${viewport} ${color} column swatch.`);
+      const option = variant.createInstance();
+      option.name = color;
+      row.appendChild(option);
+    }
+    palette.appendChild(row);
+  }
+  colorField.appendChild(palette);
+  dialog.appendChild(colorField);
+
+  const footer = auto('Dialog actions', 'HORIZONTAL', { gap: 12, padding: [mobile ? 27 : 20, 0, 0] });
+  footer.resize(contentWidth, 48);
+  footer.primaryAxisSizingMode = 'FIXED';
+  footer.counterAxisSizingMode = 'AUTO';
+  footer.primaryAxisAlignItems = 'MAX';
+  const outline = componentVariant('Button', 'Style=Outline');
+  const primary = componentVariant('Button', 'Style=Primary');
+  if (!outline || !primary) throw new Error('Board / Add Column requires the shared Outline and Primary buttons.');
+  const cancel = outline.createInstance();
+  cancel.name = '取消';
+  fixed(cancel, mobile ? 96 : 72, mobile ? 48 : 44);
+  cancel.paddingLeft = cancel.paddingRight = 12;
+  applyStroke(cancel, 'border/strong');
+  footer.appendChild(cancel);
+  const submit = primary.createInstance();
+  submit.name = mobile ? '新增欄位 / Disabled' : '新增欄位';
+  fixed(submit, mobile ? 210 : 96, mobile ? 48 : 44);
+  submit.paddingLeft = submit.paddingRight = 12;
+  overrideText(submit, 'Label', '新增欄位');
+  if (mobile) submit.fills = [{ ...solid(colors['action/primary']), opacity: 0.5 }];
+  footer.appendChild(submit);
+  dialog.appendChild(footer);
+  return dialog;
+}
+
+function createAddColumnComponents(root: FrameNode): FrameNode {
+  const group = auto('Board Add Column components', 'VERTICAL', { gap: 24 });
+  tag(group, addColumnComponentsTag);
+  root.appendChild(group);
+  const swatches = addColumnViewports.flatMap((viewport) => addColumnColors.flatMap((color) =>
+    [true, false].map((selected) => addColumnSwatch(viewport, color, selected)),
+  ));
+  componentSets[addColumnSwatchName] = componentSet(addColumnSwatchName, swatches, group);
+  componentSets[addColumnDialogName] = componentSet(addColumnDialogName, addColumnViewports.map(addColumnDialog), group);
+  return group;
+}
+
+function addColumnBoardContext(screen: FrameNode, mobile: boolean): void {
+  const inset = mobile ? 16 : 32;
+  const header = auto('Board header', 'HORIZONTAL', { padding: [0, inset], fill: 'bg/dark' });
+  fixed(header, screen.width, mobile ? 56 : 64);
+  header.primaryAxisAlignItems = 'SPACE_BETWEEN';
+  header.counterAxisAlignItems = 'CENTER';
+  header.appendChild(recoveryLogo(true));
+  const avatar = auto('Workspace avatar', 'HORIZONTAL', { fill: 'flow/active', radius: 'radius/full' });
+  fixed(avatar, mobile ? 32 : 36, mobile ? 32 : 36);
+  avatar.primaryAxisAlignItems = avatar.counterAxisAlignItems = 'CENTER';
+  avatar.appendChild(text('Initial', 'J', 'Label / Medium'));
+  header.appendChild(avatar);
+  screen.appendChild(header);
+
+  const title = text('Board title', '產品開發看板', mobile ? 'Heading / Auth Card' : 'Heading / H2');
+  screen.appendChild(title);
+  title.x = inset;
+  title.y = mobile ? 80 : 90;
+
+  const columns = auto('Kanban columns', 'HORIZONTAL', { gap: 16 });
+  screen.appendChild(columns);
+  columns.x = mobile ? -106 : 32;
+  columns.y = mobile ? 126 : 144;
+  const columnData = [
+    ['準備開始', '整理版本釋出清單', 'flow/ready'],
+    ['正在進行', '補上手機版工作區測試', 'flow/active'],
+    ['等待檢視', '確認驗證信文案', 'flow/review'],
+    ['已完成', '頭像上傳驗收', 'flow/done'],
+  ] as const;
+  const plusPath = '<path d="M12 3v18M3 12h18" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>';
+  for (const [name, task, color] of mobile ? columnData.slice(-1) : columnData) {
+    const width = mobile ? 288 : 280;
+    const column = auto(name, 'VERTICAL', { gap: 16, padding: [16, 12], fill: 'bg/subtle', stroke: 'border/strong', radius: 'radius/lg' });
+    fixed(column, width, mobile ? 620 : 568);
+    const heading = auto('Column heading', 'HORIZONTAL', { gap: 12, padding: [0, 4] });
+    heading.counterAxisAlignItems = 'CENTER';
+    heading.appendChild(recoveryRectangle('Column color', 8, 24, color, 4));
+    heading.appendChild(text('Name', name, 'Label / Medium'));
+    column.appendChild(heading);
+    const card = auto('Card', 'HORIZONTAL', { padding: [0, mobile ? 116 : 16], fill: 'bg/surface', radius: 'radius/md' });
+    fixed(card, width - 24, 60);
+    card.counterAxisAlignItems = 'CENTER';
+    card.appendChild(text('Card title', task));
+    column.appendChild(card);
+    const addCard = auto('Add card', 'HORIZONTAL', { gap: 8, padding: [4, 0, 0, mobile ? 116 : 8] });
+    addCard.counterAxisAlignItems = 'CENTER';
+    addCard.appendChild(icon('Plus', plusPath, 16));
+    addCard.appendChild(text('Label', '新增卡片', 'Body / Small', 'text/secondary'));
+    column.appendChild(addCard);
+    columns.appendChild(column);
+  }
+  const trigger = auto('Add column trigger', 'HORIZONTAL', { gap: 10, fill: 'bg/subtle', stroke: 'border/strong', radius: 'radius/md' });
+  fixed(trigger, mobile ? 176 : 192, 48);
+  trigger.primaryAxisAlignItems = trigger.counterAxisAlignItems = 'CENTER';
+  trigger.dashPattern = [6, 6];
+  trigger.appendChild(icon('Plus', plusPath, 16));
+  trigger.appendChild(text('Label', '新增欄位', 'Label / Medium'));
+  columns.appendChild(trigger);
+
+  if (mobile) {
+    const track = recoveryRectangle('Scroll track', 182, 4, 'border/strong', 2);
+    const thumb = recoveryRectangle('Scroll thumb', 52, 4, 'text/secondary', 2);
+    screen.appendChild(track);
+    screen.appendChild(thumb);
+    track.x = 104;
+    thumb.x = 234;
+    track.y = thumb.y = 772;
+  }
+}
+
+function addColumnScreen(viewport: AddColumnViewport): FrameNode {
+  const mobile = viewport === 'Mobile';
+  const width = mobile ? 390 : 1440;
+  const height = mobile ? 844 : 900;
+  const screen = figma.createFrame();
+  screen.name = `Board / Add Column / ${viewport} / ${width}×${height}`;
+  screen.resize(width, height);
+  screen.clipsContent = true;
+  applyFill(screen, 'bg/canvas');
+  tag(screen, 'screen');
+  addColumnBoardContext(screen, mobile);
+  const scrim = recoveryRectangle('Dialog scrim', width, height, 'text/on-coral', 0);
+  scrim.opacity = 0.56;
+  screen.appendChild(scrim);
+  scrim.constraints = { horizontal: 'STRETCH', vertical: 'STRETCH' };
+  const variant = componentVariant(addColumnDialogName, `Viewport=${viewport}`);
+  if (!variant) throw new Error(`Missing ${viewport} add column dialog.`);
+  const dialog = variant.createInstance();
+  const expectedHeight = mobile ? 422 : 364;
+  if (dialog.height !== expectedHeight) {
+    screen.remove();
+    dialog.remove();
+    throw new Error(`Expected the ${viewport} add column dialog to be ${expectedHeight}px tall.`);
+  }
+  screen.appendChild(dialog);
+  dialog.x = (width - dialog.width) / 2;
+  dialog.y = (height - dialog.height) / 2;
+  dialog.constraints = { horizontal: 'CENTER', vertical: 'CENTER' };
+  return screen;
+}
+
+function addColumnSection(): FrameNode {
+  const section = auto(`Section / ${addColumnSectionName}`, 'VERTICAL', { gap: 24 });
+  tag(section, addColumnScreensTag);
+  section.appendChild(text('Section title', addColumnSectionName, 'Heading / H2'));
+  const row = auto('Desktop and Mobile', 'HORIZONTAL', { gap: 48 });
+  section.appendChild(row);
+  try {
+    for (const viewport of addColumnViewports) row.appendChild(addColumnScreen(viewport));
+  } catch (error) {
+    section.remove();
+    throw error;
+  }
+  return section;
+}
+
+async function generateAddColumnOnly(): Promise<FrameNode> {
+  const screensRoot = await existingGeneratedRoot('03 · Screens', 'Flowboard Screens');
+  const componentsRoot = await existingGeneratedRoot('02 · Components', 'Flowboard Components');
+  if (!screensRoot || !componentsRoot) throw new Error('Open the Flowboard file with existing Screens and Components.');
+  await hydrateComponentCache();
+  await hydrateRecoveryTokens();
+  await figma.setCurrentPageAsync(componentsRoot.parent as PageNode);
+  const previousComponents = componentsRoot.children.find((child) => child.getPluginData(PLUGIN_KEY) === addColumnComponentsTag);
+  const previousScreens = screensRoot.children.find((child) => child.getPluginData(PLUGIN_KEY) === addColumnScreensTag);
+  const components = createAddColumnComponents(componentsRoot);
+  await figma.setCurrentPageAsync(screensRoot.parent as PageNode);
+  let section: FrameNode | undefined;
+  try {
+    section = addColumnSection();
+    screensRoot.insertChild(previousScreens ? screensRoot.children.indexOf(previousScreens) : screensRoot.children.length, section);
+  } catch (error) {
+    section?.remove();
+    await figma.setCurrentPageAsync(componentsRoot.parent as PageNode);
+    components.remove();
+    throw error;
+  }
+  previousScreens?.remove();
+  await figma.setCurrentPageAsync(componentsRoot.parent as PageNode);
+  previousComponents?.remove();
+  await figma.setCurrentPageAsync(screensRoot.parent as PageNode);
+  return section;
+}
+
 async function buildScreens(): Promise<FrameNode> {
   const generatedPageNames = [
     '03 · Auth · Login · Desktop', '04 · Auth · Login · Mobile', '05 · Auth · Signup · Desktop', '06 · Auth · Signup · Mobile',
@@ -5542,11 +5830,20 @@ async function buildScreens(): Promise<FrameNode> {
     section.appendChild(row); root.appendChild(section);
     if (group.name === 'Auth / Email Verification') root.appendChild(passwordRecoverySection());
   }
+  root.appendChild(addColumnSection());
   return root;
 }
 
 async function generate(action: GeneratorAction): Promise<void> {
   await ensureFonts();
+  if (action === 'board-add-column') {
+    postStatus('Creating native Add Column components and screens…');
+    const section = await generateAddColumnOnly();
+    figma.viewport.scrollAndZoomIntoView([section]);
+    postStatus('Completed: Board / Add Column · Desktop + Mobile.');
+    figma.notify('新增欄位的桌面與手機設計稿已完成。', { timeout: 5000 });
+    return;
+  }
   if (action === 'password-recovery') {
     postStatus('Creating Password Recovery components and eight screens…');
     const section = await generatePasswordRecoveryOnly();
@@ -5612,6 +5909,11 @@ async function generate(action: GeneratorAction): Promise<void> {
       const componentsRoot = await existingGeneratedRoot('02 · Components', 'Flowboard Components');
       if (!componentsRoot) throw new Error('Existing Flowboard Components are required.');
       createPasswordRecoveryComponents(componentsRoot);
+    }
+    if (!componentSets[addColumnSwatchName] || !componentSets[addColumnDialogName]) {
+      const componentsRoot = await existingGeneratedRoot('02 · Components', 'Flowboard Components');
+      if (!componentsRoot) throw new Error('Existing Flowboard Components are required.');
+      createAddColumnComponents(componentsRoot);
     }
     result = await buildScreens();
   }

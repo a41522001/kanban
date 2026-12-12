@@ -37,6 +37,7 @@ Current 表示目前採用的視覺參考，不代表畫面中的每項操作都
 | Notification item interactions | `notification-item-interactions.svg` | — | — | Current spec page |
 | Project member added notification detail | `project-member-added-notification-detail.svg` | — | `project-member-added-notification-detail-mobile.svg` | Current |
 | Board | `board-overview.svg` | `board-overview-tablet.svg` | `board-overview-mobile.svg` | Current |
+| Board · 新增欄位 | [`board-add-column-dialog.svg`](board-add-column-dialog.svg) | — | [`board-add-column-dialog-mobile.svg`](board-add-column-dialog-mobile.svg) | Current · SVG 視覺參考 |
 | Create card | `create-card-dialog.svg` | — | `create-card-dialog-mobile.svg` | Current |
 | Card detail | `card-detail.svg` | — | `card-detail-mobile.svg` | Current |
 | Create card · phase A | `card-create-dialog-phase-a.svg` | — | — | Current · Figma v16 已產生；Board 階段 A 只有標題與描述，手機由 Vue 響應式處理 |
@@ -63,6 +64,14 @@ Current 表示目前採用的視覺參考，不代表畫面中的每項操作都
 - Tablet 與 Mobile 透過水平捲動瀏覽欄位，並保留 scroll indicator；不可壓縮欄寬。
 - `44 × 44` Card drag handle 與 `40 × 40` Column drag handle 是操作元件，不是裝飾文字。
 - Board 必須包含進度、完成、soft lock、Add card、Add column 等不同卡片／欄位語意。
+
+### 新增欄位
+
+- 沿用 `board-overview.svg` 的虛線「新增欄位」入口，置於最後一欄右側。手機版水平捲動到末端即可操作。入口提供給 Project OWNER／EDITOR。
+- 使用現有 Dialog、Button、FormField 和 Input。桌面對話框寬 `520px`；手機保留左右各 `16px`，表單色票從一列改為兩列。
+- 欄位名稱必填，去除前後空白後最多 `80` 個字元。表單沿用 [既有欄位色票](../frontend/src/constants/boardColumnColors.ts)，預選珊瑚橘。色票只顯示顏色，選取狀態以勾號和外框識別；實作時提供各選項的無障礙名稱。
+- 開啟時焦點落在欄位名稱，空白時送出按鈕停用。超長或收到欄位驗證錯誤時，在名稱欄下方顯示錯誤。送出中顯示 loading 並停用輸入與關閉；伺服器錯誤以 Toast 提示並保留輸入。
+- 成功後關閉對話框，新欄位出現在看板最右側並顯示成功 Toast。其他已開啟同一看板的成員透過 `board:columnCreated` 看到更新。API 與權限依 [HTTP 規格](../docs/reference/http-api.md)。
 
 ## Workspace project overview contract
 
