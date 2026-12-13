@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844" viewBox="0 0 390 844" role="img" aria-labelledby="screen-title">
+  <title id="screen-title">Flowboard 編輯欄位｜手機</title>
+  <defs>
+    <style>
+      text{font-family:"Noto Sans TC","PingFang TC",Arial,sans-serif;fill:#29324A}
+      .title{font-size:20px;font-weight:700}
+      .label{font-size:14px;font-weight:700}
+      .body{font-size:14px}
+      .muted{font-size:13px;fill:#697287}
+      .inverse{fill:#F7F8FA}
+    </style>
+    <filter id="dialog-shadow" x="-8%" y="-20%" width="116%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#172033" flood-opacity=".24"/>
+    </filter>
+    <path id="plus" d="M8 2v12M2 8h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    <path id="close" d="m4 4 12 12m0-12L4 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    <g id="more">
+      <circle cx="3" cy="10" r="1.8" fill="currentColor"/>
+      <circle cx="10" cy="10" r="1.8" fill="currentColor"/>
+      <circle cx="17" cy="10" r="1.8" fill="currentColor"/>
+    </g>
+    <g id="grip">
+      <circle cx="2" cy="3" r="1.45" fill="currentColor"/>
+      <circle cx="2" cy="9" r="1.45" fill="currentColor"/>
+      <circle cx="2" cy="15" r="1.45" fill="currentColor"/>
+      <circle cx="8" cy="3" r="1.45" fill="currentColor"/>
+      <circle cx="8" cy="9" r="1.45" fill="currentColor"/>
+      <circle cx="8" cy="15" r="1.45" fill="currentColor"/>
+    </g>
+  </defs>
+  <g id="board-context" transform="translate(0 0)">
+    <rect x="0" y="0" width="390" height="844" rx="0" fill="#E9ECF1"/>
+    <rect x="0" y="0" width="390" height="56" rx="0" fill="#29324A"/>
+    <rect x="16" y="16" width="17" height="24" rx="6" fill="#DF6E51"/>
+    <rect x="41" y="22" width="17" height="18" rx="8" fill="#A9D2C8"/>
+    <text x="72" y="35" class="title inverse">Flowboard</text>
+    <circle cx="356" cy="28" r="17" fill="#A9D2C8"/>
+    <text x="356" y="33" class="label" text-anchor="middle">J</text>
+    <text x="16" y="103" class="title">產品開發看板</text>
+    <rect x="330" y="74" width="44" height="44" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+    <use href="#more" x="342" y="86" color="#29324A"/>
+    <g id="board-column-2" transform="translate(16 130)">
+      <rect x="0" y="0" width="288" height="620" rx="12" fill="#F7F8FA" stroke="#CDD3DE"/>
+      <rect x="12" y="18" width="7" height="24" rx="3.5" fill="#E6B960"/>
+      <use href="#grip" x="31" y="21" color="#929BAD"/>
+      <text x="56" y="35" class="label">等待檢視</text>
+      <text x="124" y="35" class="muted">3</text>
+      <use href="#more" x="252" y="20" color="#697287"/>
+      <rect x="12" y="60" width="264" height="64" rx="9" fill="#FFF" stroke="#E4E8EF"/>
+      <use href="#grip" x="28" y="83" color="#A2AABC"/>
+      <text x="56" y="97" class="body">確認驗證信文案</text>
+      <rect x="12" y="136" width="264" height="64" rx="9" fill="#FFF" stroke="#E4E8EF"/>
+      <use href="#grip" x="28" y="159" color="#A2AABC"/>
+      <text x="56" y="173" class="body">檢查登入頁版面</text>
+      <rect x="12" y="212" width="264" height="64" rx="9" fill="#FFF" stroke="#E4E8EF"/>
+      <use href="#grip" x="28" y="235" color="#A2AABC"/>
+      <text x="56" y="249" class="body">測試頭像上傳</text>
+      <use href="#plus" x="20" y="301" color="#697287"/>
+      <text x="46" y="314" class="muted">新增卡片</text>
+    </g>
+    <g id="board-column-3" transform="translate(320 130)">
+      <rect x="0" y="0" width="288" height="620" rx="12" fill="#F7F8FA" stroke="#CDD3DE"/>
+      <rect x="12" y="18" width="7" height="24" rx="3.5" fill="#907ECE"/>
+      <use href="#grip" x="31" y="21" color="#929BAD"/>
+      <text x="56" y="35" class="label">已完成</text>
+      <text x="124" y="35" class="muted">3</text>
+      <use href="#more" x="252" y="20" color="#697287"/>
+      <rect x="12" y="60" width="264" height="64" rx="9" fill="#FFF" stroke="#E4E8EF"/>
+      <use href="#grip" x="28" y="83" color="#A2AABC"/>
+      <text x="56" y="97" class="body">頭像上傳驗收</text>
+      <rect x="12" y="136" width="264" height="64" rx="9" fill="#FFF" stroke="#E4E8EF"/>
+      <use href="#grip" x="28" y="159" color="#A2AABC"/>
+      <text x="56" y="173" class="body">修正新增專案圖示</text>
+      <rect x="12" y="212" width="264" height="64" rx="9" fill="#FFF" stroke="#E4E8EF"/>
+      <use href="#grip" x="28" y="235" color="#A2AABC"/>
+      <text x="56" y="249" class="body">驗證看板即時同步</text>
+      <use href="#plus" x="20" y="301" color="#697287"/>
+      <text x="46" y="314" class="muted">新增卡片</text>
+    </g>
+    <rect x="104" y="772" width="182" height="4" rx="2" fill="#CDD3DE"/>
+    <rect x="198" y="772" width="52" height="4" rx="2" fill="#697287"/>
+  </g>
+  <rect x="0" y="0" width="390" height="844" rx="0" fill="#172033" opacity=".56"/>
+  <g id="edit-column-dialog" transform="translate(16 211)">
+    <rect width="358" height="422" rx="12" fill="#FFF" filter="url(#dialog-shadow)"/>
+    <text x="20" y="44" class="title">編輯欄位</text>
+    <g id="close-action" transform="translate(294 17)">
+      <rect width="44" height="44" rx="9" fill="#F7F8FA"/>
+      <use href="#close" x="12" y="12" color="#697287"/>
+    </g>
+    <path d="M20 76h318" stroke="#D7DCE5"/>
+    <g id="column-name" transform="translate(20 98)">
+      <text y="13" class="label">欄位名稱</text>
+      <text x="62" y="13" class="label" style="fill:#B33B2E">*</text>
+      <rect x="-3" y="21" width="324" height="54" rx="12" fill="#FCE5DF"/>
+      <rect y="24" width="318" height="48" rx="9" fill="#FFF" stroke="#DF6E51"/>
+      <text x="15" y="54" font-size="16">等待檢視</text>
+      <path d="M82 39v18" stroke="#29324A"/>
+    </g>
+    <g id="column-colors" transform="translate(20 190)">
+      <text y="13" class="label">欄位顏色</text>
+      <g id="swatch-0" transform="translate(0 25)">
+        <rect x="0" y="0" width="155" height="48" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+        <circle cx="77.5" cy="24.0" r="12" fill="#DF6E51"/>
+      </g>
+      <g id="swatch-1" transform="translate(163 25)">
+        <rect x="0" y="0" width="155" height="48" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+        <circle cx="77.5" cy="24.0" r="12" fill="#A9D2C8"/>
+      </g>
+      <g id="selected-amber" transform="translate(0 81)">
+        <rect x="0" y="0" width="155" height="48" rx="9" fill="#FFF7E5" stroke="#A97520"/>
+        <circle cx="77.5" cy="24.0" r="12" fill="#E6B960"/>
+        <path d="m123 24 4 4 8-8" fill="none" stroke="#29324A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <g id="swatch-3" transform="translate(163 81)">
+        <rect x="0" y="0" width="155" height="48" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+        <circle cx="77.5" cy="24.0" r="12" fill="#907ECE"/>
+      </g>
+    </g>
+    <g id="dialog-actions">
+      <rect x="20" y="346" width="96" height="48" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+      <text x="68" y="375" text-anchor="middle" class="label">取消</text>
+      <rect x="128" y="346" width="210" height="48" rx="9" fill="#DF6E51"/>
+      <text x="233" y="375" text-anchor="middle" class="label inverse">儲存變更</text>
+    </g>
+  </g>
+</svg>

@@ -38,6 +38,10 @@ Current 表示目前採用的視覺參考，不代表畫面中的每項操作都
 | Project member added notification detail | `project-member-added-notification-detail.svg` | — | `project-member-added-notification-detail-mobile.svg` | Current |
 | Board | `board-overview.svg` | `board-overview-tablet.svg` | `board-overview-mobile.svg` | Current |
 | Board · 新增欄位 | [`board-add-column-dialog.svg`](board-add-column-dialog.svg) | — | [`board-add-column-dialog-mobile.svg`](board-add-column-dialog-mobile.svg) | Current · SVG 視覺參考 |
+| Board · Edit Column | [`board-edit-column-dialog.svg`](board-edit-column-dialog.svg) | — | [`board-edit-column-dialog-mobile.svg`](board-edit-column-dialog-mobile.svg) | Current · [Figma v20](../figma-plugin/README.md#v20-欄位編輯與封存管理) |
+| Board · Archive Column | [`board-archive-column-dialog.svg`](board-archive-column-dialog.svg) | — | [`board-archive-column-dialog-mobile.svg`](board-archive-column-dialog-mobile.svg) | Current · [Figma v20](../figma-plugin/README.md#v20-欄位編輯與封存管理) |
+| Board · Archived Columns | [`board-archive-columns.svg`](board-archive-columns.svg) | — | [`board-archive-columns-mobile.svg`](board-archive-columns-mobile.svg) | Current · [Figma v20](../figma-plugin/README.md#v20-欄位編輯與封存管理) |
+| Board · Archived Cards | [`board-archive-cards.svg`](board-archive-cards.svg) | — | [`board-archive-cards-mobile.svg`](board-archive-cards-mobile.svg) | Current · [Figma v20](../figma-plugin/README.md#v20-欄位編輯與封存管理) |
 | Create card | `create-card-dialog.svg` | — | `create-card-dialog-mobile.svg` | Current |
 | Card detail | `card-detail.svg` | — | `card-detail-mobile.svg` | Current |
 | Create card · phase A | `card-create-dialog-phase-a.svg` | — | — | Current · Figma v16 已產生；Board 階段 A 只有標題與描述，手機由 Vue 響應式處理 |

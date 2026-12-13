@@ -26,9 +26,11 @@ npm run watch
 2. 在 Canvas 按右鍵，選擇 `Plugins` → `Development` → `Import plugin from manifest…`。
 3. 選取 `/Volumes/Crucial X9/practice/websocket/kanban/figma-plugin/manifest.json`。
 4. 選擇 `Plugins` → `Development` → `Flowboard Native Design Generator`。
-5. 本次 Board 階段 A+ 的類別與標籤畫面按 `Board Phase A+ · category, labels`；它只更新階段 A+ 區塊。Board 階段 A 的卡片畫面按 `Board Phase A · card dialogs, states`；它只更新階段 A 卡片區塊。頭像設定畫面按 `Avatar Settings · dialog, states, entry`；它只更新頭像區塊。驗證信畫面按 `Email Verification · 4 desktop screens`。`Generate All` 會重建全部 Generator 畫面，僅在要同步整個設計系統時使用。
+5. 欄位管理按 `Board · 編輯與封存管理（8 張）`。Board 階段 A+ 的類別與標籤畫面按 `Board Phase A+ · category, labels`；它只更新階段 A+ 區塊。Board 階段 A 的卡片畫面按 `Board Phase A · card dialogs, states`；它只更新階段 A 卡片區塊。頭像設定畫面按 `Avatar Settings · dialog, states, entry`；它只更新頭像區塊。驗證信畫面按 `Email Verification · 4 desktop screens`。`Generate All` 會重建全部 Generator 畫面，僅在要同步整個設計系統時使用。
 
-目前 UI 版本標記為 `v19`。在既有 Flowboard 檔案中按 `Board · 新增欄位`，即可生成桌面與手機設計稿。專用指令沿用文件裡的 Button 元件和色彩變數，重跑時依 Plugin 標記替換新增欄位的元件與畫面。`Generate All` 也包含這兩張畫面。
+目前 UI 版本標記為 `v20`。欄位管理的專用按鈕會更新[八張畫面與六組元件](#v20-欄位編輯與封存管理)。
+
+v19 新增 `Board · 新增欄位`。在既有 Flowboard 檔案中按 `Board · 新增欄位`，即可生成桌面與手機設計稿。專用指令沿用文件裡的 Button 元件和色彩變數，重跑時依 Plugin 標記替換新增欄位的元件與畫面。`Generate All` 也包含這兩張畫面。
 
 v18 新增 `Password Recovery · 8 screens`。此指令沿用共用 Button、Input 和既有色彩變數，將品牌元件與狀態圖示 variants 放在 `02 · Components`，並在 `03 · Screens` 的 `Auth / Password Recovery` 建立八張畫面。同一區塊重跑時依 Plugin 的標記替換。`Generate All` 也包含這些畫面。
 
@@ -54,6 +56,27 @@ v12 新增 `Project Member Candidate`、`Project Role Option`、`Project Add Mem
 
 2026-09-20 已在 Figma Desktop 的既有 `Flowboard — Native Design System` 連續執行兩次 v13 `Generate All`；兩次皆完成 Foundations、Components 與 Screens，`Flowboard Screens` 未累積重複 generated roots。已確認 `Project Member Added Notification Detail Dialog` 有 Desktop／Mobile 兩個 variants，兩個 Screen 均使用 Instances，並完成 runtime／visual check。
 
+
+## v20 欄位編輯與封存管理
+
+在既有 Flowboard 檔案執行 `Board · 編輯與封存管理（8 張）`，會選取 `03 · Screens` → `Flowboard Screens` → `Section / Board / Column Management`。四組畫面依序排列，每組左側是桌面版，右側是手機版。兩個封存管理分頁各有自己的畫面，桌面使用 496px 右側面板，手機使用全螢幕。
+
+| 畫面 | Desktop 1440 × 900 | Mobile 390 × 844 | 呈現狀態 |
+| --- | --- | --- | --- |
+| `Board / Edit Column` | [board-edit-column-dialog.svg](../design/board-edit-column-dialog.svg) | [board-edit-column-dialog-mobile.svg](../design/board-edit-column-dialog-mobile.svg) | 帶入「等待檢視」，選取琥珀黃色票，僅顯示色點、外框與勾號 |
+| `Board / Archive Column` | [board-archive-column-dialog.svg](../design/board-archive-column-dialog.svg) | [board-archive-column-dialog-mobile.svg](../design/board-archive-column-dialog-mobile.svg) | 確認封存「等待檢視」與其中 3 張卡片，說明還原方式 |
+| `Board / Archived Columns` | [board-archive-columns.svg](../design/board-archive-columns.svg) | [board-archive-columns-mobile.svg](../design/board-archive-columns-mobile.svg) | 搜尋欄位名稱、卡片數、封存時間和還原動作 |
+| `Board / Archived Cards` | [board-archive-cards.svg](../design/board-archive-cards.svg) | [board-archive-cards-mobile.svg](../design/board-archive-cards-mobile.svg) | 搜尋卡片標題、原欄色票和名稱、封存時間及原欄封存時的停用提示 |
+
+`02 · Components` → `Board Management components` 包含六組 Component Set。
+
+- `Board Edit Column Dialog` 與 `Board Archive Column Dialog` 各有 Desktop、Mobile 兩種尺寸。編輯表單沿用 `Board Column Swatch` 和 `Button`。
+- `Board Archive Action` 分為 Archive、Restore、Blocked。`Board Archive Row` 分為 Column、Card、Blocked。各狀態都有兩種尺寸。
+- `Board Archive Sheet` 依 Viewport、Tab 切換欄位或卡片清單。`Board Management Context` 提供封存前的桌面和手機背景，以及封存後的桌面背景。
+
+專用指令先讀取既有 Button、色票和變數，產生並檢查新畫面後才替換帶有 `board-management` 標記的兩個區塊。要保留手動修改，請先把畫面複製到生成區塊外。`Generate All` 與 `Screens` 也已接入此組畫面。
+
+2026-12-13 在 Figma Desktop 的既有 Flowboard 檔案連續執行兩次專用指令。兩次均通過 8/8 畫面尺寸檢查，畫布保留一組欄位管理畫面及原本的新增欄位區塊。抽查手機版封存清單，原欄位名稱可選取為 Noto Sans TC 文字圖層。
 
 ## v19 新增欄位
 
