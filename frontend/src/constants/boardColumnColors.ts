@@ -10,16 +10,16 @@ interface BoardColumnColorClasses {
  */
 export const boardColumnColorMap = {
   coral: {
-    accentClass: 'board__column-accent--coral',
+    accentClass: 'bg-flow-ready',
   },
   mint: {
-    accentClass: 'board__column-accent--mint',
+    accentClass: 'bg-flow-active',
   },
   amber: {
-    accentClass: 'board__column-accent--amber',
+    accentClass: 'bg-flow-review',
   },
   violet: {
-    accentClass: 'board__column-accent--violet',
+    accentClass: 'bg-flow-done',
   },
 } as const satisfies Record<BoardColumnColorKey, BoardColumnColorClasses>;
 

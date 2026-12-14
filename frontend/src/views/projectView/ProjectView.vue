@@ -9,7 +9,7 @@
           <span class="board__header-divider" aria-hidden="true" />
           <RouterLink class="board__back-link" :to="{ name: 'workspace' }">
             <ArrowLeft :size="16" aria-hidden="true" />
-            <span>{{ t('board.backToWorkspace') }}</span>
+            <span class="max-[26rem]:sr-only">{{ t('board.backToWorkspace') }}</span>
           </RouterLink>
         </div>
         <UserMenu v-if="userStore.user" :user="userStore.user" />
@@ -32,7 +32,11 @@
     </div>
 
     <div v-else-if="boardColumns.length === 0" class="board__state" role="status">
-      目前沒有可顯示的欄位。
+      <p>目前沒有可顯示的欄位。</p>
+      <Button v-if="canEdit" @click="isAddColumnOpen = true">
+        <Plus aria-hidden="true" />
+        新增欄位
+      </Button>
     </div>
 
     <template v-else>
@@ -57,6 +61,8 @@
         <section
           v-for="column in boardColumns"
           :key="column.id"
+          ref="columnElements"
+          tabindex="-1"
           class="board__column"
           :data-board-column-id="column.id"
         >
@@ -148,9 +154,25 @@
             <span>新增卡片</span>
           </Button>
         </section>
+        <Button
+          v-if="canEdit"
+          variant="outline"
+          class="h-12 w-48 self-start border-dashed border-border-strong bg-auth-page text-content-secondary hover:border-action-primary hover:text-action-primary-hover"
+          @click="isAddColumnOpen = true"
+        >
+          <Plus aria-hidden="true" />
+          新增欄位
+        </Button>
       </VueDraggable>
     </template>
 
+    <DialogAddColumn
+      v-if="isAddColumnOpen && canEdit"
+      :project-id="projectId"
+      @close="isAddColumnOpen = false"
+      @created="handleColumnCreated"
+      @stale="handleColumnAccessError"
+    />
     <DialogAddCard
       v-model:open="isAddCardOpen"
       :column="addCardColumn"
@@ -181,6 +203,7 @@
 <script setup lang="ts">
 import Logo from '@/components/shared/Logo/Logo.vue';
 import BoardCard from '@/components/board/BoardCard.vue';
+import DialogAddColumn from '@/components/board/DialogAddColumn.vue';
 import DialogAddCard from '@/components/board/DialogAddCard.vue';
 import DialogCardDetail from '@/components/board/DialogCardDetail.vue';
 import UserMenu from '@/components/account/UserMenu/UserMenu.vue';
@@ -190,6 +213,7 @@ import { useProjectStore } from '@/stores/project';
 import { useI18n } from 'vue-i18n';
 import type {
   AddCategoryResult,
+  AddColumnResult,
   ArchiveCardResult,
   BoardCardSnapshot,
   BoardColumnSnapshot,
@@ -201,7 +225,7 @@ import { boardColumnColorMap } from '@/constants/boardColumnColors';
 import { getBoardSnapshotApi, moveCardApi, moveColumnApi } from '@/services/board';
 import { getApiErrorResponse } from '@/services/http';
 import { ApiCode } from '@kanban/contracts/api';
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch, watchPostEffect } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { toast } from 'vue-sonner';
 import { ArrowLeft, GripVertical, Move, Plus, WifiOff } from 'lucide-vue-next';
@@ -365,6 +389,42 @@ const boardEventHandlers: BoardEventHandlers = {
   'board:columnMoved': ({ projectId: eventProjectId, ...result }) =>
     sync.receive(eventProjectId, { kind: 'columnMoved', result }),
 };
+
+const isAddColumnOpen = ref(false);
+const pendingColumnId = ref<string | null>(null);
+const columnElements = useTemplateRef<HTMLElement[]>('columnElements');
+
+const handleColumnCreated = (result: AddColumnResult) => {
+  isAddColumnOpen.value = false;
+  receiveChange({ kind: 'columnCreated', result });
+  pendingColumnId.value = result.column.id;
+  toast.success('已新增欄位');
+};
+
+// 只有本分頁的 HTTP 成功才設定目標。Socket 可能先抵達，也可能正在等快照重新載入。
+watchPostEffect(() => {
+  const id = pendingColumnId.value;
+  if (!id || !boardColumns.value.some((column) => column.id === id)) return;
+  const target = columnElements.value?.find((element) => element.dataset.boardColumnId === id);
+  if (!target) return;
+  pendingColumnId.value = null;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({
+    block: 'nearest',
+    inline: 'nearest',
+    behavior: prefersReducedMotion ? 'instant' : 'smooth',
+  });
+});
+
+const handleColumnAccessError = () => {
+  isAddColumnOpen.value = false;
+  void loadBoard({ silent: true });
+};
+
+watch([projectId, canEdit, loadError], () => {
+  isAddColumnOpen.value = false;
+  pendingColumnId.value = null;
+});
 
 const openAddCard = (column: BoardColumnSnapshot) => {
   addCardColumn.value = column;
@@ -581,6 +641,8 @@ const handleProjectAccessLost = (reason: ProjectMemberRemovedPayload['reason']) 
   if (hasExitedCurrentProject) return;
   hasExitedCurrentProject = true;
   const lostProjectId = projectId.value;
+  isAddColumnOpen.value = false;
+  pendingColumnId.value = null;
   isAddCardOpen.value = false;
   isCardOpen.value = false;
   selectedCardId.value = null;

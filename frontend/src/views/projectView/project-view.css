@@ -5,7 +5,7 @@
 }
 
 .board__header {
-  @apply bg-content-primary px-4 py-3.5 sm:px-7 sm:py-4;
+  @apply bg-content-primary px-4 py-3.5 max-[22rem]:px-2 sm:px-7 sm:py-4;
 }
 
 .board__header-content {
@@ -17,7 +17,7 @@
 }
 
 .board__header-divider {
-  @apply h-5 w-px shrink-0 bg-content-on-dark/20;
+  @apply h-5 w-px shrink-0 bg-content-on-dark/20 max-[22rem]:hidden;
 }
 
 .board__back-link {
@@ -45,27 +45,11 @@
 }
 
 .board__column-accent {
-  @apply h-6 w-2 rounded-2xl;
-}
-
-.board__column-accent--coral {
-  @apply bg-flow-ready;
-}
-
-.board__column-accent--mint {
-  @apply bg-flow-active;
-}
-
-.board__column-accent--amber {
-  @apply bg-flow-review;
-}
-
-.board__column-accent--violet {
-  @apply bg-flow-done;
+  @apply h-6 w-2 shrink-0 rounded-2xl;
 }
 
 .board__column-title {
-  @apply font-bold text-content-primary;
+  @apply min-w-0 font-bold wrap-anywhere text-content-primary;
 }
 
 .board__cards-area {
