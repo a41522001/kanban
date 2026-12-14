@@ -1,6 +1,6 @@
 # 進度
 
-最後更新：2026-12-13。本文是**唯一**記錄整體狀態的地方；各功能的細部步驟寫在 `features/` 對應的文件。2026-09 至 10-06 的歷史驗收紀錄已刪除，可從 git 歷史查看 `docs/progress.md` 的舊版本。
+最後更新：2026-12-14。本文是**唯一**記錄整體狀態的地方；各功能的細部步驟寫在 `features/` 對應的文件。2026-09 至 10-06 的歷史驗收紀錄已刪除，可從 git 歷史查看 `docs/progress.md` 的舊版本。
 
 ## 分支與上線限制
 
@@ -21,6 +21,7 @@
 | 通知             | 🔄          | 列表、未讀數、單筆／全部已讀、Socket 即時推送。未讀通知左下顯示時間，右下提供「標記為已讀」細框文字按鈕（方案 D） | cursor／filters（目前只回最新 20 筆）、重連後補抓、跨分頁同步                                                                                                                                                                                                            |
 | Project          | 🔄          | 建立、列表（含 `currentUserRole`）、置頂、成員清單（含 `isCurrentUser` 與頭像）、候選人、新增成員、成員加入通知；2026-12-11 完成成員角色修改、移除成員、自行離開專案、雙分頁「管理專案成員」彈窗與跨實例 Socket 驅逐／即時降權（[規格](features/project-members.md)） | 詳情、編輯、封存 |
 | Board | 🔄 | 欄位讀取（2026-10-30 補上讀取權限）、新增欄位 API、Card 新增／編輯／封存（階段 A）、類別、拖曳卡片並存檔（階段 B，2026-11-06：`moveCard` API、把手拖曳、「移動至…」）、多人即時同步（階段 C，2026-11-09：project room、6 種事件廣播、前端佇列與漏號重新載入、對話框衝突、斷線提示）、欄位拖曳與卡片拖曳鎖（階段 D，2026-11-16）、點擊看板左上角 Flowboard Logo 可返回 `/workspace`。新增欄位的桌面與手機 SVG、Figma Generator v19 已完成，2026-12-13 確認欄位管理與封存還原規格，並完成 Figma v20 八張設計稿。 | B-2 手機長按未實機測試。新增欄位前端、編輯、封存與還原見[階段 E～I](#board-欄位管理與封存還原)。 |
+| Guest Demo | 暫停討論，未實作 | [前三輪規格草案](features/guest-demo.md)已整理，涵蓋體驗流程、權限、帳號模型與示範資料。 | 完成欄位與卡片功能後，先核對 Q9，再從 [Round 3.5（Q25～Q27）](features/guest-demo.md#待確認事項) 續談，之後確認 Session、配額與清理。 |
 | 頭像             | 🔄 本機完成 | 步驟 0–10：上傳、裁切、錯誤處理、刪除、次數限制、背景 Worker 產生 sm／lg、成員清單顯示                                                                                                                                                                                                                                      | 步驟 11 GCP Cloud Storage（2026-11-03 規格已確認，見 [頭像規格](features/avatar.md) §0.4；11-1～11-3 完成（2026-11-26，本機以 gcloud ADC 模擬 `kanban-dev`），11-4 的 prod bucket 與 `kanban-app` 已建立（2026-11-27），Cloudflare Worker 等網域與 HTTPS）、步驟 12 部署 |
 | Logging | 🔄 正式環境待部署 | API 與 worker 共用 pino、`event` 欄位、`requestId`、5xx 由 Filter 統一記錄、Worker job 記錄、本機 Seq。正式環境的 Seq 已加入 Compose，VM 上的 `/app/.env.seq` 已建立並確認權限為 `600`（[Logging 規格](architecture/logging.md)） | 部署後以管理員帳號登入 Seq，確認 API／worker 日誌並設定保存天數；其他待辦見 Logging 規格 §9.1 |
 | Config Namespace | ✅          | 2026-11-03：8 個 namespace（`src/config/namespaces/`）、`getValidatedEnv()`、`ConfigService<AppConfig, true>` 點路徑讀值；19 個使用端與 7 個 spec 已遷移（含 `socket.service.ts`），新增 `namespaces.spec.ts`                                                                                                               | `gcs` namespace 於頭像 GCS 步驟 11-2 新增                                                                                                                                                                                                                                |
