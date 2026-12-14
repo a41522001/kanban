@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="screen-title">
+  <title id="screen-title">Flowboard 新增欄位｜桌面</title>
+  <defs>
+    <style>
+      text{font-family:"Noto Sans TC","PingFang TC",Arial,sans-serif;fill:#29324A}
+      .title{font-size:24px;font-weight:700}
+      .label{font-size:14px;font-weight:700}
+      .body{font-size:14px}
+      .muted{font-size:13px;fill:#697287}
+      .inverse{fill:#F7F8FA}
+    </style>
+    <filter id="dialog-shadow" x="-20%" y="-25%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="14" stdDeviation="22" flood-color="#172033" flood-opacity=".24"/>
+    </filter>
+    <path id="plus" d="M8 2v12M2 8h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    <path id="close" d="m4 4 12 12m0-12L4 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    <g id="column-shell">
+      <rect width="280" height="568" rx="12" fill="#F7F8FA" stroke="#CDD3DE"/>
+      <rect x="12" y="56" width="256" height="60" rx="9" fill="#FFF"/>
+      <use href="#plus" x="20" y="138" color="#697287"/>
+      <text x="44" y="151" class="muted">新增卡片</text>
+    </g>
+  </defs>
+
+  <g id="board-context">
+    <rect width="1440" height="900" fill="#E9ECF1"/>
+    <rect width="1440" height="64" fill="#29324A"/>
+    <rect x="32" y="20" width="18" height="24" rx="6" fill="#DF6E51"/>
+    <rect x="60" y="26" width="18" height="18" rx="8" fill="#A9D2C8"/>
+    <text x="98" y="43" class="title inverse">Flowboard</text>
+    <circle cx="1388" cy="32" r="18" fill="#A9D2C8"/>
+    <text x="1388" y="37" text-anchor="middle" class="label">J</text>
+    <text x="32" y="118" class="title">產品開發看板</text>
+
+    <g transform="translate(32 144)">
+      <use href="#column-shell"/>
+      <rect x="16" y="16" width="8" height="24" rx="4" fill="#DF6E51"/>
+      <text x="36" y="33" class="label">準備開始</text>
+      <text x="28" y="91" class="body">整理版本釋出清單</text>
+    </g>
+    <g transform="translate(328 144)">
+      <use href="#column-shell"/>
+      <rect x="16" y="16" width="8" height="24" rx="4" fill="#A9D2C8"/>
+      <text x="36" y="33" class="label">正在進行</text>
+      <text x="28" y="91" class="body">補上手機版工作區測試</text>
+    </g>
+    <g transform="translate(624 144)">
+      <use href="#column-shell"/>
+      <rect x="16" y="16" width="8" height="24" rx="4" fill="#E6B960"/>
+      <text x="36" y="33" class="label">等待檢視</text>
+      <text x="28" y="91" class="body">確認驗證信文案</text>
+    </g>
+    <g transform="translate(920 144)">
+      <use href="#column-shell"/>
+      <rect x="16" y="16" width="8" height="24" rx="4" fill="#907ECE"/>
+      <text x="36" y="33" class="label">已完成</text>
+      <text x="28" y="91" class="body">頭像上傳驗收</text>
+    </g>
+    <g id="add-column-trigger" transform="translate(1216 144)">
+      <rect width="192" height="48" rx="9" fill="#F7F8FA" stroke="#CDD3DE" stroke-dasharray="6 6"/>
+      <use href="#plus" x="49" y="16" color="#697287"/>
+      <text x="75" y="30" class="label">新增欄位</text>
+    </g>
+  </g>
+
+  <rect width="1440" height="900" fill="#172033" opacity=".56"/>
+
+  <g id="add-column-dialog" transform="translate(460 268)">
+    <rect width="520" height="364" rx="12" fill="#FFF" filter="url(#dialog-shadow)"/>
+    <text x="32" y="49" class="title">新增欄位</text>
+    <g id="close-action" transform="translate(444 20)">
+      <rect width="44" height="44" rx="9" fill="#F7F8FA"/>
+      <use href="#close" x="12" y="12" color="#697287"/>
+    </g>
+    <path d="M32 80h456" stroke="#D7DCE5"/>
+
+    <g id="column-name" transform="translate(32 103)">
+      <text y="13" class="label">欄位名稱<tspan dx="6" fill="#B33B2E">*</tspan></text>
+      <rect x="-3" y="21" width="462" height="54" rx="12" fill="#FCE5DF"/>
+      <rect y="24" width="456" height="48" rx="9" fill="#FFF" stroke="#DF6E51"/>
+      <text x="14" y="53" class="body">等待部署</text>
+      <path d="M73 39v18" stroke="#29324A"/>
+    </g>
+
+    <g id="column-colors" transform="translate(32 195)">
+      <text y="13" class="label">欄位顏色</text>
+      <g id="selected-coral" transform="translate(0 25)">
+        <rect width="108" height="60" rx="9" fill="#FCE5DF" stroke="#C4573E"/>
+        <circle cx="54" cy="30" r="14" fill="#DF6E51"/>
+        <path d="m88 17 3 3 6-6" fill="none" stroke="#29324A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <g transform="translate(116 25)">
+        <rect width="108" height="60" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+        <circle cx="54" cy="30" r="14" fill="#A9D2C8"/>
+      </g>
+      <g transform="translate(232 25)">
+        <rect width="108" height="60" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+        <circle cx="54" cy="30" r="14" fill="#E6B960"/>
+      </g>
+      <g transform="translate(348 25)">
+        <rect width="108" height="60" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+        <circle cx="54" cy="30" r="14" fill="#907ECE"/>
+      </g>
+    </g>
+
+    <g id="dialog-actions">
+      <rect x="308" y="300" width="72" height="44" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+      <text x="344" y="327" text-anchor="middle" class="label">取消</text>
+      <rect x="392" y="300" width="96" height="44" rx="9" fill="#DF6E51"/>
+      <text x="440" y="327" text-anchor="middle" class="label inverse">新增欄位</text>
+    </g>
+  </g>
+</svg>

@@ -2,6 +2,8 @@
 
 日期：2026-10-30。狀態：**階段 A、A+（類別）、B、C 完成**（C：2026-11-09）；D 完成（D-3、D-4：2026-11-16）（§8，2026-11-11 grill Q1–Q14，Q15–Q17 於 11-12～11-13 補充）。
 
+2026-12-13 確認[欄位管理與封存還原](#10-欄位管理與封存還原)（階段 E～I）。§1～9 保留 A～D 的實作紀錄，後續調整以 §10 為準。交付狀態見[進度](../progress.md)。
+
 本文取代 2026-09 撰寫、彼此衝突的四份舊規格（Board API 與 WebSocket、看板拖曳與滑動、Project 拖曳與 Redis Lock、Kanban Domain）。規則由使用者以 grill 逐項確認（Q1–Q19）。舊規格仍有用的內容已併入本文（§4.5、§6.1、§8），2026-10-30 刪除，需要時可從 git 歷史查看。
 
 ## 1. 名詞與邊界
@@ -19,7 +21,12 @@
 | **B** | 拖曳卡片（同欄、跨欄）並存檔 | 重新整理後順序保留 |
 | C | 多人即時同步 | 看到別人的修改 |
 | D | 欄位拖曳存檔與同步；卡片拖曳鎖與「有人正在移動」提示（§8） | 協作時不亂 |
-| 之後 | Checklist、到期日、成員、活動紀錄、還原封存 | — |
+| E | 新增欄位前端 | 空看板和既有看板都可新增 |
+| F | 編輯欄位 | 名稱與色票可修改並同步 |
+| G | 封存欄位 | 確認後隱藏整欄，保留各卡片狀態 |
+| H | 封存管理 | 可查詢及還原欄位、卡片，與 G 一起上線 |
+| I | 協作與整合驗收 | 驗證併發、斷線、權限和草稿處理 |
+| 之後 | Checklist、到期日、成員、活動紀錄 | — |
 
 ## 3. 權限（Q7）
 
@@ -31,6 +38,7 @@
 | EDITOR | ✅ | ✅ |
 | VIEWER | ✅ | ❌ |
 
+- 階段 E～I 的欄位操作、查閱封存清單與還原限 OWNER／EDITOR。VIEWER 只能讀取一般看板。
 - Project 或 Workspace 已封存時，任何人都不能修改。
 - 非成員、Project／Workspace 已封存、資源不存在，一律回 **404 / ResourceNotFound (3001)**，不透露資源是否存在。
 - **修改卡片時，VIEWER 也回 404**（2026-11-02 決定）：權限以單一查詢檢查「OWNER 或 EDITOR」，分不出 VIEWER 與非成員。前端不對 VIEWER 顯示修改入口，正常使用不會遇到。與 `addColumn` 對 VIEWER 回 403 的既有行為不同。
@@ -42,7 +50,7 @@
 
 `id`、`projectId`、`title`、`colorKey`、`position`、`version`、`archivedAt`、`createdAt`、`updatedAt`。
 
-### 4.2 Card（Q6，待建立）
+### 4.2 Card（Q6，已建立）
 
 | 欄位 | 型別 | 說明 |
 | --- | --- | --- |
@@ -57,7 +65,7 @@
 | `createdAt`、`updatedAt` | DateTime | |
 
 - **不存 `projectId`**：載入看板時卡片掛在欄位底下查詢；編輯時以 `card → column → project` 關聯條件檢查權限。只有一個資料來源，不會出現卡片與欄位的專案不一致。
-- 只能封存，不能刪除（Q8）；階段 A 不做還原。
+- 只能封存，不能刪除（Q8）；階段 H 補上還原（§10.2）。
 
 ### 4.3 排序（Q5、Q16）
 
@@ -147,7 +155,7 @@ A+ 追加（§4.5，Q9–Q12、Q18）：
 
 - 編輯與封存帶 `expectedVersion`；與資料庫不符時回 **409**，不覆蓋別人的修改。編輯成功時 `version` +1。
 - 版本衝突回 **409 / CardVersionConflict (7001)**（2026-11-03 決定）；Board 相關錯誤碼使用 7xxx。
-- 編輯時 `description` 分三種情況（2026-11-03 決定）：沒有送這個欄位＝不改；空字串或只有空白＝清空（存成 null）；有內容＝更新。標題與描述都沒送時回 400，避免什麼都沒改卻讓 `version` +1。
+- 編輯時 `description` 分三種情況（2026-11-03 決定）：沒有送這個欄位＝不改；空字串或只有空白＝清空（存成 null）；有內容＝更新。標題、描述與類別都沒送時回 400，避免什麼都沒改卻讓 `version` +1。
 - **移動不檢查、也不改變 `version`**：拖曳不應讓正在編輯內容的人收到 409。
 - 移動以 `afterCardId`（`null` 代表放在最上面）讓後端計算 position（Q15）。`afterCardId` 已不在目標欄位（被移走或封存）時回 409 / `CardMoveConflict (7003)`（2026-11-05 決定；7003 原本預留給已取消的標籤上限，未曾上線）。`afterCardId` 等於 `cardId` 回 400；目標欄位不存在、已封存或屬於別的專案回 404。移到原本的位置不特別判斷，照常寫入、`boardRevision` +1。
 
@@ -188,7 +196,7 @@ Socket 事件遺失、亂序或斷線都不會讓資料出錯。因此 C 不需�
 
 - （Q2）修改一律走 HTTP；`BoardService` 在 `$transaction` 成功回傳**之後**才廣播到 `project:{projectId}`，HTTP 回應不變。不採用 Socket 指令＋ack。
 - （Q1）事件帶完整資料，格式與 HTTP 回應相同，前端沿用套用 API 回應的函式；只有漏號或重連時重新載入整個看板。
-- （Q3）**`boardRevision` +1 就一定要發事件**，否則其他人會誤判漏號。目前 6 種：
+- （Q3）**`boardRevision` +1 就一定要發事件**，否則其他人會誤判漏號。階段 C 共 6 種：
 
 | 修改 | 事件 | payload |
 | --- | --- | --- |
@@ -199,7 +207,7 @@ Socket 事件遺失、亂序或斷線都不會讓資料出錯。因此 C 不需�
 | `moveCard` | `board:cardMoved` | 完整卡片、`boardRevision` |
 | `addCategory`（新名稱） | `board:categoryCreated` | 類別、`boardRevision`；沿用既有名稱時 revision 不變，不發事件 |
 
-之後新增會讓 revision +1 的修改時，同時新增事件。`moveColumn` → `board:columnMoved`（階段 D，§8.3）。
+之後新增會讓 revision +1 的修改時，同時新增事件。`moveColumn` → `board:columnMoved`（階段 D，§8.3）。階段 F～H 的四個新事件見 [Socket.IO §4.1](../architecture/socketio-auth.md#41-欄位管理與封存還原規劃)。
 
 - （Q4）廣播給 room 內所有人（含發送者）。發送者會同時收到 HTTP 回應與事件，先到的套用，後到的因 `boardRevision` 小於或等於目前值而忽略。不在請求中傳 socket id；同一個人的其他分頁自然收到更新。
 
@@ -220,7 +228,7 @@ Socket 事件遺失、亂序或斷線都不會讓資料出錯。因此 C 不需�
 | --- | --- |
 | 別人編輯（事件的 `version` 大於對話框開啟時），自己尚未修改 | 直接換成最新內容 |
 | 別人編輯，自己已修改 | 顯示現有的衝突提示（「這張卡片已被其他成員修改」＋「重新載入」），不覆蓋輸入中的內容；按「重新載入」時若新版本已在畫面上，直接換成最新內容，不重新載入看板 |
-| 別人封存 | 關閉對話框，toast「這張卡片已被封存」 |
+| 別人封存 | 階段 C 關閉對話框，toast「這張卡片已被封存」。後續有草稿時依 §10.4 保留 |
 | 別人移動（`version` 不變） | 只更新「目前位於…」，不算衝突 |
 
 - （Q11）Socket 斷線時不中斷拖曳（存檔走 HTTP，與 Socket 無關），看板上方顯示「即時同步已中斷，正在重新連線…」（依 `isConnected`），不停用任何操作；重連後提示消失並重新載入看板。
@@ -314,7 +322,7 @@ D 不改變資料正確性的做法：正確性仍由 PostgreSQL（`boardRevisio
 | 鎖 | 不上鎖、不顯示提示（Q14）：調整欄位順序的頻率比卡片低，衝突只靠 409 |
 | 操作位置 | 照 Trello，直接在看板上拖曳欄位把手（Q16，2026-11-12），不另外做 Jira 式的「欄位設定」頁面：看板上的拖曳 UI 已存在、Flowboard 欄位是自由分組而非工作流程狀態。之後若做欄位改名、顏色、封存的設定頁，排序可一併移入，後端 `moveColumn` 不變 |
 
-Command ID 與 idempotency（舊規格為 Socket 指令設計）仍不需要：所有修改都走 HTTP。
+拖曳存檔走 HTTP，沿用既有流程，無須 Socket Command ID。封存與還原的重複請求依 §10.5 處理。
 
 ## 9. 實作步驟
 
@@ -341,3 +349,66 @@ Command ID 與 idempotency（舊規格為 Socket 指令設計）仍不需要：�
 | D-2 | 欄位拖曳前端：`moveColumnApi`、放開後存檔、`boardSync` 套用 `columnMoved`、拖曳期間暫停佇列、失敗重新載入、測試 | ✅ 2026-11-12：`services/board.ts` `moveColumnApi`；`socket.ts` 註冊 `board:columnMoved`；`boardSync` 新增 `columnMoved`，依回傳的全部欄位 position 重排（欄位集合與畫面不同時回 false → 重新載入）；`columnMove.ts` `getAfterColumnId`；`ProjectView` 外層 `VueDraggable` 加 `@start`／`@end`（拖曳期間 `sync.pause('dragging')`、位置沒變不呼叫、存檔後才 resume）、VIEWER `disabled` 且不顯示把手、把手 accessible name「拖曳欄位「標題」」、`prefers-reduced-motion` 時 animation 0；失敗提示並背景重新載入（7004「看板已被其他人變更」）。前端新增 10 個測試（`boardSync` 6、`columnMove` 3、service 1），全部 179 tests 通過（`email-verification.spec.ts` 為既有 Windows 問題）。Chrome 兩個隔離分頁（OWNER、EDITOR）：A 拖欄位 → B 不重新載入即同步、A 重新整理後順序保留、DB 一致；拖卡片只送 `moveCard`（巢狀拖曳不會觸發欄位存檔）；DB 設為相鄰 1…4 後拖曳 → 後端重新編號，B 依回傳的全部 position 正確重排且無 GET；DB 暫時封存 after 欄位後拖曳 → 409 toast 並背景重新載入一次。測試資料已還原 |
 | D-3 | 卡片拖曳鎖後端：contracts 事件、`redis.keys.ts` `cardDrag`、取得與比對釋放（Lua）、`socket.service` `card:dragStart`／`card:dragEnd` handler、`disconnect` 釋放、LOG_EVENTS、單元與 E2E 測試 | ✅ 2026-11-16：contracts `CardDragPayload`、`CardDragAckStatus`／`CardDragStartAck`、`CARD_DRAG_LOCK_TTL_MS = 30_000`（前後端共用）、四個事件；`redisKeys.cardDrag` 取代 `dragSession`。通用 `infrastructure/redis` `RedisLockService`（`acquire`：`SET` `condition: NX`、`expiration: PX`；`release`：`releaseLock` Lua 比對後刪除、回傳是否刪到），script 改由 `redis.scripts.ts` 彙整（`SESSION_SCRIPTS` + `LOCK_SCRIPTS`），`RedisService` 不再直接 import session。使用者實作 `socket.service`：`card:dragStart`（沒帶 ack 忽略；不是目前所在專案、非 OWNER／EDITOR 時 warn + `locked`（Q17，`findProjectMembership` 多 select `role`）；先 `releaseDraggingCard` 釋放舊鎖；取鎖期間斷線則立刻釋放；成功才寫 `socket.data.draggingCard` 並 `socket.to(room)` 廣播只含 `{ projectId, cardId }` 的開始事件；DB／Redis 錯誤由外層 error log + `unavailable`）、`card:dragEnd`（只處理目前持有的卡片）、`disconnect` 釋放；`await` 前先存 `previous` 並清掉 `draggingCard`。`LOG_EVENTS` `socket.card_drag.rejected`／`lock_failed`。單元測試 socket 新增 24 個（共 41）；故意改壞四處（不檢查斷線、dragEnd 不比對卡片、放行 VIEWER、未刪到也廣播結束）各有測試失敗。E2E：`redisLock.e2e.spec.ts` 9 個（真 Redis，含「A 過期被 B 取得後 A 釋放不刪 B」），socket 真實 client 4 個（A 取得 → 其他人收到開始、A 自己收不到、同人另一分頁拿不到也會收到；結束後可再取得；VIEWER `locked`；未進專案 `locked`；斷線釋放並廣播） |
 | D-4 | 卡片拖曳鎖前端：`socket.ts` emit（ack、逾時）與事件、「有人正在移動」提示與停用把手、被鎖時恢復原位與 toast、存檔後送結束、測試 | ✅ 2026-11-16：`socket.ts` `emitCardDragStart`（`timeout(2000).emitWithAck`；斷線時不送出直接回 `unavailable`，避免 socket.io 緩衝到重連後才送；逾時或錯誤回 `unavailable`）、`emitCardDragEnd`（斷線時不送）、`onCardDragEvents`／`offCardDragEvents`（不經 `boardSync`）。`projectView/cardDragLock.ts`：`createRemoteCardDragLocks`（收到開始鎖住並以 `CARD_DRAG_LOCK_TTL_MS` 計時、結束或到期解除、同卡再開始重新計時；切換專案、重新連線、unmount 時清除）與 `resolveCardDrop(status, moved)`（`locked` 有移動 → 重新載入恢復原位 + toast「這張卡片正在被其他人移動」、不存檔、不送結束；`acquired`／`unavailable` → 有移動才存檔，一律送結束）。`ProjectView`：拖曳開始送出 dragStart 不等 ack，放開時才等結果；`saveCardMove` 完成後才送 dragEnd（Q9）；被鎖的卡片加 `board__card--locked`、`VueDraggable` `filter` 擋拖曳、把手 `disabled`、顯示「有人正在移動」（`role="status"`）。「移動至…」不取鎖（Q7）。前端新增 18 個測試（`socket` 7、`cardDragLock` 11）；Chrome 兩個隔離分頁（OWNER、EDITOR）：A 取鎖 → B 顯示提示、把手停用、拖不動，A 自己不顯示；A 結束 → B 解除；A 實際拖曳 → B 依序收到開始、`cardMoved`、結束，Redis 無殘留鎖；Redis 先放別人的鎖後 B 拖曳 → toast、恢復原位、未送 `moveCard`；A 持鎖時關閉分頁 → B 收到結束。測試資料已還原 |
+
+## 10. 欄位管理與封存還原
+
+2026-12-13 六輪討論（本節 Q1～Q44）定案。以下是 E～I 的目標行為。使用者可封存與還原欄位及卡片，封存資料持續保留，不提供永久刪除，也不排程清除。**G 和 H 一起上線**，讓使用者從第一天就能找回封存的欄位。
+
+### 10.1 新增與編輯欄位
+
+- **新增**。OWNER／EDITOR 可在最後一欄右側點虛線「新增欄位」，手機可橫向捲到末端。沒有任何可見欄位時，空狀態提供「新增欄位」和「封存管理」。允許同名，不另設欄位數上限。
+- **表單**。開啟後聚焦名稱，去除頭尾空白後須為 1～80 字。空白時停用送出，過長或欄位驗證失敗時在欄位下方提示。桌面 Dialog 寬 520px，手機左右各留 16px。
+- **色票**。依序使用 `coral`、`mint`、`amber`、`violet`，新增預選 `coral`。桌面一列四個，手機兩列各兩個。只顯示顏色，選取時加勾號和外框，保留無障礙名稱。
+- **送出**。送出中顯示 loading，鎖定表單和關閉操作，避免重複提交。伺服器失敗顯示 Toast 並保留輸入。手動關閉新增表單後清空名稱，重開時恢復預設色。
+- **新增成功**。沿用 `POST /board/addColumn` 與 `board:columnCreated`。關閉表單、顯示成功 Toast，在最右側顯示新欄位。只有發出請求的分頁捲到新欄位，同帳號的其他分頁也維持原位置。即使 Socket 先抵達，發起分頁仍只執行一次成功提示與捲動。
+- **編輯**。欄首 `⋯` 提供「編輯欄位」和「封存欄位」。編輯沿用同一表單，帶入原名稱、色票及版本。成功後原地更新欄首，保留卡片和位置。遇到版本衝突提示取得最新內容，保留草稿，不自動覆寫。
+
+設計依據見[表單規範](../../design/README.md#新增欄位)、[桌面 SVG](../../design/board-add-column-dialog.svg)、[手機 SVG](../../design/board-add-column-dialog-mobile.svg) 和 [Figma Generator v19](../../figma-plugin/README.md#v19-新增欄位)。
+
+### 10.2 封存與還原規則
+
+| 操作 | 看板與封存管理的結果 |
+| --- | --- |
+| 封存欄位 | 允許非空欄位和最後一欄。只設定欄位的 `archivedAt`，整欄從看板隱藏，卡片保留原有狀態和順序。最後一欄封存後顯示空狀態。 |
+| 還原欄位 | 保留原名稱和色票，追加到看板最右。原本未單獨封存的卡片按原順序出現，已單獨封存的卡片仍留在「卡片」分頁。 |
+| 單獨封存卡片 | 沿用既有封存操作。卡片進入「卡片」分頁，之後封存原欄位仍可查到。 |
+| 還原卡片 | 追加到原欄位最下方。若原欄位已封存，顯示「原欄位已封存」，停用還原並引導先還原欄位。後端也要檢查，不能自動還原父欄或改放其他欄。 |
+
+**封存欄位要二次確認**。對話框顯示欄位名稱、目前未封存的卡片數量，說明整欄會隱藏且可從封存管理還原。開啟當下固定欄位版本與未封存卡片 ID 集合，送出時使用這份快照。若期間有卡片移入、移出、新增、封存或還原導致集合不同，即使總數相同也要重新確認。只改卡片文字或順序不影響這次確認。
+
+### 10.3 封存管理
+
+桌面入口在看板右上角「專案成員」旁，從右側開啟 Sheet。手機入口放在 `⋯`，使用全螢幕 Sheet。只有 OWNER／EDITOR 看得到入口並能查詢。
+
+| 分頁 | 每列內容 |
+| --- | --- |
+| 欄位 | 色票、欄位名稱、未單獨封存的卡片數、封存時間、還原 |
+| 卡片 | 卡片標題、原欄位名稱與色票、原欄位是否已封存、封存時間、還原 |
+
+- 省略封存者。搜尋只查目前分頁的標題，輸入停止 300ms 後送到後端做部分比對。依封存時間由新到舊，每頁 20 筆，按「載入更多」接續查詢。
+- 還原一次點擊即可。成功後移除該列並顯示 Toast，保持 Sheet 開啟。還原欄位後，原本受阻的卡片也要能還原。
+- 有相關異動時，看板直接套用事件。已開啟的 Sheet 背景更新目前分頁已載入的範圍，保留關鍵字與捲動位置。關閉時不查詢，下次開啟再取最新清單。
+
+### 10.4 多人操作與草稿
+
+| 情境 | 預期處理 |
+| --- | --- |
+| 編輯中的欄位、卡片或卡片所屬欄位被別人封存 | 尚未修改就關閉並提示。已有修改則保留草稿，說明封存狀態、停用儲存，允許複製文字。 |
+| 新增卡片時目標欄位被封存 | 保留草稿，讓使用者另選可用欄位。沒有可選欄位時停用送出，仍可複製文字。 |
+| 拖曳時收到封存事件 | 沿用 §7.3 佇列，放開後再處理。存檔時後端重查來源、目標與卡片狀態。失敗時提示並重新載入已提交的看板。 |
+| 兩人同時封存或還原同一筆 | 第一筆實際變更生效，後到者收到「已封存」或「已還原」提示並同步最新狀態。 |
+| Socket 斷線 | HTTP 仍可操作。重連後背景重載看板及開啟中的封存清單，套用同一套草稿保護規則。 |
+| 降為 VIEWER 或被移出專案 | 降權立即停止編輯、關閉封存管理並重載唯讀看板。被移出則提示並返回工作區。每次請求都由後端重驗權限。 |
+
+### 10.5 一致性與驗收
+
+欄位和卡片的編輯、封存、還原在實際變更時各增加目標 `version` 一次。拖曳只改位置。一次異動在同一交易增加一次 `boardRevision`，提交後廣播一次。重複封存或還原若已是目標狀態，回 `200` 與 `changed: false`，不增加版本或廣播。細節見 [HTTP 契約](../reference/http-api.md#board-欄位管理與封存還原規劃)、[Socket.IO 同步](../architecture/socketio-auth.md#41-欄位管理與封存還原規劃) 和[資料庫規則](../reference/database-schema.md#111-欄位管理與封存還原規劃)。
+
+每階段都要連同同步行為與對應測試交付，I 再整合驗收。以下為待驗證項目。
+
+| 層級 | 必驗情境 |
+| --- | --- |
+| Backend Unit | 角色、名稱和色票、版本衝突、確認集合比較、原欄封存時拒絕還原卡片 |
+| Backend E2E | 真實交易下的併發封存／還原、卡片換入換出但總數不變、重複請求只增加一次版本與廣播、同時間排序與游標所在列被還原 |
+| Frontend Vitest | 表單重設與錯誤、色票選取、Sheet 搜尋與載入更多、草稿保護、HTTP／Socket 先後順序、漏號與重連 |
+| Playwright | 桌面和手機新增／編輯、封存最後一欄、整欄與單卡分別還原、雙分頁同步與捲動、拖曳衝突、VIEWER 唯讀及降權 |

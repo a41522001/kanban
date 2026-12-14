@@ -1,12 +1,12 @@
 # Flowboard 資料庫 Schema
 
-最後核對：2026-10-30，依 `backend/prisma/schema.prisma`（共 16 個 migrations）。本文只描述目前的資料表；尚未建立的資料表見各功能規格（例如 Card 見 [Board 規格](../features/board.md)）。
+最後核對：2026-10-30，依 `backend/prisma/schema.prisma`（共 16 個 migrations）。本文記錄目前的資料表。§11.1 另列 2026-12-13 確認的欄位管理與封存還原規劃。
 
 `backend/prisma/schema.prisma` 是資料模型的唯一 source of truth。本文件說明目前資料表的業務意義、關聯、約束與查詢意圖；型別、欄位名稱與 migration 內容應以 Prisma schema 為準。
 
 ## 1. 目前範圍
 
-目前已定義十張業務資料表：User、Avatar、Workspace、WorkspaceMember、Notification、WorkspaceInvitation、Project、ProjectMember、BoardColumn、Card。
+本節列出以下業務資料表。User、Avatar、Workspace、WorkspaceMember、Notification、WorkspaceInvitation、Project、ProjectMember、BoardColumn、Card、CardCategory。
 
 ```text
 User
@@ -38,7 +38,7 @@ avatars ── users ──< workspace_members >── workspaces ──< projec
   └────────────< project_members >───────────────────┘
 ```
 
-`Project` 是 Kanban Board 的 aggregate root，不另外建立 `boards` 資料表。`Project` 與 `ProjectMember` 已有 create／list／members／memberCandidates／addMember／notification detail／pin API；`ProjectMember.pinnedAt` 保存每位成員自己的 Project 列表偏好。`BoardColumn` schema 與 migration 已建立，建立 Project 時會在同一個 transaction 內由 nested write 建立四個預設 Columns，並另建立建立者的 OWNER membership。`GET /board/:projectId` 已提供 Columns，`POST /board/addColumn` 已新增 Column；完整 snapshot 與 Card 尚未建立，讀取授權待補。13 個 migrations 的隔離 E2E 已通過；預設四欄內容／順序的直接 assertion、pin HTTP E2E、負向授權、rollback 與完整併行測試仍待補。
+`Project` 是 Kanban Board 的 aggregate root，不另外建立 `boards` 資料表。`Project` 與 `ProjectMember` 已有 create／list／members／memberCandidates／addMember／notification detail／pin API；`ProjectMember.pinnedAt` 保存每位成員自己的 Project 列表偏好。`BoardColumn` schema 與 migration 已建立，建立 Project 時會在同一個 transaction 內由 nested write 建立四個預設 Columns，並另建立建立者的 OWNER membership。`GET /board/:projectId` 已檢查讀取權限，提供可見欄位、卡片、類別與專案角色。`POST /board/addColumn` 已支援新增欄位。13 個 migrations 的隔離 E2E 已通過；預設四欄內容／順序的直接 assertion、pin HTTP E2E、負向授權、rollback 與完整併行測試仍待補。
 
 ## 2. Enum
 
@@ -94,9 +94,9 @@ avatars ── users ──< workspace_members >── workspaces ──< projec
 | `WORKSPACE_INVITATION` | `workspace_invitations.id`（應用層引用，無外鍵）。 |
 | `WORKSPACE` | `workspaces.id`。 |
 | `PROJECT` | `projects.id`（Notification 仍使用 application-level resource pointer，沒有外鍵）。 |
-| `CARD` | 未來的 `cards.id`。 |
+| `CARD` | `cards.id`。 |
 
-Board 沒有獨立 resource type；看板層級操作以 `PROJECT` 指向 `projects.id`，卡片通知仍以 `CARD` 指向未來的 `cards.id`。
+Board 沒有獨立 resource type；看板層級操作以 `PROJECT` 指向 `projects.id`，卡片通知仍以 `CARD` 指向 `cards.id`。
 
 ## 3. `users`
 
@@ -302,7 +302,7 @@ Project 看板中的欄位。Board 是 UI／read-model 概念，不是資料表�
 | `created_at` | TIMESTAMP(3) | 否 | 建立時間。 |
 | `updated_at` | TIMESTAMP(3) | 否 | 最後更新時間。 |
 
-預設 Columns 為「準備開始／coral／1024」、「正在進行／mint／2048」、「等待檢視／amber／3072」、「已完成／violet／4096」。`color_key` 是固定色票的 design token，不代表工作流程狀態；合法值由 `@kanban/contracts/board` 的 runtime whitelist 管理。`position` 保留間距以便插入；排序時使用 `position, id` 作穩定 tie-break，不建立 unique constraint。Project hard delete 時使用 `ON DELETE CASCADE`；正常產品流程仍應優先採 Project／Column soft archive。
+預設 Columns 為「準備開始／coral／1024」、「正在進行／mint／2048」、「等待檢視／amber／3072」、「已完成／violet／4096」。`color_key` 是固定色票的 design token，不代表工作流程狀態；合法值由 `@kanban/contracts/board` 的 runtime whitelist 管理。`position` 保留間距以便插入；移動時依 `position, id` 排序，看板讀取時則依 `position ASC, updated_at DESC` 排序。位置不設唯一約束。Project hard delete 時使用 `ON DELETE CASCADE`；正常產品流程仍應優先採 Project／Column soft archive。
 
 索引：`project_id, archived_at, position, id`。Migration：`backend/prisma/migrations/20260921083115_add_project_board_structure/migration.sql`，同時在 `projects` 加入 `version`／`board_revision`，建立 `board_columns`，並從 `NotificationResourceType` 移除 `BOARD`。
 
@@ -321,17 +321,40 @@ Kanban 卡片，透過 `column_id` 歸屬欄位，再由欄位歸屬 Project；*
 | `position` | INT | 否 | 欄位內排序，間隔 1024。 |
 | `version` | INT | 否 | 預設 1；編輯內容時 +1，移動卡片不改變。 |
 | `created_by_id` | UUID | 否 | FK → users，restrict。 |
-| `archived_at` | TIMESTAMP(3) | 是 | 封存時間；只能封存，不能刪除。 |
+| `category_id` | UUID | 是 | FK → card_categories。封存與還原保持此關聯。 |
+| `archived_at` | TIMESTAMP(3) | 是 | 封存時間，只能封存，不能刪除。 |
 | `created_at` | TIMESTAMP(3) | 否 | 建立時間。 |
 | `updated_at` | TIMESTAMP(3) | 否 | 最後更新時間。 |
 
-索引：`column_id, archived_at, position, id`、`created_by_id`。
+索引包括 `column_id, archived_at, position, id`、`created_by_id` 和 `category_id`。卡片類別表 `card_categories` 見 [Board 規格](../features/board.md) §4.5。
+
+### 11.1 欄位管理與封存還原（規劃）
+
+[Board §10](../features/board.md#10-欄位管理與封存還原) 沿用 `board_columns`、`cards` 的 `archived_at`、`version`、`position` 和 `projects.board_revision`。不新增封存表，不做硬刪除或定期清除。欄位實體刪除會連帶刪除卡片，封存流程不可使用該操作。
+
+| 查詢 | 同一專案內的條件 |
+| --- | --- |
+| 一般看板 | 只取 `board_columns.archived_at IS NULL` 的欄位，其中只顯示 `cards.archived_at IS NULL` 的卡片 |
+| 封存欄位 | `board_columns.archived_at IS NOT NULL`，每欄計算 `cards.archived_at IS NULL` 的筆數，包含零張的欄位 |
+| 封存卡片 | `cards.archived_at IS NOT NULL`，透過原欄位取得專案與欄位狀態，保留父欄已封存的結果 |
+
+封存整欄只更新該欄，保留所有子卡片的封存時間、版本和排序。還原欄位清除該欄封存時間，位置取專案可見欄位最大值加 1024。還原單卡先確認原欄未封存，再將卡片追加到該欄可見卡片最大位置加 1024。兩者若無可見項目均從 1024 開始。
+
+**交易順序**
+
+1. 同一專案內的寫入以 Project 資料列鎖序列化。取得鎖後，在同一交易內重驗專案、工作區、成員角色與資源歸屬。既有新增卡片、編輯、封存與拖曳也要重查實際來源欄位及適用的目標欄位，避免沿用等待前的狀態。
+2. 確認操作者有權限後，重複封存或還原若已達目標，直接回傳目前 revision 和 `changed: false`。此時不能以預先遞增 revision 取得鎖而留下無效版本。
+3. 需要變更時比對 `expectedVersion`。封存欄位另查該欄未封存卡片 ID，與 `expectedActiveCardIds` 做無序集合比較。版本或集合不符就回 409，交易不留下任何變更。
+4. 編輯、封存、還原只遞增目標的 `version` 一次。移動或重排只改位置，不遞增內容版本。一次實際修改在同一交易內增加一次 `board_revision`，提交後才[廣播事件](../architecture/socketio-auth.md#41-欄位管理與封存還原規劃)。
+
+**索引評估**
+
+現有索引為看板的 position 排序設計。封存清單改依 `archived_at DESC, id DESC` 分頁，實作時用查詢計畫評估欄位的 `(project_id, archived_at DESC, id DESC)` 和卡片經欄位關聯查詢的成本。確認有需要才新增索引與 migration。
 
 ## 12. 後續資料模型
 
 下列是已規劃、但尚未建立的資料表；新增時需同步更新本文件、Prisma schema、contracts、migration 與測試：
 
-- `card_categories`：卡片類別（Board 規格 §4.5，A+）。
 - `reminders`：負責未來排程時間；到期時才建立 `CARD_REMINDER` Notification。
 - `outbox_messages`：需要可靠背景投遞與 message queue 時才加入。
 

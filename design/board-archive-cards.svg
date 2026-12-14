@@ -1,0 +1,232 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="screen-title">
+  <title id="screen-title">Flowboard 封存管理｜卡片｜桌面</title>
+  <defs>
+    <style>
+      text{font-family:"Noto Sans TC","PingFang TC",Arial,sans-serif;fill:#29324A}
+      .title{font-size:24px;font-weight:700}
+      .label{font-size:14px;font-weight:700}
+      .body{font-size:14px}
+      .muted{font-size:13px;fill:#697287}
+      .inverse{fill:#F7F8FA}
+      .item{font-size:16px;font-weight:700}
+      .sub{font-size:13px;fill:#5E687F}
+      .sub-bold{font-size:13px;font-weight:650;fill:#505B70}
+      .disabled{font-size:14px;font-weight:650;fill:#8790A2}
+      .note{font-size:13px;fill:#8D501F}
+      .tab{font-size:15px;font-weight:700}
+      .quiet{font-size:15px;font-weight:500;fill:#697287}
+    </style>
+    <filter id="dialog-shadow" x="-20%" y="-25%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="14" stdDeviation="22" flood-color="#172033" flood-opacity=".24"/>
+    </filter>
+    <path id="plus" d="M8 2v12M2 8h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    <path id="close" d="m4 4 12 12m0-12L4 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    <g id="more">
+      <circle cx="3" cy="10" r="1.8" fill="currentColor"/>
+      <circle cx="10" cy="10" r="1.8" fill="currentColor"/>
+      <circle cx="17" cy="10" r="1.8" fill="currentColor"/>
+    </g>
+    <g id="grip">
+      <circle cx="2" cy="3" r="1.45" fill="currentColor"/>
+      <circle cx="2" cy="9" r="1.45" fill="currentColor"/>
+      <circle cx="2" cy="15" r="1.45" fill="currentColor"/>
+      <circle cx="8" cy="3" r="1.45" fill="currentColor"/>
+      <circle cx="8" cy="9" r="1.45" fill="currentColor"/>
+      <circle cx="8" cy="15" r="1.45" fill="currentColor"/>
+    </g>
+    <g id="archive" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+      <rect x="1.5" y="2.5" width="17" height="4.5" rx="1.2"/>
+      <path d="M3.3 7v9a1.5 1.5 0 0 0 1.5 1.5h10.4a1.5 1.5 0 0 0 1.5-1.5V7M8 11h4"/>
+    </g>
+    <g id="users" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+      <circle cx="7" cy="6" r="3.1"/>
+      <path d="M1.5 17v-1a4 4 0 0 1 4-4h3a4 4 0 0 1 4 4v1M13 3.2a3 3 0 0 1 0 5.7M15 12q3.5.5 3.5 5"/>
+    </g>
+    <g id="search" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+      <circle cx="8.5" cy="8.5" r="6.5"/>
+      <path d="m13.5 13.5 4.5 4.5"/>
+    </g>
+    <g id="restore" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M2.5 3.5v5h5M3 8a7.2 7.2 0 1 1 .8 6"/>
+    </g>
+    <g id="columns" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+      <rect x="2" y="2.5" width="16" height="15" rx="2.2"/>
+      <path d="M10 3v14"/>
+    </g>
+    <g id="cards" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+      <rect x="2" y="3.5" width="16" height="13" rx="2.2"/>
+      <path d="M5.5 8h9M5.5 12h4"/>
+    </g>
+    <g id="info" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+      <circle cx="10" cy="10" r="8"/>
+      <path d="M10 9v4.5M10 6.5v.1"/>
+    </g>
+  </defs>
+  <g id="board-context" transform="translate(0 0)">
+    <rect x="0" y="0" width="1440" height="900" rx="0" fill="#E9ECF1"/>
+    <rect x="0" y="0" width="1440" height="64" rx="0" fill="#29324A"/>
+    <rect x="32" y="20" width="17" height="24" rx="6" fill="#DF6E51"/>
+    <rect x="57" y="26" width="17" height="18" rx="8" fill="#A9D2C8"/>
+    <text x="88" y="41" class="title inverse">Flowboard</text>
+    <circle cx="1390" cy="32" r="17" fill="#A9D2C8"/>
+    <text x="1390" y="37" class="label" text-anchor="middle">J</text>
+    <text x="32" y="122" class="title">產品開發看板</text>
+    <rect x="1156" y="90" width="120" height="44" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+    <use href="#users" x="1172" y="102" color="#29324A"/>
+    <text x="1202" y="117" class="label">專案成員</text>
+    <rect x="1288" y="90" width="120" height="44" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+    <use href="#archive" x="1304" y="102" color="#29324A"/>
+    <text x="1334" y="117" class="label">封存管理</text>
+    <g id="board-column-0" transform="translate(32 160)">
+      <rect x="0" y="0" width="280" height="600" rx="12" fill="#F7F8FA" stroke="#CDD3DE"/>
+      <rect x="12" y="18" width="7" height="24" rx="3.5" fill="#DF6E51"/>
+      <use href="#grip" x="31" y="21" color="#929BAD"/>
+      <text x="56" y="35" class="label">準備開始</text>
+      <text x="124" y="35" class="muted">4</text>
+      <use href="#more" x="244" y="20" color="#697287"/>
+      <rect x="12" y="60" width="256" height="64" rx="9" fill="#FFF" stroke="#E4E8EF"/>
+      <use href="#grip" x="28" y="83" color="#A2AABC"/>
+      <text x="56" y="97" class="body">整理版本釋出清單</text>
+      <rect x="12" y="136" width="256" height="64" rx="9" fill="#FFF" stroke="#E4E8EF"/>
+      <use href="#grip" x="28" y="159" color="#A2AABC"/>
+      <text x="56" y="173" class="body">規劃使用者訪談</text>
+      <rect x="12" y="212" width="256" height="64" rx="9" fill="#FFF" stroke="#E4E8EF"/>
+      <use href="#grip" x="28" y="235" color="#A2AABC"/>
+      <text x="56" y="249" class="body">更新看板操作指南</text>
+      <rect x="12" y="288" width="256" height="64" rx="9" fill="#FFF" stroke="#E4E8EF"/>
+      <use href="#grip" x="28" y="311" color="#A2AABC"/>
+      <text x="56" y="325" class="body">調整通知中心排序</text>
+      <use href="#plus" x="20" y="377" color="#697287"/>
+      <text x="46" y="390" class="muted">新增卡片</text>
+    </g>
+    <g id="board-column-1" transform="translate(328 160)">
+      <rect x="0" y="0" width="280" height="600" rx="12" fill="#F7F8FA" stroke="#CDD3DE"/>
+      <rect x="12" y="18" width="7" height="24" rx="3.5" fill="#A9D2C8"/>
+      <use href="#grip" x="31" y="21" color="#929BAD"/>
+      <text x="56" y="35" class="label">正在進行</text>
+      <text x="124" y="35" class="muted">2</text>
+      <use href="#more" x="244" y="20" color="#697287"/>
+      <rect x="12" y="60" width="256" height="64" rx="9" fill="#FFF" stroke="#E4E8EF"/>
+      <use href="#grip" x="28" y="83" color="#A2AABC"/>
+      <text x="56" y="97" class="body">補上手機版工作區測試</text>
+      <rect x="12" y="136" width="256" height="64" rx="9" fill="#FFF" stroke="#E4E8EF"/>
+      <use href="#grip" x="28" y="159" color="#A2AABC"/>
+      <text x="56" y="173" class="body">調整成員邀請流程</text>
+      <use href="#plus" x="20" y="225" color="#697287"/>
+      <text x="46" y="238" class="muted">新增卡片</text>
+    </g>
+    <g id="board-column-3" transform="translate(624 160)">
+      <rect x="0" y="0" width="280" height="600" rx="12" fill="#F7F8FA" stroke="#CDD3DE"/>
+      <rect x="12" y="18" width="7" height="24" rx="3.5" fill="#907ECE"/>
+      <use href="#grip" x="31" y="21" color="#929BAD"/>
+      <text x="56" y="35" class="label">已完成</text>
+      <text x="124" y="35" class="muted">3</text>
+      <use href="#more" x="244" y="20" color="#697287"/>
+      <rect x="12" y="60" width="256" height="64" rx="9" fill="#FFF" stroke="#E4E8EF"/>
+      <use href="#grip" x="28" y="83" color="#A2AABC"/>
+      <text x="56" y="97" class="body">頭像上傳驗收</text>
+      <rect x="12" y="136" width="256" height="64" rx="9" fill="#FFF" stroke="#E4E8EF"/>
+      <use href="#grip" x="28" y="159" color="#A2AABC"/>
+      <text x="56" y="173" class="body">修正新增專案圖示</text>
+      <rect x="12" y="212" width="256" height="64" rx="9" fill="#FFF" stroke="#E4E8EF"/>
+      <use href="#grip" x="28" y="235" color="#A2AABC"/>
+      <text x="56" y="249" class="body">驗證看板即時同步</text>
+      <use href="#plus" x="20" y="301" color="#697287"/>
+      <text x="46" y="314" class="muted">新增卡片</text>
+    </g>
+    <g transform="translate(920 160)">
+      <rect x="0" y="0" width="192" height="48" rx="9" fill="#F7F8FA" stroke="#AEB7C8" stroke-dasharray="6 6"/>
+      <use href="#plus" x="47" y="16" color="#697287"/>
+      <text x="75" y="30" class="label">新增欄位</text>
+    </g>
+  </g>
+  <rect x="0" y="0" width="1440" height="900" rx="0" fill="#172033" opacity=".56"/>
+  <g id="archive-sheet" transform="translate(944 0)">
+    <rect x="0" y="0" width="496" height="900" rx="0" fill="#FFF" filter="url(#dialog-shadow)"/>
+    <text x="28" y="56" class="title">封存管理</text>
+    <g id="close-action" transform="translate(424 26)">
+      <rect x="0" y="0" width="44" height="44" rx="9" fill="#F7F8FA"/>
+      <use href="#close" x="12" y="12" color="#697287"/>
+    </g>
+    <g id="archive-tabs" transform="translate(28 84)">
+      <path d="M0 52h440" stroke="#DEE3EC"/>
+      <use href="#columns" x="81.0" y="15" color="#697287"/>
+      <text x="110.0" y="30" class="quiet">欄位</text>
+      <use href="#cards" x="301.0" y="15" color="#29324A"/>
+      <text x="330.0" y="30" class="tab">卡片</text>
+      <rect x="220.0" y="50" width="220.0" height="3" rx="1.5" fill="#DF6E51"/>
+    </g>
+    <g id="archive-search" transform="translate(28 158)">
+      <rect x="0" y="0" width="440" height="46" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+      <use href="#search" x="14" y="13" color="#697287"/>
+      <text x="44" y="28" class="quiet">搜尋卡片標題</text>
+    </g>
+    <text x="28" y="234" class="sub">還原後，卡片會回到原欄位的最下方。</text>
+    <path d="M28 252h440" stroke="#DEE3EC"/>
+    <g id="archived-card-1" transform="translate(28 252)">
+      <text x="0" y="35" class="item">整理首頁回饋</text>
+      <circle cx="5" cy="57" r="5" fill="#DF6E51"/>
+      <text x="18" y="62" class="sub-bold">準備開始</text>
+      <text x="0" y="87" class="sub">封存於 2026/12/13  17:05</text>
+      <g id="restore-1" transform="translate(348 34)">
+        <rect x="0" y="0" width="92" height="44" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+        <use href="#restore" x="19.0" y="12" color="#29324A"/>
+        <text x="45.0" y="27" class="label">還原</text>
+      </g>
+      <path d="M0 112h440" stroke="#E5E9F0"/>
+    </g>
+    <g id="archived-card-2" transform="translate(28 364)">
+      <text x="0" y="35" class="item">確認舊版邀請信樣式</text>
+      <circle cx="5" cy="57" r="5" fill="#E6B960"/>
+      <text x="18" y="62" class="sub-bold">等待檢視</text>
+      <text x="0" y="87" class="sub">封存於 2026/12/12  10:22</text>
+      <g id="restore-blocked" transform="translate(0 103)">
+        <rect x="0" y="0" width="440" height="34" rx="7" fill="#FFF5E5"/>
+        <use href="#info" x="10" y="7" color="#A76424"/>
+        <text x="38" y="22" class="note">原欄位已封存，請先到「欄位」還原。</text>
+      </g>
+      <g id="restore-2-disabled" transform="translate(348 34)">
+        <rect x="0" y="0" width="92" height="44" rx="9" fill="#F5F6F8" stroke="#E6E9EF"/>
+        <use href="#restore" x="19.0" y="12" color="#A4AEBD"/>
+        <text x="45.0" y="27" class="disabled">還原</text>
+      </g>
+      <path d="M0 150h440" stroke="#E5E9F0"/>
+    </g>
+    <g id="archived-card-3" transform="translate(28 514)">
+      <text x="0" y="35" class="item">修正手機版選單間距</text>
+      <circle cx="5" cy="57" r="5" fill="#907ECE"/>
+      <text x="18" y="62" class="sub-bold">已完成</text>
+      <text x="0" y="87" class="sub">封存於 2026/12/10  14:26</text>
+      <g id="restore-3" transform="translate(348 34)">
+        <rect x="0" y="0" width="92" height="44" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+        <use href="#restore" x="19.0" y="12" color="#29324A"/>
+        <text x="45.0" y="27" class="label">還原</text>
+      </g>
+      <path d="M0 112h440" stroke="#E5E9F0"/>
+    </g>
+    <g id="archived-card-4" transform="translate(28 626)">
+      <text x="0" y="35" class="item">更新新手教學截圖</text>
+      <circle cx="5" cy="57" r="5" fill="#A9D2C8"/>
+      <text x="18" y="62" class="sub-bold">正在進行</text>
+      <text x="0" y="87" class="sub">封存於 2026/12/08  09:30</text>
+      <g id="restore-4" transform="translate(348 34)">
+        <rect x="0" y="0" width="92" height="44" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+        <use href="#restore" x="19.0" y="12" color="#29324A"/>
+        <text x="45.0" y="27" class="label">還原</text>
+      </g>
+      <path d="M0 112h440" stroke="#E5E9F0"/>
+    </g>
+    <g id="archived-card-5" transform="translate(28 738)">
+      <text x="0" y="35" class="item">補上空看板文案</text>
+      <circle cx="5" cy="57" r="5" fill="#DF6E51"/>
+      <text x="18" y="62" class="sub-bold">準備開始</text>
+      <text x="0" y="87" class="sub">封存於 2026/12/06  18:00</text>
+      <g id="restore-5" transform="translate(348 34)">
+        <rect x="0" y="0" width="92" height="44" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+        <use href="#restore" x="19.0" y="12" color="#29324A"/>
+        <text x="45.0" y="27" class="label">還原</text>
+      </g>
+      <path d="M0 112h440" stroke="#E5E9F0"/>
+    </g>
+  </g>
+</svg>
