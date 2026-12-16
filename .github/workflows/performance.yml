@@ -1,0 +1,109 @@
+name: performance
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: k6 測試情境
+        type: choice
+        required: true
+        default: all
+        options: [all, health, userinfo]
+
+permissions:
+  contents: read
+
+jobs:
+  k6:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      E2E_ENV: 'true'
+      EMAIL: k6@example.com
+      PASSWORD: k6-local-test-only
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - uses: pnpm/action-setup@v4
+
+      - name: 建置後端與建立暫存測試環境
+        run: |
+          cp backend/.env.e2e.example backend/.env.e2e
+          docker compose -f compose.e2e.yml up -d --wait
+          pnpm install --frozen-lockfile
+          pnpm --filter backend exec prisma generate
+          pnpm --filter backend exec prisma migrate deploy
+          pnpm --filter backend build
+
+      - name: 建立已驗證的 LOCAL 測試帳號
+        if: inputs.scenario != 'health'
+        working-directory: backend
+        run: |
+          node --env-file=.env.e2e --input-type=commonjs <<'NODE'
+          const { PrismaClient } = require('./dist/src/generated/prisma/client');
+          const { PrismaPg } = require('@prisma/adapter-pg');
+          const bcrypt = require('bcrypt');
+          const db = new PrismaClient({
+            adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+          });
+          async function seed() {
+            await db.user.create({
+              data: {
+                email: process.env.EMAIL,
+                displayName: 'k6',
+                passwordHash: await bcrypt.hash(process.env.PASSWORD, Number(process.env.SALT_ROUNDS)),
+                emailVerifiedAt: new Date(),
+              },
+            });
+          }
+          seed().finally(() => db.$disconnect());
+          NODE
+
+      - name: 啟動 API 並等待 Health Check
+        working-directory: backend
+        run: |
+          PORT=4001 node dist/src/main.js > "$RUNNER_TEMP/api.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/api.pid"
+          curl -fsS --retry 20 --retry-delay 1 --retry-connrefused --max-time 3 http://127.0.0.1:4001/health
+
+      - name: 執行 k6 並檢查結果
+        shell: bash
+        env:
+          SCENARIO: ${{ inputs.scenario }}
+        run: |
+          mkdir -p reports
+          failed=0
+          for test in health userinfo; do
+            if [[ "$SCENARIO" != all && "$SCENARIO" != "$test" ]]; then continue; fi
+            script=health.js
+            if [[ "$test" == userinfo ]]; then script=userInfo.js; fi
+            echo "::group::$test"
+            # Linux Runner 的 k6 容器透過 host network 存取本機 API。
+            docker run --rm --network host --add-host host.docker.internal:127.0.0.1 \
+              --user "$(id -u):$(id -g)" -e EMAIL -e PASSWORD \
+              -v "$PWD/performance/scenarios:/scripts:ro" -v "$PWD/reports:/reports" \
+              grafana/k6:2.4.0 run --quiet --summary-export="/reports/$test.json" "/scripts/$script" \
+              | tee "reports/$test.txt" || failed=1
+            echo "::endgroup::"
+            # UserInfo 只有 checks，需另外讓驗證失敗反映在工作狀態。
+            jq -e '.metrics.checks.passes > 0 and .metrics.checks.fails == 0 and .metrics.http_req_failed.value == 0' \
+              "reports/$test.json" || failed=1
+          done
+          exit "$failed"
+
+      - name: 上傳 k6 結果
+        if: always() && hashFiles('reports/*') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: k6-results
+          path: reports/
+          retention-days: 7
+
+      - name: 停止測試服務
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/api.pid" ]]; then kill "$(cat "$RUNNER_TEMP/api.pid")" || true; fi
+          docker compose -f compose.e2e.yml down
