@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844" viewBox="0 0 390 844" role="img" aria-labelledby="screen-title">
+  <title id="screen-title">Flowboard 封存管理｜卡片｜手機</title>
+  <defs>
+    <style>
+      text{font-family:"Noto Sans TC","PingFang TC",Arial,sans-serif;fill:#29324A}
+      .title{font-size:20px;font-weight:700}
+      .label{font-size:14px;font-weight:700}
+      .item{font-size:16px;font-weight:700}
+      .sub{font-size:13px;fill:#5E687F}
+      .sub-bold{font-size:13px;font-weight:650;fill:#505B70}
+      .disabled{font-size:14px;font-weight:650;fill:#8790A2}
+      .note{font-size:13px;fill:#8D501F}
+      .tab{font-size:15px;font-weight:700}
+      .quiet{font-size:15px;font-weight:500;fill:#697287}
+    </style>
+    <filter id="dialog-shadow" x="-8%" y="-20%" width="116%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#172033" flood-opacity=".24"/>
+    </filter>
+    <path id="close" d="m4 4 12 12m0-12L4 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    <g id="search" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+      <circle cx="8.5" cy="8.5" r="6.5"/>
+      <path d="m13.5 13.5 4.5 4.5"/>
+    </g>
+    <g id="restore" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M2.5 3.5v5h5M3 8a7.2 7.2 0 1 1 .8 6"/>
+    </g>
+    <g id="columns" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+      <rect x="2" y="2.5" width="16" height="15" rx="2.2"/>
+      <path d="M10 3v14"/>
+    </g>
+    <g id="cards" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+      <rect x="2" y="3.5" width="16" height="13" rx="2.2"/>
+      <path d="M5.5 8h9M5.5 12h4"/>
+    </g>
+    <g id="info" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+      <circle cx="10" cy="10" r="8"/>
+      <path d="M10 9v4.5M10 6.5v.1"/>
+    </g>
+  </defs>
+  <g id="archive-sheet" transform="translate(0 0)">
+    <rect x="0" y="0" width="390" height="844" rx="0" fill="#FFF"/>
+    <text x="20" y="49" class="title">封存管理</text>
+    <g id="close-action" transform="translate(326 20)">
+      <rect x="0" y="0" width="44" height="44" rx="9" fill="#F7F8FA"/>
+      <use href="#close" x="12" y="12" color="#697287"/>
+    </g>
+    <g id="archive-tabs" transform="translate(20 76)">
+      <path d="M0 52h350" stroke="#DEE3EC"/>
+      <use href="#columns" x="58.5" y="15" color="#697287"/>
+      <text x="87.5" y="30" class="quiet">欄位</text>
+      <use href="#cards" x="233.5" y="15" color="#29324A"/>
+      <text x="262.5" y="30" class="tab">卡片</text>
+      <rect x="175.0" y="50" width="175.0" height="3" rx="1.5" fill="#DF6E51"/>
+    </g>
+    <g id="archive-search" transform="translate(20 148)">
+      <rect x="0" y="0" width="350" height="46" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+      <use href="#search" x="14" y="13" color="#697287"/>
+      <text x="44" y="28" class="quiet">搜尋卡片標題</text>
+    </g>
+    <text x="20" y="222" class="sub">還原後，卡片會回到原欄位的最下方。</text>
+    <path d="M20 240h350" stroke="#DEE3EC"/>
+    <g id="archived-card-1" transform="translate(20 240)">
+      <text x="0" y="31" class="item">整理首頁回饋</text>
+      <circle cx="5" cy="53" r="5" fill="#DF6E51"/>
+      <text x="18" y="58" class="sub-bold">準備開始</text>
+      <text x="0" y="83" class="sub">封存於 2026/12/13  17:05</text>
+      <g id="restore-1" transform="translate(266 30)">
+        <rect x="0" y="0" width="84" height="44" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+        <use href="#restore" x="15.0" y="12" color="#29324A"/>
+        <text x="41.0" y="27" class="label">還原</text>
+      </g>
+      <path d="M0 104h350" stroke="#E5E9F0"/>
+    </g>
+    <g id="archived-card-2" transform="translate(20 344)">
+      <text x="0" y="31" class="item">確認舊版邀請信樣式</text>
+      <circle cx="5" cy="53" r="5" fill="#E6B960"/>
+      <text x="18" y="58" class="sub-bold">等待檢視</text>
+      <text x="0" y="83" class="sub">封存於 2026/12/12  10:22</text>
+      <g id="restore-blocked" transform="translate(0 99)">
+        <rect x="0" y="0" width="350" height="34" rx="7" fill="#FFF5E5"/>
+        <use href="#info" x="10" y="7" color="#A76424"/>
+        <text x="38" y="22" class="note">原欄位已封存，請先到「欄位」還原。</text>
+      </g>
+      <g id="restore-2-disabled" transform="translate(266 30)">
+        <rect x="0" y="0" width="84" height="44" rx="9" fill="#F5F6F8" stroke="#E6E9EF"/>
+        <use href="#restore" x="15.0" y="12" color="#A4AEBD"/>
+        <text x="41.0" y="27" class="disabled">還原</text>
+      </g>
+      <path d="M0 142h350" stroke="#E5E9F0"/>
+    </g>
+    <g id="archived-card-3" transform="translate(20 486)">
+      <text x="0" y="31" class="item">修正手機版選單間距</text>
+      <circle cx="5" cy="53" r="5" fill="#907ECE"/>
+      <text x="18" y="58" class="sub-bold">已完成</text>
+      <text x="0" y="83" class="sub">封存於 2026/12/10  14:26</text>
+      <g id="restore-3" transform="translate(266 30)">
+        <rect x="0" y="0" width="84" height="44" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+        <use href="#restore" x="15.0" y="12" color="#29324A"/>
+        <text x="41.0" y="27" class="label">還原</text>
+      </g>
+      <path d="M0 104h350" stroke="#E5E9F0"/>
+    </g>
+    <g id="archived-card-4" transform="translate(20 590)">
+      <text x="0" y="31" class="item">更新新手教學截圖</text>
+      <circle cx="5" cy="53" r="5" fill="#A9D2C8"/>
+      <text x="18" y="58" class="sub-bold">正在進行</text>
+      <text x="0" y="83" class="sub">封存於 2026/12/08  09:30</text>
+      <g id="restore-4" transform="translate(266 30)">
+        <rect x="0" y="0" width="84" height="44" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+        <use href="#restore" x="15.0" y="12" color="#29324A"/>
+        <text x="41.0" y="27" class="label">還原</text>
+      </g>
+      <path d="M0 104h350" stroke="#E5E9F0"/>
+    </g>
+    <g id="archived-card-5" transform="translate(20 694)">
+      <text x="0" y="31" class="item">補上空看板文案</text>
+      <circle cx="5" cy="53" r="5" fill="#DF6E51"/>
+      <text x="18" y="58" class="sub-bold">準備開始</text>
+      <text x="0" y="83" class="sub">封存於 2026/12/06  18:00</text>
+      <g id="restore-5" transform="translate(266 30)">
+        <rect x="0" y="0" width="84" height="44" rx="9" fill="#FFF" stroke="#CDD3DE"/>
+        <use href="#restore" x="15.0" y="12" color="#29324A"/>
+        <text x="41.0" y="27" class="label">還原</text>
+      </g>
+      <path d="M0 104h350" stroke="#E5E9F0"/>
+    </g>
+  </g>
+</svg>

@@ -24,6 +24,7 @@ import { BoardModule } from './modules/board/board.module';
 import { QueueModule } from './infrastructure/queue/queue.module';
 import { EmailModule } from './infrastructure/email/email.module';
 import { AvatarModule } from './modules/avatar/avatar.module';
+import { HealthController } from './health.controller';
 
 const envFilePath = process.env.E2E_ENV === 'true' ? '.env.e2e' : '.env';
 @Module({
@@ -55,6 +56,7 @@ const envFilePath = process.env.E2E_ENV === 'true' ? '.env.e2e' : '.env';
     EmailModule,
     AvatarModule,
   ],
+  controllers: [HealthController],
   providers: [
     {
       provide: APP_FILTER,

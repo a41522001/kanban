@@ -5,7 +5,7 @@ const FONT_MEDIUM = { family: 'Noto Sans TC', style: 'Medium' } as FontName;
 const FONT_BOLD = { family: 'Noto Sans TC', style: 'Bold' } as FontName;
 let resolvedFonts = { regular: FONT, medium: FONT_MEDIUM, bold: FONT_BOLD };
 
-type GeneratorAction = 'all' | 'foundations' | 'components' | 'screens' | 'email-verification' | 'password-recovery' | 'avatar-settings' | 'board-phase-a' | 'board-phase-a-plus';
+type GeneratorAction = 'all' | 'foundations' | 'components' | 'screens' | 'email-verification' | 'password-recovery' | 'avatar-settings' | 'board-phase-a' | 'board-phase-a-plus' | 'board-add-column' | 'board-management';
 type Direction = 'HORIZONTAL' | 'VERTICAL';
 type ColorMap = Record<string, string>;
 type NotificationViewport = 'Desktop' | 'Mobile';
@@ -1852,6 +1852,8 @@ async function buildComponents(replace = true): Promise<FrameNode> {
   createAvatarSettingsComponents(root);
   createBoardPhaseAComponents(root);
   createBoardPhaseAPlusComponents(root);
+  createAddColumnComponents(root);
+  createManagementComponents(root);
 
   const inputRow = auto('Input', 'HORIZONTAL', { gap: 24 });
   root.appendChild(inputRow);
@@ -5477,6 +5479,745 @@ async function generateBoardPhaseAPlusOnly(): Promise<FrameNode> {
   return screensRoot;
 }
 
+type AddColumnViewport = 'Desktop' | 'Mobile';
+
+const addColumnSwatches = { Coral: 'flow/ready', Mint: 'flow/active', Amber: 'flow/review', Violet: 'flow/done' } as const;
+const addColumnColors = Object.keys(addColumnSwatches) as Array<keyof typeof addColumnSwatches>;
+const addColumnViewports = ['Desktop', 'Mobile'] as const;
+const addColumnComponentsTag = 'board-add-column-components';
+const addColumnScreensTag = 'board-add-column-screens';
+const addColumnSwatchName = 'Board Column Swatch';
+const addColumnDialogName = 'Board Add Column Dialog';
+const addColumnSectionName = 'Board / Add Column';
+
+function addColumnSwatch(viewport: AddColumnViewport, color: keyof typeof addColumnSwatches, selected: boolean): ComponentNode {
+  const mobile = viewport === 'Mobile';
+  const swatch = figma.createComponent();
+  swatch.name = `Viewport=${viewport}, Color=${color}, Selected=${selected ? 'Yes' : 'No'}`;
+  swatch.description = `欄位顏色 · ${color} · ${selected ? '已選取' : '未選取'}`;
+  swatch.layoutMode = 'HORIZONTAL';
+  fixed(swatch, mobile ? 155 : 108, mobile ? 48 : 60);
+  swatch.primaryAxisAlignItems = swatch.counterAxisAlignItems = 'CENTER';
+  setRadius(swatch, 'radius/md');
+  applyFill(swatch, selected ? 'action/primary-soft' : 'bg/surface');
+  applyStroke(swatch, selected ? 'action/primary-hover' : 'border/strong');
+
+  const dot = figma.createEllipse();
+  const diameter = mobile ? 24 : 28;
+  dot.name = `${color} color`;
+  dot.resize(diameter, diameter);
+  applyFill(dot, addColumnSwatches[color]);
+  swatch.appendChild(dot);
+
+  if (selected) {
+    const check = icon('Selected', '<path d="m5 12 4 4 9-9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>', mobile ? 20 : 16, 'text/primary');
+    swatch.appendChild(check);
+    check.layoutPositioning = 'ABSOLUTE';
+    check.x = swatch.width - (mobile ? 37 : 25);
+    check.y = mobile ? 14 : 8;
+    check.constraints = { horizontal: 'MAX', vertical: mobile ? 'CENTER' : 'MIN' };
+  }
+  return swatch;
+}
+
+function columnNameField(width: number, mobile: boolean, editing: boolean): FrameNode {
+  const field = auto('欄位名稱 / Focused', 'VERTICAL', { gap: 4, padding: [mobile ? 21 : 22, 0, 0] });
+  const label = auto('Field label', 'HORIZONTAL', { gap: 6 });
+  label.appendChild(text('Label', '欄位名稱', 'Label / Medium'));
+  label.appendChild(text('Required', '*', 'Label / Medium', 'feedback/danger'));
+  field.appendChild(label);
+
+  const input = auto('Name input', 'HORIZONTAL', { gap: 2, padding: [0, 14], fill: 'bg/surface', stroke: 'action/primary', radius: 'radius/md' });
+  fixed(input, width, 48);
+  input.counterAxisAlignItems = 'CENTER';
+  input.effects = [{ type: 'DROP_SHADOW', color: { ...hex(colors['action/primary-soft']), a: 1 }, offset: { x: 0, y: 0 }, radius: 0, spread: 3, visible: true, blendMode: 'NORMAL' }];
+  const empty = mobile && !editing;
+  const value = editing ? '等待檢視' : empty ? '例如：等待部署' : '等待部署';
+  input.appendChild(text(empty ? 'Placeholder' : 'Value', value, mobile ? 'Body / Large' : 'Body / Medium', empty ? 'text/secondary' : 'text/primary'));
+  if (!empty) input.appendChild(recoveryRectangle('Caret', 1, 18, 'text/primary', 0));
+  field.appendChild(input);
+  return field;
+}
+
+function columnDialog(viewport: AddColumnViewport, mode: 'Add' | 'Edit' | 'Archive'): ComponentNode {
+  const editing = mode === 'Edit';
+  const title = editing ? '編輯欄位' : mode === 'Archive' ? '封存這個欄位？' : '新增欄位';
+  const mobile = viewport === 'Mobile';
+  const width = mobile ? 358 : 520;
+  const padding = mobile ? 20 : 32;
+  const contentWidth = width - padding * 2;
+  const dialog = figma.createComponent();
+  dialog.name = `Viewport=${viewport}`;
+  dialog.description = viewport + ' · ' + title;
+  dialog.layoutMode = 'VERTICAL';
+  dialog.counterAxisSizingMode = 'FIXED';
+  dialog.resize(width, 100);
+  dialog.primaryAxisSizingMode = 'AUTO';
+  setPadding(dialog, mobile ? 17 : 20, padding, mobile ? 28 : 20);
+  setRadius(dialog, 'radius/lg');
+  applyFill(dialog, 'bg/surface');
+  dialog.effects = [{ type: 'DROP_SHADOW', color: { ...hex(colors['text/on-coral']), a: 0.24 }, offset: { x: 0, y: mobile ? 12 : 14 }, radius: mobile ? 24 : 44, visible: true, blendMode: 'NORMAL' }];
+
+  const header = auto('Dialog header', 'HORIZONTAL');
+  fixed(header, contentWidth, 44);
+  header.primaryAxisAlignItems = 'SPACE_BETWEEN';
+  header.counterAxisAlignItems = 'CENTER';
+  header.appendChild(text('Title', title, mobile ? 'Heading / Auth Card' : 'Heading / H2'));
+  header.appendChild(avatarIconButton('關閉對話框', CARD_ICONS.close, 44));
+  dialog.appendChild(header);
+
+  const divider = auto('Header separator', 'VERTICAL', { padding: [mobile ? 15 : 16, 0, 0] });
+  divider.appendChild(avatarDivider(contentWidth));
+  dialog.appendChild(divider);
+  if (mode === 'Archive') {
+    appendArchiveConfirmation(dialog, contentWidth, mobile);
+    return dialog;
+  }
+  dialog.appendChild(columnNameField(contentWidth, mobile, editing));
+
+  const colorField = auto('欄位顏色', 'VERTICAL', { gap: 5, padding: [20, 0, 0] });
+  colorField.appendChild(text('Label', '欄位顏色', 'Label / Medium'));
+  const palette = auto('Swatches', 'VERTICAL', { gap: 8 });
+  const swatchesPerRow = mobile ? 2 : 4;
+  for (let index = 0; index < addColumnColors.length; index += swatchesPerRow) {
+    const row = auto('Swatch row', 'HORIZONTAL', { gap: 8 });
+    for (const color of addColumnColors.slice(index, index + swatchesPerRow)) {
+      const variant = componentVariant(addColumnSwatchName, `Viewport=${viewport}, Color=${color}, Selected=${color === (editing ? 'Amber' : 'Coral') ? 'Yes' : 'No'}`);
+      if (!variant) throw new Error(`Missing ${viewport} ${color} column swatch.`);
+      const option = variant.createInstance();
+      option.name = color;
+      if (editing && color === 'Amber') {
+        applyFill(option, 'flow/review-soft');
+        applyStroke(option, 'category/amber');
+      }
+      row.appendChild(option);
+    }
+    palette.appendChild(row);
+  }
+  colorField.appendChild(palette);
+  dialog.appendChild(colorField);
+
+  const footer = auto('Dialog actions', 'HORIZONTAL', { gap: 12, padding: [mobile ? 27 : 20, 0, 0] });
+  footer.resize(contentWidth, 48);
+  footer.primaryAxisSizingMode = 'FIXED';
+  footer.counterAxisSizingMode = 'AUTO';
+  footer.primaryAxisAlignItems = 'MAX';
+  const outline = componentVariant('Button', 'Style=Outline');
+  const primary = componentVariant('Button', 'Style=Primary');
+  if (!outline || !primary) throw new Error('Board / Add Column requires the shared Outline and Primary buttons.');
+  const cancel = outline.createInstance();
+  cancel.name = '取消';
+  fixed(cancel, mobile ? 96 : 72, mobile ? 48 : 44);
+  cancel.paddingLeft = cancel.paddingRight = 12;
+  applyStroke(cancel, 'border/strong');
+  footer.appendChild(cancel);
+  const submit = primary.createInstance();
+  const action = editing ? '儲存變更' : '新增欄位';
+  submit.name = mobile && !editing ? '新增欄位 / Disabled' : action;
+  fixed(submit, mobile ? 210 : 96, mobile ? 48 : 44);
+  submit.paddingLeft = submit.paddingRight = 12;
+  overrideText(submit, 'Label', action);
+  if (mobile && !editing) submit.fills = [{ ...solid(colors['action/primary']), opacity: 0.5 }];
+  footer.appendChild(submit);
+  dialog.appendChild(footer);
+  return dialog;
+}
+
+function createAddColumnComponents(root: FrameNode, sharedSwatches?: ComponentSetNode): FrameNode {
+  const group = auto('Board Add Column components', 'VERTICAL', { gap: 24 });
+  tag(group, addColumnComponentsTag);
+  root.appendChild(group);
+  if (!sharedSwatches) {
+    const swatches = addColumnViewports.flatMap((viewport) => addColumnColors.flatMap((color) =>
+      [true, false].map((selected) => addColumnSwatch(viewport, color, selected)),
+    ));
+    componentSets[addColumnSwatchName] = componentSet(addColumnSwatchName, swatches, group);
+  }
+  const dialogs = addColumnViewports.map((viewport) => columnDialog(viewport, 'Add'));
+  componentSets[addColumnDialogName] = componentSet(addColumnDialogName, dialogs, group);
+  return group;
+}
+
+function columnBoardHeader(screen: FrameNode | ComponentNode, mobile: boolean): void {
+  const inset = mobile ? 16 : 32;
+  const header = auto('Board header', 'HORIZONTAL', { padding: [0, inset], fill: 'bg/dark' });
+  fixed(header, screen.width, mobile ? 56 : 64);
+  header.primaryAxisAlignItems = 'SPACE_BETWEEN';
+  header.counterAxisAlignItems = 'CENTER';
+  header.appendChild(recoveryLogo(true));
+  const avatar = auto('Workspace avatar', 'HORIZONTAL', { fill: 'flow/active', radius: 'radius/full' });
+  fixed(avatar, mobile ? 32 : 36, mobile ? 32 : 36);
+  avatar.primaryAxisAlignItems = avatar.counterAxisAlignItems = 'CENTER';
+  avatar.appendChild(text('Initial', 'J', 'Label / Medium'));
+  header.appendChild(avatar);
+  screen.appendChild(header);
+}
+
+function addColumnBoardContext(screen: FrameNode, mobile: boolean): void {
+  columnBoardHeader(screen, mobile);
+  const inset = mobile ? 16 : 32;
+  const title = text('Board title', '產品開發看板', mobile ? 'Heading / Auth Card' : 'Heading / H2');
+  screen.appendChild(title);
+  title.x = inset;
+  title.y = mobile ? 80 : 90;
+
+  const columns = auto('Kanban columns', 'HORIZONTAL', { gap: 16 });
+  screen.appendChild(columns);
+  columns.x = mobile ? -106 : 32;
+  columns.y = mobile ? 126 : 144;
+  const columnData = [
+    ['準備開始', '整理版本釋出清單', 'flow/ready'],
+    ['正在進行', '補上手機版工作區測試', 'flow/active'],
+    ['等待檢視', '確認驗證信文案', 'flow/review'],
+    ['已完成', '頭像上傳驗收', 'flow/done'],
+  ] as const;
+  const plusPath = '<path d="M12 3v18M3 12h18" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>';
+  for (const [name, task, color] of mobile ? columnData.slice(-1) : columnData) {
+    const width = mobile ? 288 : 280;
+    const column = auto(name, 'VERTICAL', { gap: 16, padding: [16, 12], fill: 'bg/subtle', stroke: 'border/strong', radius: 'radius/lg' });
+    fixed(column, width, mobile ? 620 : 568);
+    const heading = auto('Column heading', 'HORIZONTAL', { gap: 12, padding: [0, 4] });
+    heading.counterAxisAlignItems = 'CENTER';
+    heading.appendChild(recoveryRectangle('Column color', 8, 24, color, 4));
+    heading.appendChild(text('Name', name, 'Label / Medium'));
+    column.appendChild(heading);
+    const card = auto('Card', 'HORIZONTAL', { padding: [0, mobile ? 116 : 16], fill: 'bg/surface', radius: 'radius/md' });
+    fixed(card, width - 24, 60);
+    card.counterAxisAlignItems = 'CENTER';
+    card.appendChild(text('Card title', task));
+    column.appendChild(card);
+    const addCard = auto('Add card', 'HORIZONTAL', { gap: 8, padding: [4, 0, 0, mobile ? 116 : 8] });
+    addCard.counterAxisAlignItems = 'CENTER';
+    addCard.appendChild(icon('Plus', plusPath, 16));
+    addCard.appendChild(text('Label', '新增卡片', 'Body / Small', 'text/secondary'));
+    column.appendChild(addCard);
+    columns.appendChild(column);
+  }
+  const trigger = auto('Add column trigger', 'HORIZONTAL', { gap: 10, fill: 'bg/subtle', stroke: 'border/strong', radius: 'radius/md' });
+  fixed(trigger, mobile ? 176 : 192, 48);
+  trigger.primaryAxisAlignItems = trigger.counterAxisAlignItems = 'CENTER';
+  trigger.dashPattern = [6, 6];
+  trigger.appendChild(icon('Plus', plusPath, 16));
+  trigger.appendChild(text('Label', '新增欄位', 'Label / Medium'));
+  columns.appendChild(trigger);
+
+  if (mobile) {
+    const track = recoveryRectangle('Scroll track', 182, 4, 'border/strong', 2);
+    const thumb = recoveryRectangle('Scroll thumb', 52, 4, 'text/secondary', 2);
+    screen.appendChild(track);
+    screen.appendChild(thumb);
+    track.x = 104;
+    thumb.x = 234;
+    track.y = thumb.y = 772;
+  }
+}
+
+function addColumnScreen(viewport: AddColumnViewport): FrameNode {
+  const mobile = viewport === 'Mobile';
+  const width = mobile ? 390 : 1440;
+  const height = mobile ? 844 : 900;
+  const screen = figma.createFrame();
+  screen.name = `Board / Add Column / ${viewport} / ${width}×${height}`;
+  screen.resize(width, height);
+  screen.clipsContent = true;
+  applyFill(screen, 'bg/canvas');
+  tag(screen, 'screen');
+  addColumnBoardContext(screen, mobile);
+  const scrim = recoveryRectangle('Dialog scrim', width, height, 'text/on-coral', 0);
+  scrim.opacity = 0.56;
+  screen.appendChild(scrim);
+  scrim.constraints = { horizontal: 'STRETCH', vertical: 'STRETCH' };
+  const variant = componentVariant(addColumnDialogName, `Viewport=${viewport}`);
+  if (!variant) throw new Error(`Missing ${viewport} add column dialog.`);
+  const dialog = variant.createInstance();
+  const expectedHeight = mobile ? 422 : 364;
+  if (dialog.height !== expectedHeight) {
+    screen.remove();
+    dialog.remove();
+    throw new Error(`Expected the ${viewport} add column dialog to be ${expectedHeight}px tall.`);
+  }
+  screen.appendChild(dialog);
+  dialog.x = (width - dialog.width) / 2;
+  dialog.y = (height - dialog.height) / 2;
+  dialog.constraints = { horizontal: 'CENTER', vertical: 'CENTER' };
+  return screen;
+}
+
+function addColumnSection(): FrameNode {
+  const section = auto(`Section / ${addColumnSectionName}`, 'VERTICAL', { gap: 24 });
+  tag(section, addColumnScreensTag);
+  section.appendChild(text('Section title', addColumnSectionName, 'Heading / H2'));
+  const row = auto('Desktop and Mobile', 'HORIZONTAL', { gap: 48 });
+  section.appendChild(row);
+  try {
+    for (const viewport of addColumnViewports) row.appendChild(addColumnScreen(viewport));
+  } catch (error) {
+    section.remove();
+    throw error;
+  }
+  return section;
+}
+
+async function generateAddColumnOnly(): Promise<FrameNode> {
+  const screensRoot = await existingGeneratedRoot('03 · Screens', 'Flowboard Screens');
+  const componentsRoot = await existingGeneratedRoot('02 · Components', 'Flowboard Components');
+  if (!screensRoot || !componentsRoot) throw new Error('Open the Flowboard file with existing Screens and Components.');
+  await hydrateComponentCache();
+  await hydrateRecoveryTokens();
+  await figma.setCurrentPageAsync(componentsRoot.parent as PageNode);
+  const previousComponents = componentsRoot.children.find((child) => child.getPluginData(PLUGIN_KEY) === addColumnComponentsTag);
+  const previousScreens = screensRoot.children.find((child) => child.getPluginData(PLUGIN_KEY) === addColumnScreensTag);
+  // Preserve the main swatches referenced by both Add and Edit instances.
+  const swatches = componentSets[addColumnSwatchName];
+  const components = createAddColumnComponents(componentsRoot, swatches);
+  await figma.setCurrentPageAsync(screensRoot.parent as PageNode);
+  let section: FrameNode | undefined;
+  try {
+    section = addColumnSection();
+    screensRoot.insertChild(previousScreens ? screensRoot.children.indexOf(previousScreens) : screensRoot.children.length, section);
+  } catch (error) {
+    section?.remove();
+    await figma.setCurrentPageAsync(componentsRoot.parent as PageNode);
+    components.remove();
+    throw error;
+  }
+  previousScreens?.remove();
+  await figma.setCurrentPageAsync(componentsRoot.parent as PageNode);
+  if (swatches && swatches.parent === previousComponents) components.insertChild(0, swatches);
+  previousComponents?.remove();
+  await figma.setCurrentPageAsync(screensRoot.parent as PageNode);
+  return section;
+}
+
+// Board v20. The SVGs define the visual states, not the layer hierarchy.
+const managementTag = 'board-management';
+const managementViews = ['Edit Column', 'Archive Column', 'Archived Columns', 'Archived Cards'] as const;
+type ManagementView = typeof managementViews[number];
+const managementSets = {
+  action: 'Board Archive Action',
+  row: 'Board Archive Row',
+  sheet: 'Board Archive Sheet',
+  edit: 'Board Edit Column Dialog',
+  confirm: 'Board Archive Column Dialog',
+  board: 'Board Management Context',
+};
+const managementIcons = {
+  more: '<g><circle cx="3" cy="10" r="1.8" fill="currentColor"/><circle cx="10" cy="10" r="1.8" fill="currentColor"/><circle cx="17" cy="10" r="1.8" fill="currentColor"/></g>',
+  grip: '<g><circle cx="2" cy="3" r="1.45" fill="currentColor"/><circle cx="2" cy="9" r="1.45" fill="currentColor"/><circle cx="2" cy="15" r="1.45" fill="currentColor"/><circle cx="8" cy="3" r="1.45" fill="currentColor"/><circle cx="8" cy="9" r="1.45" fill="currentColor"/><circle cx="8" cy="15" r="1.45" fill="currentColor"/></g>',
+  archive: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><rect x="1.5" y="2.5" width="17" height="4.5" rx="1.2"/><path d="M3.3 7v9a1.5 1.5 0 0 0 1.5 1.5h10.4a1.5 1.5 0 0 0 1.5-1.5V7M8 11h4"/></g>',
+  users: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><circle cx="7" cy="6" r="3.1"/><path d="M1.5 17v-1a4 4 0 0 1 4-4h3a4 4 0 0 1 4 4v1M13 3.2a3 3 0 0 1 0 5.7M15 12q3.5.5 3.5 5"/></g>',
+  search: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="6.5"/><path d="m13.5 13.5 4.5 4.5"/></g>',
+  restore: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M2.5 3.5v5h5M3 8a7.2 7.2 0 1 1 .8 6"/></g>',
+  columns: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><rect x="2" y="2.5" width="16" height="15" rx="2.2"/><path d="M10 3v14"/></g>',
+  cards: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><rect x="2" y="3.5" width="16" height="13" rx="2.2"/><path d="M5.5 8h9M5.5 12h4"/></g>',
+  info: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><circle cx="10" cy="10" r="8"/><path d="M10 9v4.5M10 6.5v.1"/></g>',
+};
+
+function managementIcon(name: keyof typeof managementIcons, color = 'text/primary') {
+  return icon(name, managementIcons[name], 20, color, '0 0 20 20');
+}
+
+function managementInstance(set: string, variant: string): InstanceNode {
+  const component = componentVariant(set, variant);
+  if (!component) throw new Error(`Missing component: ${set} / ${variant}`);
+  return component.createInstance();
+}
+
+function managementRow(name: string, width: number, height: number, gap = 0) {
+  const row = auto(name, 'HORIZONTAL', { gap });
+  fixed(row, width, height);
+  row.counterAxisAlignItems = 'CENTER';
+  return row;
+}
+
+function managementComponent(name: string, width: number, height: number, direction: Direction = 'VERTICAL') {
+  const main = figma.createComponent();
+  main.name = name;
+  main.layoutMode = direction;
+  fixed(main, width, height);
+  main.fills = [];
+  return main;
+}
+
+function archiveMeta(name: string, value: string, color = 'text/secondary') {
+  const meta = text(name, value, 'Body / Small', color);
+  meta.fontSize = 13;
+  meta.lineHeight = { unit: 'PIXELS', value: 20 };
+  return meta;
+}
+
+const archiveActions = ['Archive', 'Restore', 'Blocked'] as const;
+
+function archiveAction(view: AddColumnViewport, action: typeof archiveActions[number]) {
+  const mobile = view === 'Mobile';
+  const archive = action === 'Archive';
+  const disabled = action === 'Blocked';
+  const width = archive ? (mobile ? 210 : 120) : (mobile ? 84 : 92);
+  const main = managementComponent(`Viewport=${view}, Action=${action}`, width, mobile && archive ? 48 : 44, 'HORIZONTAL');
+  main.primaryAxisAlignItems = main.counterAxisAlignItems = 'CENTER';
+  main.itemSpacing = 6;
+  setRadius(main, 'radius/md');
+  applyFill(main, archive ? 'feedback/danger' : disabled ? 'bg/subtle' : 'bg/surface');
+  if (!archive) applyStroke(main, disabled ? 'border/default' : 'border/strong');
+  const foreground = archive ? 'text/on-dark' : disabled ? 'text/tertiary' : 'text/primary';
+  main.appendChild(managementIcon(archive ? 'archive' : 'restore', foreground));
+  main.appendChild(text('Label', archive ? '封存欄位' : '還原', 'Label / Medium', foreground));
+  return main;
+}
+
+function appendArchiveConfirmation(dialog: ComponentNode, width: number, mobile: boolean) {
+  const view = mobile ? 'Mobile' : 'Desktop';
+  dialog.paddingBottom = 24;
+  const content = auto('封存範圍', 'VERTICAL', { padding: [19, 0, 0], gap: 16 });
+  const summary = managementRow('Column summary', width, 60, 12);
+  setPadding(summary, 0, 16);
+  setRadius(summary, 'radius/md');
+  applyFill(summary, 'bg/subtle');
+  applyStroke(summary);
+  summary.appendChild(recoveryRectangle('Column color', 7, 24, 'flow/review', 4));
+  const title = text('Column name', '等待檢視', 'Label / Medium');
+  title.fontSize = 16;
+  summary.appendChild(title);
+  title.layoutGrow = 1;
+  summary.appendChild(managementIcon('cards', 'text/secondary'));
+  summary.appendChild(text('Active card count', '3 張卡片', 'Label / Medium'));
+  content.appendChild(summary);
+  const hint = text('封存與還原說明', '這個欄位和裡面的卡片會一起從看板隱藏。\n之後可從「封存管理」還原整欄，' +
+    (mobile ? '\n' : '') + '卡片會保留原本的順序。');
+  hint.resize(width, 22);
+  hint.textAutoResize = 'HEIGHT';
+  hint.lineHeight = { unit: 'PIXELS', value: mobile ? 22 : 24 };
+  content.appendChild(hint);
+  dialog.appendChild(content);
+  const footer = managementRow('Dialog actions', width, mobile ? 70 : 68, 12);
+  footer.paddingTop = mobile ? 22 : 24;
+  footer.primaryAxisAlignItems = 'MAX';
+  const cancel = managementInstance('Button', 'Style=Outline');
+  fixed(cancel, mobile ? 96 : 80, mobile ? 48 : 44);
+  overrideText(cancel, 'Label', '取消');
+  footer.appendChild(cancel);
+  footer.appendChild(managementInstance(managementSets.action, `Viewport=${view}, Action=Archive`));
+  dialog.appendChild(footer);
+}
+
+const archiveColumns = [
+  ['等待檢視', 'flow/review', 3, '12/13 16:40'],
+  ['待排程', 'flow/done', 5, '12/10 11:26'],
+  ['需求討論', 'flow/active', 2, '12/08 15:30'],
+  ['設計交付', 'flow/ready', 0, '12/05 09:48'],
+  ['上線前檢查', 'flow/review', 4, '11/30 17:25'],
+  ['使用者回饋', 'flow/active', 8, '11/26 14:20'],
+] as const;
+const archiveCards = [
+  ['整理首頁回饋', 'flow/ready', '準備開始', '12/13 17:05', false],
+  ['確認舊版邀請信樣式', 'flow/review', '等待檢視', '12/12 10:22', true],
+  ['修正手機版選單間距', 'flow/done', '已完成', '12/10 14:26', false],
+  ['更新新手教學截圖', 'flow/active', '正在進行', '12/08 09:30', false],
+  ['補上空看板文案', 'flow/ready', '準備開始', '12/06 18:00', false],
+] as const;
+
+const archiveRowStates = ['Column', 'Card', 'Blocked'] as const;
+function archiveRow(view: AddColumnViewport, state: typeof archiveRowStates[number]) {
+  const mobile = view === 'Mobile';
+  const width = mobile ? 350 : 440;
+  const card = state !== 'Column';
+  const blocked = state === 'Blocked';
+  const height = card ? (mobile ? 104 : 112) : (mobile ? 94 : 100);
+  const main = managementComponent(`Viewport=${view}, State=${state}`, width, height + (blocked ? 38 : 0));
+  const row = managementRow('封存項目', width, height - (blocked ? 5 : 1), 12);
+  main.appendChild(row);
+  stretch(row);
+  if (!card) row.appendChild(recoveryRectangle('Column color', 7, 42, 'flow/review', 4));
+  const copy = auto('Details', 'VERTICAL', { gap: 5 });
+  row.appendChild(copy);
+  copy.layoutGrow = 1;
+  const heading = auto('Title and count', 'HORIZONTAL', { gap: 12 });
+  heading.counterAxisAlignItems = 'CENTER';
+  const name = text('Title', card ? '整理首頁回饋' : '等待檢視', 'Label / Medium');
+  name.fontSize = 16;
+  name.lineHeight = { unit: 'PIXELS', value: 22 };
+  heading.appendChild(name);
+  if (!card) heading.appendChild(archiveMeta('Card count', '3 張卡片'));
+  copy.appendChild(heading);
+  if (card) {
+    const origin = auto('原欄位', 'HORIZONTAL', { gap: 8 });
+    origin.counterAxisAlignItems = 'CENTER';
+    origin.appendChild(recoveryRectangle('Column color', 10, 10, blocked ? 'flow/review' : 'flow/ready', 5));
+    origin.appendChild(archiveMeta('Column name', blocked ? '等待檢視' : '準備開始'));
+    copy.appendChild(origin);
+  }
+  copy.appendChild(archiveMeta('Archived at', '封存於 2026/12/13 16:40'));
+  row.appendChild(managementInstance(managementSets.action, `Viewport=${view}, Action=${blocked ? 'Blocked' : 'Restore'}`));
+  if (blocked) {
+    const note = managementRow('原欄位已封存', width, 34, 8);
+    applyFill(note, 'flow/review-soft');
+    setRadius(note, 'radius/sm');
+    setPadding(note, 0, 10);
+    note.appendChild(managementIcon('info', 'category/amber'));
+    note.appendChild(archiveMeta('Guidance', '原欄位已封存，請先到「欄位」還原。', 'category/amber'));
+    const notice = auto('Restore warning', 'VERTICAL', { padding: [0, 0, 8] });
+    notice.appendChild(note);
+    main.appendChild(notice);
+  }
+  main.appendChild(avatarDivider(width));
+  return main;
+}
+
+function archiveSheet(view: AddColumnViewport, tab: 'Columns' | 'Cards') {
+  const mobile = view === 'Mobile';
+  const cards = tab === 'Cards';
+  const width = mobile ? 350 : 440;
+  const main = managementComponent(`Viewport=${view}, Tab=${tab}`, mobile ? 390 : 496, mobile ? 844 : 900);
+  setPadding(main, mobile ? 20 : 26, mobile ? 20 : 28, 0);
+  applyFill(main, 'bg/surface');
+  const header = managementRow('Sheet header', width, 44);
+  header.primaryAxisAlignItems = 'SPACE_BETWEEN';
+  header.appendChild(text('Title', '封存管理', mobile ? 'Heading / Auth Card' : 'Heading / H2'));
+  header.appendChild(avatarIconButton('關閉封存管理', CARD_ICONS.close, 44));
+  main.appendChild(header);
+  const tabs = managementRow('封存類型', width, mobile ? 65 : 67);
+  tabs.paddingTop = mobile ? 12 : 14;
+  for (const isCard of [false, true]) {
+    const active = isCard === cards;
+    const color = active ? 'text/primary' : 'text/secondary';
+    const item = auto(isCard ? '卡片' : '欄位', 'VERTICAL');
+    const target = managementRow('Tab', width / 2, 50, 9);
+    target.primaryAxisAlignItems = 'CENTER';
+    target.appendChild(managementIcon(isCard ? 'cards' : 'columns', color));
+    const label = text('Label', item.name, active ? 'Label / Medium' : 'Body / Medium', color);
+    label.fontSize = 15;
+    target.appendChild(label);
+    item.appendChild(target);
+    item.appendChild(recoveryRectangle('Indicator', width / 2, 3, active ? 'action/primary' : 'border/default', 1));
+    tabs.appendChild(item);
+  }
+  main.appendChild(tabs);
+  const filters = auto('搜尋與還原說明', 'VERTICAL', { padding: [mobile ? 19 : 21, 0, 12], gap: mobile ? 13 : 15 });
+  const search = managementRow('Search', width, 46, 10);
+  setPadding(search, 0, 14);
+  setRadius(search, 'radius/md');
+  applyFill(search, 'bg/surface');
+  applyStroke(search, 'border/strong');
+  search.appendChild(managementIcon('search', 'text/secondary'));
+  search.appendChild(text('Placeholder', cards ? '搜尋卡片標題' : '搜尋欄位名稱', 'Body / Medium', 'text/secondary'));
+  filters.appendChild(search);
+  filters.appendChild(archiveMeta('還原位置', cards ? '還原後，卡片會回到原欄位的最下方。' : '還原後，欄位會出現在看板最右側。'));
+  main.appendChild(filters);
+  main.appendChild(avatarDivider(width));
+  const list = auto(cards ? '已封存卡片' : '已封存欄位', 'VERTICAL');
+  main.appendChild(list);
+  for (const entry of cards ? archiveCards : archiveColumns) {
+    const [title, color, detail, time, blocked] = entry;
+    const state = blocked ? 'Blocked' : cards ? 'Card' : 'Column';
+    const row = managementInstance(managementSets.row, `Viewport=${view}, State=${state}`);
+    row.name = title;
+    overrideText(row, 'Title', title);
+    overrideText(row, 'Archived at', '封存於 2026/' + time);
+    if (typeof detail === 'number') overrideText(row, 'Card count', `${detail} 張卡片`);
+    else overrideText(row, 'Column name', detail);
+    const accent = row.findOne(node => node.type === 'RECTANGLE' && node.name === 'Column color');
+    if (accent?.type === 'RECTANGLE') applyFill(accent, color);
+    list.appendChild(row);
+  }
+  return main;
+}
+
+function managementBoard(view: AddColumnViewport, archived: boolean) {
+  const mobile = view === 'Mobile';
+  const board = managementComponent(`Viewport=${view}, Archived=${archived ? 'Yes' : 'No'}`, mobile ? 390 : 1440, mobile ? 844 : 900);
+  board.clipsContent = true;
+  applyFill(board, 'bg/canvas');
+  columnBoardHeader(board, mobile);
+  const content = auto('Board', 'VERTICAL', { padding: [mobile ? 18 : 26, mobile ? 16 : 32], gap: mobile ? 12 : 26 });
+  board.appendChild(content);
+  const heading = managementRow('Board heading', mobile ? 358 : 1376, 44, 12);
+  const title = text('Title', '產品開發看板', mobile ? 'Heading / Auth Card' : 'Heading / H2');
+  heading.appendChild(title);
+  title.layoutGrow = 1;
+  const actions = mobile ? (['more'] as const) : (['users', 'archive'] as const);
+  for (const action of actions) {
+    const button = managementRow(action === 'users' ? '專案成員' : action === 'archive' ? '封存管理' : '更多', mobile ? 44 : 120, 44, 10);
+    button.primaryAxisAlignItems = 'CENTER';
+    setRadius(button, 'radius/md');
+    applyFill(button, 'bg/surface');
+    applyStroke(button);
+    button.appendChild(managementIcon(action));
+    if (!mobile) button.appendChild(text('Label', button.name, 'Label / Medium'));
+    heading.appendChild(button);
+  }
+  content.appendChild(heading);
+  const columns = auto('Kanban columns', 'HORIZONTAL', { gap: 16 });
+  content.appendChild(columns);
+  const data = [
+    ['準備開始', 'flow/ready', ['整理版本釋出清單', '規劃使用者訪談', '更新看板操作指南', '調整通知中心排序']],
+    ['正在進行', 'flow/active', ['補上手機版工作區測試', '調整成員邀請流程']],
+    ['等待檢視', 'flow/review', ['確認驗證信文案', '檢查登入頁版面', '測試頭像上傳']],
+    ['已完成', 'flow/done', ['頭像上傳驗收', '修正新增專案圖示', '驗證看板即時同步']],
+  ] as const;
+  const plus = () => icon('Plus', '<path d="M12 3v18M3 12h18" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>', 16);
+  for (const [name, color, cards] of mobile ? data.slice(2) : data) {
+    if (archived && name === '等待檢視') continue;
+    const width = mobile ? 288 : 280;
+    const column = auto(name, 'VERTICAL', { gap: 12, padding: [8, 12], fill: 'bg/subtle', radius: 'radius/lg', stroke: 'border/strong' });
+    fixed(column, width, mobile ? 620 : 600);
+    const header = managementRow('欄首', width - 24, 40, 10);
+    header.appendChild(recoveryRectangle('Accent', 7, 24, color, 4));
+    header.appendChild(managementIcon('grip', 'text/tertiary'));
+    header.appendChild(text('Name', name, 'Label / Medium'));
+    const count = archiveMeta('Count', String(cards.length));
+    header.appendChild(count);
+    count.layoutGrow = 1;
+    header.appendChild(avatarIconButton('欄位選單', managementIcons.more, 40));
+    column.appendChild(header);
+    for (const task of cards) {
+      const card = managementRow('Card', width - 24, 64);
+      applyFill(card, 'bg/surface');
+      setRadius(card, 'radius/md');
+      applyStroke(card);
+      const handle = managementRow('移動卡片', 44, 44);
+      handle.paddingLeft = 16;
+      handle.appendChild(managementIcon('grip', 'text/tertiary'));
+      card.appendChild(handle);
+      card.appendChild(text('Card title', task));
+      column.appendChild(card);
+    }
+    const add = managementRow('新增卡片', width - 24, 44, 10);
+    add.paddingLeft = 8;
+    add.appendChild(plus());
+    add.appendChild(archiveMeta('Label', '新增卡片'));
+    column.appendChild(add);
+    columns.appendChild(column);
+  }
+  if (mobile) {
+    const track = auto('Scroll indicator', 'HORIZONTAL', { padding: [0, 36, 0, 94], radius: 'radius/full', fill: 'border/strong' });
+    track.appendChild(recoveryRectangle('Thumb', 52, 4, 'text/secondary', 2));
+    board.counterAxisAlignItems = 'CENTER';
+    content.layoutAlign = 'STRETCH';
+    board.appendChild(track);
+  } else {
+    const add = managementRow('新增欄位', 192, 48, 10);
+    add.primaryAxisAlignItems = 'CENTER';
+    applyFill(add, 'bg/subtle');
+    applyStroke(add, 'border/strong');
+    setRadius(add, 'radius/md');
+    add.dashPattern = [6, 6];
+    add.appendChild(plus());
+    add.appendChild(text('Label', '新增欄位', 'Label / Medium'));
+    columns.appendChild(add);
+  }
+  return board;
+}
+
+function createManagementComponents(root: FrameNode) {
+  const group = auto('Board Management components', 'VERTICAL', { gap: 32 });
+  tag(group, managementTag);
+  root.appendChild(group);
+  const register = (name: string, variants: ComponentNode[]) => {
+    componentSets[name] = componentSet(name, variants, group);
+  };
+  try {
+    register(managementSets.action, addColumnViewports.flatMap(view => archiveActions.map(action => archiveAction(view, action))));
+    register(managementSets.row, addColumnViewports.flatMap(view => archiveRowStates.map(state => archiveRow(view, state))));
+    register(managementSets.edit, addColumnViewports.map(view => columnDialog(view, 'Edit')));
+    register(managementSets.confirm, addColumnViewports.map(view => columnDialog(view, 'Archive')));
+    register(managementSets.sheet, addColumnViewports.flatMap(view => [archiveSheet(view, 'Columns'), archiveSheet(view, 'Cards')]));
+    register(managementSets.board, [managementBoard('Desktop', false), managementBoard('Mobile', false), managementBoard('Desktop', true)]);
+    return group;
+  } catch (error) {
+    group.remove();
+    throw error;
+  }
+}
+
+function managementScreen(parent: FrameNode, kind: ManagementView, view: AddColumnViewport) {
+  const mobile = view === 'Mobile';
+  const width = mobile ? 390 : 1440;
+  const height = mobile ? 844 : 900;
+  const sheet = kind === 'Archived Cards' || kind === 'Archived Columns';
+  const edit = kind === 'Edit Column';
+  const screen = auto(`Board / ${kind} / ${view} / ${width}×${height}`, 'VERTICAL', { fill: 'bg/canvas' });
+  parent.appendChild(screen);
+  fixed(screen, width, height);
+  screen.clipsContent = true;
+  tag(screen, 'screen');
+  const viewport = `Viewport=${view}`;
+  if (!mobile || !sheet) {
+    screen.appendChild(managementInstance(managementSets.board, `${viewport}, Archived=${sheet ? 'Yes' : 'No'}`));
+    const scrim = recoveryRectangle('Scrim', width, height, 'text/on-coral', 0);
+    scrim.opacity = 0.56;
+    screen.appendChild(scrim);
+    scrim.layoutPositioning = 'ABSOLUTE';
+    scrim.x = scrim.y = 0;
+    scrim.constraints = { horizontal: 'STRETCH', vertical: 'STRETCH' };
+  }
+  const surface = sheet
+    ? managementInstance(managementSets.sheet, `${viewport}, Tab=${kind === 'Archived Cards' ? 'Cards' : 'Columns'}`)
+    : managementInstance(edit ? managementSets.edit : managementSets.confirm, viewport);
+  screen.appendChild(surface);
+  surface.layoutPositioning = 'ABSOLUTE';
+  surface.x = sheet ? width - surface.width : (width - surface.width) / 2;
+  surface.y = (height - surface.height) / 2;
+  surface.constraints = sheet
+    ? { horizontal: mobile ? 'STRETCH' : 'MAX', vertical: 'STRETCH' }
+    : { horizontal: 'CENTER', vertical: 'CENTER' };
+  const expectedWidth = sheet ? (mobile ? 390 : 496) : (mobile ? 358 : 520);
+  const expectedHeight = sheet ? height : edit ? (mobile ? 422 : 364) : (mobile ? 332 : 316);
+  if (surface.width !== expectedWidth || surface.height !== expectedHeight) {
+    throw new Error(`${screen.name}: expected ${expectedWidth}×${expectedHeight}, got ${surface.width}×${surface.height}`);
+  }
+}
+
+function managementSection() {
+  const section = auto('Section / Board / Column Management', 'VERTICAL', { gap: 48 });
+  tag(section, managementTag);
+  try {
+    for (const kind of managementViews) {
+      const pair = auto(`Board / ${kind}`, 'VERTICAL', { gap: 24 });
+      section.appendChild(pair);
+      pair.appendChild(text('Section title', pair.name, 'Heading / H2'));
+      const row = auto('Desktop and Mobile', 'HORIZONTAL', { gap: 48 });
+      pair.appendChild(row);
+      for (const view of addColumnViewports) managementScreen(row, kind, view);
+    }
+    return section;
+  } catch (error) {
+    section.remove();
+    throw error;
+  }
+}
+
+async function generateManagementOnly() {
+  const screens = await existingGeneratedRoot('03 · Screens', 'Flowboard Screens');
+  const components = await existingGeneratedRoot('02 · Components', 'Flowboard Components');
+  if (!screens || !components) throw new Error('請開啟已有 Components 和 Screens 的 Flowboard 設計檔。');
+  await hydrateComponentCache();
+  await hydrateRecoveryTokens();
+  if (!componentSets.Button) throw new Error('找不到 Flowboard 的 Button 元件。');
+  if (!componentSets[addColumnSwatchName]) createAddColumnComponents(components);
+  const previousComponents = components.children.filter(child => child.getPluginData(PLUGIN_KEY) === managementTag);
+  const previousScreens = screens.children.filter(child => child.getPluginData(PLUGIN_KEY) === managementTag);
+  const next = createManagementComponents(components);
+  let section: FrameNode | undefined;
+  try {
+    await figma.setCurrentPageAsync(screens.parent as PageNode);
+    section = managementSection();
+    screens.appendChild(section);
+    const frames = section.findAll(node => node.getPluginData(PLUGIN_KEY) === 'screen');
+    if (frames.length !== 8) throw new Error(`Expected 8 screens, found ${frames.length}.`);
+  } catch (error) {
+    section?.remove();
+    await figma.setCurrentPageAsync(components.parent as PageNode);
+    next.remove();
+    throw error;
+  }
+  previousScreens.forEach(child => child.remove());
+  await figma.setCurrentPageAsync(components.parent as PageNode);
+  previousComponents.forEach(child => child.remove());
+  await figma.setCurrentPageAsync(screens.parent as PageNode);
+  figma.currentPage.selection = [section];
+  return section;
+}
+
 async function buildScreens(): Promise<FrameNode> {
   const generatedPageNames = [
     '03 · Auth · Login · Desktop', '04 · Auth · Login · Mobile', '05 · Auth · Signup · Desktop', '06 · Auth · Signup · Mobile',
@@ -5542,11 +6283,29 @@ async function buildScreens(): Promise<FrameNode> {
     section.appendChild(row); root.appendChild(section);
     if (group.name === 'Auth / Email Verification') root.appendChild(passwordRecoverySection());
   }
+  root.appendChild(addColumnSection());
+  root.appendChild(managementSection());
   return root;
 }
 
 async function generate(action: GeneratorAction): Promise<void> {
   await ensureFonts();
+  if (action === 'board-management') {
+    postStatus('正在產生欄位編輯、封存確認與封存管理…');
+    const section = await generateManagementOnly();
+    figma.viewport.scrollAndZoomIntoView([section]);
+    postStatus(`8/8 畫面尺寸檢查通過 · 6 組元件 · ${resolvedFonts.regular.family} · ${section.id}`);
+    figma.notify('已完成 4 組桌面與手機設計稿。');
+    return;
+  }
+  if (action === 'board-add-column') {
+    postStatus('Creating native Add Column components and screens…');
+    const section = await generateAddColumnOnly();
+    figma.viewport.scrollAndZoomIntoView([section]);
+    postStatus('Completed: Board / Add Column · Desktop + Mobile.');
+    figma.notify('新增欄位的桌面與手機設計稿已完成。', { timeout: 5000 });
+    return;
+  }
   if (action === 'password-recovery') {
     postStatus('Creating Password Recovery components and eight screens…');
     const section = await generatePasswordRecoveryOnly();
@@ -5612,6 +6371,16 @@ async function generate(action: GeneratorAction): Promise<void> {
       const componentsRoot = await existingGeneratedRoot('02 · Components', 'Flowboard Components');
       if (!componentsRoot) throw new Error('Existing Flowboard Components are required.');
       createPasswordRecoveryComponents(componentsRoot);
+    }
+    if (!componentSets[addColumnSwatchName] || !componentSets[addColumnDialogName]) {
+      const componentsRoot = await existingGeneratedRoot('02 · Components', 'Flowboard Components');
+      if (!componentsRoot) throw new Error('Existing Flowboard Components are required.');
+      createAddColumnComponents(componentsRoot);
+    }
+    if (Object.values(managementSets).some(name => !componentSets[name])) {
+      const componentsRoot = await existingGeneratedRoot('02 · Components', 'Flowboard Components');
+      if (!componentsRoot) throw new Error('Existing Flowboard Components are required.');
+      createManagementComponents(componentsRoot);
     }
     result = await buildScreens();
   }

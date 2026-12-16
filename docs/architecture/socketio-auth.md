@@ -65,6 +65,24 @@ type SocketAck<T> =
 
 前端邏輯只依賴 code，不應解析 message。
 
+### 4.1 欄位管理與封存還原（規劃）
+
+沿用 [Board §7](../features/board.md) 的同步流程。修改走 [HTTP](../reference/http-api.md#board-欄位管理與封存還原規劃)，成功提交交易後才向 `project:{projectId}` 廣播，包含發起分頁。每次實際異動只發一個事件，共同帶 `projectId` 和字串 `boardRevision`。交易失敗或回 `changed: false` 時不廣播。
+
+| 事件 | 交付 | 看板套用方式 |
+| --- | --- | --- |
+| `board:columnCreated` | 沿用，F 補版本 | 追加新欄。僅發起 HTTP 的分頁捲到新欄，不能用使用者 ID 判斷。 |
+| `board:columnUpdated` | F 新增 | 依 ID 合併名稱、色票和版本，保留原位置與卡片。 |
+| `board:columnArchived` | G 新增 | 依 `columnId` 移除整欄，不逐張發卡片封存事件。 |
+| `board:cardArchived` | 沿用 | 依 `cardId`、`columnId` 移除單卡。 |
+| `board:columnRestored` | H 新增 | 使用含版本和可見卡片的完整欄位，追加到最右側。 |
+| `board:cardRestored` | H 新增 | 將完整卡片放回原欄最下方。 |
+
+- HTTP 與事件共用 `boardSync`。同一 revision 只套用一次，漏號時背景重載。載入或拖曳期間先排隊，結束後按 revision 處理。重複請求回傳的目前 revision 不能當作新事件跳過中間異動。
+- Project room 包含 VIEWER，只傳看板更新所需資料。封存清單由有權限的分頁另走 HTTP 查詢。Sheet 開啟時，相關異動觸發背景更新，涵蓋目前已載入範圍並保留搜尋與捲動位置。關閉時等下次開啟再查。
+- 斷線期間保留 HTTP 操作，重連後重新加入 room，背景更新看板與已開啟的封存清單。事件與重新載入都要依 [Board §10.4](../features/board.md#104-多人操作與草稿) 保護未儲存的內容。
+- 收到 `project:roleChanged` 降為 VIEWER 時停止編輯、關閉 Sheet 並重載唯讀看板。收到 `project:memberRemoved` 時離開專案、提示並返回工作區。權限變更前送出的清單回應不得重新顯示封存資料。
+
 ## 5. Room 與權限
 
 - 通知使用 `user:{userId}` room；room 名稱只在 server 端由已驗證的 `socket.data.userId` 組成。

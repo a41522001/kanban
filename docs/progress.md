@@ -1,6 +1,6 @@
 # 進度
 
-最後更新：2026-12-11。本文是**唯一**記錄整體狀態的地方；各功能的細部步驟寫在 `features/` 對應的文件。2026-09 至 10-06 的歷史驗收紀錄已刪除，可從 git 歷史查看 `docs/progress.md` 的舊版本。
+最後更新：2026-12-14。本文是**唯一**記錄整體狀態的地方；各功能的細部步驟寫在 `features/` 對應的文件。2026-09 至 10-06 的歷史驗收紀錄已刪除，可從 git 歷史查看 `docs/progress.md` 的舊版本。
 
 ## 分支與上線限制
 
@@ -20,7 +20,8 @@
 | Workspace 邀請   | 🔄          | 發送、詳情、接受、拒絕、每分鐘過期排程、PENDING 唯一性（部分唯一索引，並行發送 E2E 驗收）                                                                                                                                                                                                                                   | Owner 取消邀請                                                                                                                                                                                                                                                           |
 | 通知             | 🔄          | 列表、未讀數、單筆／全部已讀、Socket 即時推送。未讀通知左下顯示時間，右下提供「標記為已讀」細框文字按鈕（方案 D） | cursor／filters（目前只回最新 20 筆）、重連後補抓、跨分頁同步                                                                                                                                                                                                            |
 | Project          | 🔄          | 建立、列表（含 `currentUserRole`）、置頂、成員清單（含 `isCurrentUser` 與頭像）、候選人、新增成員、成員加入通知；2026-12-11 完成成員角色修改、移除成員、自行離開專案、雙分頁「管理專案成員」彈窗與跨實例 Socket 驅逐／即時降權（[規格](features/project-members.md)） | 詳情、編輯、封存 |
-| Board            | 🔄          | 欄位讀取（2026-10-30 補上讀取權限）、新增欄位、Card 新增／編輯／封存（階段 A）、類別、拖曳卡片並存檔（階段 B，2026-11-06：`moveCard` API、把手拖曳、「移動至…」）、多人即時同步（階段 C，2026-11-09：project room、6 種事件廣播、前端佇列與漏號重新載入、對話框衝突、斷線提示）、欄位拖曳與卡片拖曳鎖（階段 D，2026-11-16）、點擊看板左上角 Flowboard Logo 可返回 `/workspace` | B-2 手機長按未實機測試；其餘見 [Board 規格](features/board.md) §9                                                                                                                                                                                                        |
+| Board | 🔄 | 欄位讀取（2026-10-30 補上讀取權限）、新增欄位 API、Card 新增／編輯／封存（階段 A）、類別、拖曳卡片並存檔（階段 B，2026-11-06：`moveCard` API、把手拖曳、「移動至…」）、多人即時同步（階段 C，2026-11-09：project room、6 種事件廣播、前端佇列與漏號重新載入、對話框衝突、斷線提示）、欄位拖曳與卡片拖曳鎖（階段 D，2026-11-16）、點擊看板左上角 Flowboard Logo 可返回 `/workspace`。新增欄位的桌面與手機 SVG、Figma Generator v19 已完成，2026-12-13 確認欄位管理與封存還原規格，並完成 Figma v20 八張設計稿。 | B-2 手機長按未實機測試。新增欄位前端、編輯、封存與還原見[階段 E～I](#board-欄位管理與封存還原)。 |
+| Guest Demo | 暫停討論，未實作 | [前三輪規格草案](features/guest-demo.md)已整理，涵蓋體驗流程、權限、帳號模型與示範資料。 | 完成欄位與卡片功能後，先核對 Q9，再從 [Round 3.5（Q25～Q27）](features/guest-demo.md#待確認事項) 續談，之後確認 Session、配額與清理。 |
 | 頭像             | 🔄 本機完成 | 步驟 0–10：上傳、裁切、錯誤處理、刪除、次數限制、背景 Worker 產生 sm／lg、成員清單顯示                                                                                                                                                                                                                                      | 步驟 11 GCP Cloud Storage（2026-11-03 規格已確認，見 [頭像規格](features/avatar.md) §0.4；11-1～11-3 完成（2026-11-26，本機以 gcloud ADC 模擬 `kanban-dev`），11-4 的 prod bucket 與 `kanban-app` 已建立（2026-11-27），Cloudflare Worker 等網域與 HTTPS）、步驟 12 部署 |
 | Logging | 🔄 正式環境待部署 | API 與 worker 共用 pino、`event` 欄位、`requestId`、5xx 由 Filter 統一記錄、Worker job 記錄、本機 Seq。正式環境的 Seq 已加入 Compose，VM 上的 `/app/.env.seq` 已建立並確認權限為 `600`（[Logging 規格](architecture/logging.md)） | 部署後以管理員帳號登入 Seq，確認 API／worker 日誌並設定保存天數；其他待辦見 Logging 規格 §9.1 |
 | Config Namespace | ✅          | 2026-11-03：8 個 namespace（`src/config/namespaces/`）、`getValidatedEnv()`、`ConfigService<AppConfig, true>` 點路徑讀值；19 個使用端與 7 個 spec 已遷移（含 `socket.service.ts`），新增 `namespaces.spec.ts`                                                                                                               | `gcs` namespace 於頭像 GCS 步驟 11-2 新增                                                                                                                                                                                                                                |
@@ -36,6 +37,21 @@
    - 頭像上傳的 Nginx 設定已在本機驗證。正式環境尚未部署含此設定的新版 frontend image，部署後待驗收實際上傳與超限回應。[Nginx 驗收](features/avatar.md#136-nginx-頭像上傳驗收)
 3. **重建正式環境**：[部署計畫 §0.1](operations/deployment.md) 的 P1-1～P1-7 已完成。P1-8 待驗收容器內 GCS 讀寫與 VM 重開後自動啟動。第二階段接上 `nagareboard.com`、HTTPS 與頭像 Worker。`restart: unless-stopped` 已加入，logging §9.1 的上線前待辦仍在。
 4. **Google OAuth 正式環境驗收**。部署含改名功能的版本後，確認 `LOCAL` 與 `GOOGLE` 帳號的選單都能立即更新名稱，登出再登入仍保留。另補驗 Cookie 屬性與清除行為，以及真實 Google Workspace 帳號。[剩餘項目](features/google-oauth.md#待完成)
+5. **Board 欄位管理與封存還原**。六輪討論（Q1～Q44）已確認。編輯、封存確認和封存管理的 SVG 與 [Figma v20 設計稿](../figma-plugin/README.md#v20-欄位編輯與封存管理) 已完成。下一步實作階段 E 新增欄位前端。
+
+### Board 欄位管理與封存還原
+
+[Board §10](features/board.md#10-欄位管理與封存還原) 記錄產品規則與測試情境。[新增欄位設計稿](../figma-plugin/README.md#v19-新增欄位) 已完成，色票只顯示顏色。以下為待實作項目，每階段包含對應的同步處理與測試。
+
+| 階段 | 狀態 | 範圍與驗收重點 |
+| --- | --- | --- |
+| E 新增欄位 | 待接前端 | 沿用 `addColumn` 和 `board:columnCreated`。桌面、手機和空看板均可新增，只有發起分頁捲到新欄。 |
+| F 編輯欄位 | 待實作 | 欄首選單、共用表單、名稱與色票更新、欄位版本和同步。編輯衝突保留輸入，拖曳不造成版本衝突。 |
+| G 封存欄位 | 待實作 | 二次確認並比對未封存卡片 ID 集合。可封存非空欄和最後一欄，保留卡片原有狀態。 |
+| H 封存管理與還原 | 待實作 | 桌面右側 Sheet、手機全螢幕、欄位／卡片分頁、搜尋和游標分頁。整欄還原至最右，單卡還原至原欄底部，原欄已封存時需先還原欄位。 |
+| I 整合驗收 | 待驗收 | 覆蓋雙分頁、重複請求、拖曳衝突、草稿、斷線重連、角色降權與移除。補齊 Backend Unit／E2E、Vitest 和 Playwright。 |
+
+**G 與 H 一起上線**。封存資料持續保留，不提供硬刪除或自動清除。契約見 [HTTP API](reference/http-api.md#board-欄位管理與封存還原規劃)、[Socket.IO](architecture/socketio-auth.md#41-欄位管理與封存還原規劃)、[資料庫](reference/database-schema.md#111-欄位管理與封存還原規劃)。
 
 ## 已知缺口
 
@@ -59,7 +75,7 @@
 
 ### 測試
 
-- 尚未有 Playwright 的產品流程測試（目前只有 scaffold）。
+- [Board Playwright](../frontend/e2e/board.spec.ts) 已涵蓋新增卡片後重新整理與 VIEWER 唯讀詳情。欄位管理、封存還原與雙分頁協作流程待補。
 - Session repository、Lua 輪轉、裝置上限與 revoke 的測試不足。
 - Project create／addMember／pin 的未登入、非 OWNER、跨 Workspace、rollback 與真實併發 E2E 尚未補齊。
 - E2E 直接打無前綴路徑（global prefix 只在 `main.ts` 設定，未進 `configureApp`），與正式環境路由不一致。
@@ -76,6 +92,7 @@
 
 | 日期       | 範圍                                                                                                                                                                                                                                                         | 結果                                                                                                                                                                                                                                                                                                                                   |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-13 | Board 欄位管理設計稿，SVG 結構檢查、`figma-plugin` 的 `npm run build`、Figma Desktop | 61/61 SVG 通過，TypeScript 與打包成功。v20 專用指令連跑兩次均通過 8/8 尺寸檢查，確認畫布無重複區塊及手機清單文字可編輯。 |
 | 2026-12-11 | Project 成員管理（修改角色、移除成員、離開專案 + Multi-Instance 驅逐與即時降權） | 後端 `tsc --noEmit` 通過、完整單元測試 50 suites／642 tests 通過（2 skipped）；隔離後端 E2E 12 / 12 suites、124 / 124 tests 通過（含 `project.e2e.spec.ts` 雙 OWNER 併發互刪、最後 OWNER 離開 `409 / 8001`，以及 `multiInstance.e2e.spec.ts` 跨實例移除驅逐與降級 VIEWER 拖曳鎖釋放）；前端 `vue-tsc --build` 通過、完整 Vitest 38 / 38 files、273 / 273 tests 通過。[規格](features/project-members.md) |
 | 2026-12-09 | Multi-Instance 與 Socket.IO Redis Adapter（Windows，隔離 PostgreSQL／Redis + 本機雙容器 Docker Compose） | 後端完整單元測試 50 suites／617 tests 通過（2 suites／2 tests skipped，含 `socket.service.spec.ts` +6、`auth.service.spec.ts` +3）；隔離後端 E2E 12 / 12 suites、117 / 117 tests 通過（含 `multiInstance.e2e.spec.ts` 8 案例）；前端 `socket.spec.ts` 22 / 22 通過、`vue-tsc --build` 與 ESLint 通過；`compose.multi.yml` 7 個容器啟動正常，Chrome DevTools 確認兩條 WebSocket `101` 連線分別路由至不同後端容器（`192.168.16.4:4001` 與 `192.168.16.6:4001`）。[驗收紀錄](architecture/multi-instance.md#91-驗證紀錄2026-12-09) |
 | 2026-12-08 | Nginx 頭像上傳限制（本機 Docker） | 頭像請求 body 上限設為 `6m`，前後端檔案上限維持 5 MiB。`nginx -t` 通過，含 5 MiB 檔案的 multipart 請求可轉送至模擬後端。頭像請求 body 超過 6 MiB 時由 Nginx 回 `413`，其他 API 仍適用預設 1 MiB 上限。[驗證明細](features/avatar.md#136-nginx-頭像上傳驗收) |
