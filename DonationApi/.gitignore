@@ -1,0 +1,18 @@
+# .NET build and publish output
+[Bb]in/
+[Oo]bj/
+artifacts/
+publish/
+
+# Test output
+[Tt]est[Rr]esults/
+
+# Rider and Visual Studio local settings
+.idea/
+.vs/
+*.user
+*.rsuser
+*.suo
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
