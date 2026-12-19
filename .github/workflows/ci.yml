@@ -8,6 +8,44 @@ on:
   workflow_call:
 
 jobs:
+  test-frontend:
+    name: 前端 Lint／型別檢查／單元測試
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: 抓取程式碼
+        uses: actions/checkout@v7
+
+      - name: 安裝 Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: 安裝 pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: 安裝依賴
+        run: pnpm install --frozen-lockfile
+
+      - name: 建置共用 contracts
+        run: pnpm build:contracts
+
+      - name: ESLint
+        run: pnpm --filter frontend exec eslint . --max-warnings=0
+
+      - name: 型別檢查（app／vitest）
+        run: pnpm --filter frontend run type-check
+
+      - name: 型別檢查（Playwright E2E）
+        run: pnpm --filter frontend exec tsc -p e2e/tsconfig.json
+
+      - name: 單元測試（Vitest）
+        run: pnpm --filter frontend exec vitest --run
+
+      - name: 建置（vite build）
+        run: pnpm --filter frontend run build-only
+
   test-backend: 
     runs-on: ubuntu-latest
 
