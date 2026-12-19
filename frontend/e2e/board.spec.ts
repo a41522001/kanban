@@ -51,6 +51,8 @@ test('檢視者能開啟卡片詳情且只顯示唯讀內容', async ({ page, ap
   api.on('GET', `/board/${project.id}`, () => reply(board));
 
   await page.goto(`/projects/${project.id}`);
+  await expect(page.getByText('準備開始', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /欄位「.+」選單/ })).toHaveCount(0);
   await page.getByRole('button', { name: card.title, exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '卡片詳情' });
   await expect(dialog.getByText('檢視者 · 只能查看')).toBeVisible();
@@ -69,6 +71,90 @@ const column: BoardColumnSnapshot = {
   position: 8192,
   version: 1,
 };
+
+for (const { role, device, viewport } of [
+  { role: 'OWNER', device: '桌面', viewport: { width: 1280, height: 720 } },
+  { role: 'EDITOR', device: '手機', viewport: { width: 390, height: 844 } },
+] as const) {
+  test(`${device} ${role} 編輯欄位後原地保留卡片和欄位順序`, async ({ page, api }) => {
+    await page.setViewportSize(viewport);
+    const board = createBoard(role, [card]);
+    board.columns.push(column);
+    api.on('GET', `/board/${project.id}`, () => reply(board));
+    api.on('PATCH', '/board/updateColumn', (request) => {
+      expect(request.postDataJSON()).toEqual({
+        columnId,
+        expectedVersion: 1,
+        title: '待確認',
+        colorKey: 'amber',
+      });
+      return reply({
+        column: { id: columnId, title: '待確認', colorKey: 'amber', version: 2 },
+        boardRevision: '1',
+      });
+    });
+
+    await page.goto(`/projects/${project.id}`);
+    const first = page.locator('.board__column').first();
+    const open = first.getByRole('button', { name: /欄位「.+」選單/ });
+    const edit = page.getByRole('menuitem', { name: '編輯欄位' });
+    const dialog = page.getByRole('dialog', { name: '編輯欄位' });
+    const title = dialog.getByRole('textbox', { name: '欄位名稱' });
+    const save = dialog.getByRole('button', { name: '儲存變更' });
+    await open.click();
+    await edit.click();
+    await expect(title).toBeFocused();
+    await expect(title).toHaveValue('準備開始');
+    await expect(dialog.getByRole('radio', { name: '珊瑚橘' })).toBeChecked();
+    await expect(save).toBeDisabled();
+    await title.fill('  待確認  ');
+    await dialog.getByRole('radio', { name: '琥珀黃' }).click();
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(first).toHaveAttribute('data-board-column-id', columnId);
+    await expect(first.locator('.board__column-title')).toHaveText('待確認');
+    await expect(first.locator('.board__column-accent')).toHaveClass(/bg-flow-review/);
+    await expect(first.getByRole('button', { name: card.title, exact: true })).toBeVisible();
+    await expect(page.getByText('已更新欄位')).toHaveCount(1);
+
+    await open.click();
+    await edit.click();
+    await title.fill('未儲存');
+    await title.press('Escape');
+    await expect(open).toBeFocused();
+    await open.press('Enter');
+    await edit.click();
+    await expect(title).toHaveValue('待確認');
+    await expect(dialog.getByRole('radio', { name: '琥珀黃' })).toBeChecked();
+    await expect(save).toBeDisabled();
+  });
+}
+
+test('欄位版本衝突後保留草稿，確認載入後才替換內容', async ({ page, api }) => {
+  const board = createBoard();
+  api.on('GET', `/board/${project.id}`, () => reply(board));
+  api.on('PATCH', '/board/updateColumn', () => {
+    board.columns = [{ ...column, id: columnId, version: 2 }];
+    board.boardRevision = '1';
+    return reply(null, { status: 409, code: ApiCode.ColumnVersionConflict, message: '欄位已更新' });
+  });
+
+  await page.goto(`/projects/${project.id}`);
+  await page.getByRole('button', { name: '欄位「準備開始」選單' }).click();
+  await page.getByRole('menuitem', { name: '編輯欄位' }).click();
+  const dialog = page.getByRole('dialog', { name: '編輯欄位' });
+  const title = dialog.getByRole('textbox');
+  const save = dialog.getByRole('button', { name: '儲存變更' });
+  await title.fill('我的草稿');
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('取代目前的輸入');
+  await expect(title).toHaveValue('我的草稿');
+  await expect(save).toBeDisabled();
+  await dialog.getByRole('button', { name: '載入最新內容' }).click();
+  await expect(title).toHaveValue(column.title);
+  await expect(dialog.getByRole('radio', { name: '薄荷綠' })).toBeChecked();
+  await expect(save).toBeDisabled();
+});
 
 test('手機空看板可新增第一欄，取消後重開會重設名稱和色票', async ({ page, api }) => {
   await page.setViewportSize({ width: 390, height: 844 });
