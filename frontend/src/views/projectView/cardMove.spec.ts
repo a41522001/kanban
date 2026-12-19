@@ -20,9 +20,10 @@ const makeBoard = (): BoardColumnSnapshot[] => [
     title: '準備開始',
     colorKey: 'coral',
     position: 1024,
+    version: 1,
     cards: [makeCard('a', 'column-1', 1024), makeCard('b', 'column-1', 2048)],
   },
-  { id: 'column-2', title: '正在進行', colorKey: 'mint', position: 2048, cards: [] },
+  { id: 'column-2', title: '正在進行', colorKey: 'mint', position: 2048, version: 1, cards: [] },
 ];
 
 describe('findCardLocation', () => {

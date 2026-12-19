@@ -38,6 +38,7 @@ export class BoardService {
         title: column.title,
         colorKey: column.colorKey as BoardColumnColorKey,
         position: column.position,
+        version: column.version,
         cards: cards.map(toCardSnapshot),
       })),
     };

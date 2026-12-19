@@ -71,7 +71,7 @@ type SocketAck<T> =
 
 | 事件 | 交付 | 看板套用方式 |
 | --- | --- | --- |
-| `board:columnCreated` | 沿用，F 補版本 | 追加新欄。僅發起 HTTP 的分頁捲到新欄，不能用使用者 ID 判斷。 |
+| `board:columnCreated` | 沿用，F-1 已補欄位版本 | 追加新欄。僅發起 HTTP 的分頁捲到新欄，不能用使用者 ID 判斷。 |
 | `board:columnUpdated` | F 新增 | 依 ID 合併名稱、色票和版本，保留原位置與卡片。 |
 | `board:columnArchived` | G 新增 | 依 `columnId` 移除整欄，不逐張發卡片封存事件。 |
 | `board:cardArchived` | 沿用 | 依 `cardId`、`columnId` 移除單卡。 |

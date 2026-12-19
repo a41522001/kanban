@@ -67,6 +67,7 @@ const column: BoardColumnSnapshot = {
   colorKey: 'mint',
   cards: [],
   position: 8192,
+  version: 1,
 };
 
 test('手機空看板可新增第一欄，取消後重開會重設名稱和色票', async ({ page, api }) => {

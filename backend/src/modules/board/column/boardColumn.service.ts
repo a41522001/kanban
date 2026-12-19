@@ -69,6 +69,7 @@ export class BoardColumnService {
           title: column.title,
           colorKey: column.colorKey as BoardColumnColorKey,
           position: column.position,
+          version: column.version,
           cards: [],
         },
         boardRevision: boardRevision.toString(),

@@ -23,6 +23,7 @@ const column: BoardColumnSnapshot = {
   title: '準備開始',
   colorKey: 'coral',
   position: 1024,
+  version: 1,
   cards: [],
 };
 const result: CardMutationResult = {

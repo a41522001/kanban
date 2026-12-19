@@ -24,7 +24,7 @@ const mountDialog = () =>
   });
 
 const result = {
-  column: { id: 'column-1', title: '等待部署', colorKey: 'mint', position: 1024, cards: [] },
+  column: { id: 'column-1', title: '等待部署', colorKey: 'mint', position: 1024, version: 1, cards: [] },
   boardRevision: '1',
 } satisfies AddColumnResult;
 const success = {

@@ -22,7 +22,7 @@
 | C | 多人即時同步 | 看到別人的修改 |
 | D | 欄位拖曳存檔與同步；卡片拖曳鎖與「有人正在移動」提示（§8） | 協作時不亂 |
 | E | [新增欄位前端](../../frontend/src/components/board/DialogAddColumn.vue)（2026-12-14 完成） | 空看板和既有看板都可新增，只有送出表單的分頁捲到新欄位 |
-| F | 編輯欄位 | 名稱與色票可修改並同步 |
+| F | 編輯欄位（2026-12-14 完成 F-1 欄位版本與共用契約） | 名稱與色票可修改並同步 |
 | G | 封存欄位 | 確認後隱藏整欄，保留各卡片狀態 |
 | H | 封存管理 | 可查詢及還原欄位、卡片，與 G 一起上線 |
 | I | 協作與整合驗收 | 驗證併發、斷線、權限和草稿處理 |
@@ -117,7 +117,7 @@
 {
   boardRevision: string; // BigInt 以字串傳輸
   columns: Array<{
-    id; title; colorKey; position;
+    id; title; colorKey; position; version;
     cards: Array<{ id; columnId; title; description; position; version; createdAt; updatedAt }>;
   }>;
 }

@@ -84,6 +84,7 @@ describe('BoardService', () => {
         members: [{ role: 'EDITOR' }],
         boardColumns: [
           createColumn({
+            version: 4,
             cards: [
               createCard(),
               createCard({ id: 'card-2', position: 2048, description: '描述' }),
@@ -106,6 +107,7 @@ describe('BoardService', () => {
             title: '待處理',
             colorKey: 'coral',
             position: 1024,
+            version: 4,
             cards: [
               {
                 id: 'card-1',
@@ -126,6 +128,7 @@ describe('BoardService', () => {
             title: '進行中',
             colorKey: 'coral',
             position: 2048,
+            version: 1,
             cards: [],
           },
         ],
@@ -159,7 +162,7 @@ describe('BoardService', () => {
       expect(snapshot.currentUserRole).toBe('VIEWER');
     });
 
-    it('不公開欄位的 version 等內部欄位', async () => {
+    it('欄位回傳包含 version，且只公開快照契約中的欄位', async () => {
       getAllBoardColumn.mockResolvedValue({
         boardRevision: 0n,
         cardCategories: [],
@@ -175,6 +178,7 @@ describe('BoardService', () => {
         'id',
         'position',
         'title',
+        'version',
       ]);
     });
 
