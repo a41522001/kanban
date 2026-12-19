@@ -1,6 +1,11 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import {
+  HttpStatus,
+  Injectable,
+  NotImplementedException,
+} from '@nestjs/common';
 import { BoardRepository } from '../board.repository';
 import { AddBoardColumnDto } from '../dto/addBoardColumn.dto';
+import type { UpdateBoardColumnDto } from '../dto/updateBoardColumn.dto';
 import { MoveBoardColumnDto } from '../dto/moveBoardColumn.dto';
 import { ProjectService } from '@/modules/project/project.service';
 import { SocketService } from '@/modules/socket/socket.service';
@@ -11,6 +16,7 @@ import type {
   AddColumnResult,
   BoardColumnColorKey,
   MoveColumnResult,
+  UpdateColumnResult,
 } from '@kanban/contracts/board';
 import type { Prisma } from '@/generated/prisma/client';
 import { positionBetween } from '../boardPosition';
@@ -82,6 +88,14 @@ export class BoardColumnService {
     };
     this.socketService.emitToProject('board:columnCreated', payload);
     return result;
+  }
+
+  // F-3 接上權限檢查與版本比對交易前，避免回報儲存成功。
+  updateBoardColumn(
+    _dto: UpdateBoardColumnDto,
+    _userId: string,
+  ): Promise<UpdateColumnResult> {
+    throw new NotImplementedException();
   }
 
   /**

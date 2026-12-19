@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { AddBoardColumnDto } from './dto/addBoardColumn.dto';
+import { UpdateBoardColumnDto } from './dto/updateBoardColumn.dto';
 import { MoveBoardColumnDto } from './dto/moveBoardColumn.dto';
 import { SessionGuard } from '@/modules/session/session.guard';
 import { BoardService } from './board.service';
@@ -28,6 +29,7 @@ import type {
   ArchiveCardResult,
   CardMutationResult,
   MoveColumnResult,
+  UpdateColumnResult,
 } from '@kanban/contracts/board';
 
 @Controller('board')
@@ -68,6 +70,18 @@ export class BoardController {
       data: result,
       message: '',
     };
+  }
+
+  @Patch('updateColumn')
+  async updateBoardColumn(
+    @Body() dto: UpdateBoardColumnDto,
+    @Req() req: Request,
+  ): Promise<ApiResult<UpdateColumnResult>> {
+    const result = await this.boardColumnService.updateBoardColumn(
+      dto,
+      req.userId!,
+    );
+    return { data: result, message: '' };
   }
 
   @Post('addCard')
