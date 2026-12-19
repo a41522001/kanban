@@ -31,33 +31,33 @@
 
 前後端都使用 **TypeScript**，透過 pnpm workspace 管理。HTTP 回應、Socket 事件和錯誤碼定義在 [`@kanban/contracts`](packages/contracts)，讓前後端共用同一份型別。
 
-| 領域 | 主要技術 | 在 Flowboard 的用途 |
-| --- | --- | --- |
-| [前端](frontend/src) | Vue 3、Pinia、Vite | 管理工作區狀態、同步看板資料與處理拖曳操作 |
-| [UI 元件](frontend/src/components/ui) | [shadcn-vue](https://www.shadcn-vue.com/)、Tailwind CSS 4 | 使用 Dialog、DropdownMenu 等元件組成卡片編輯介面，底層由 Reka UI 處理焦點管理與鍵盤操作 |
-| [後端](backend/src/modules) | Node.js 24、NestJS 11、class-validator、Swagger | 提供 REST API、驗證請求與檢查專案權限 |
-| [資料庫](backend/prisma/schema.prisma) | PostgreSQL 18、Prisma 7 | 透過交易、資料列鎖與部分唯一索引維護資料一致性 |
-| [即時協作](backend/src/modules/socket) | Socket.IO、Redis Adapter | 跨 API 實例同步看板、成員異動與通知 |
-| [身分驗證](backend/src/modules/auth) | Google OAuth、Redis 8、Lua | 支援第三方登入，管理 Session 輪轉、裝置上限與登入限流 |
-| [背景任務](backend/src/worker) | BullMQ、Nodemailer、Sharp | 非同步寄信與產生頭像縮圖 |
-| [雲端基礎設施](compose.prod.yml) | Google Cloud Platform（GCP） | Compute Engine 執行容器，Cloud Storage 供 API 與 Worker 共用頭像檔案 |
-| [自動化測試](#測試與驗證) | Jest、Supertest、Vitest、Playwright | 驗證前後端行為、雙實例協作與瀏覽器操作 |
-| [部署與日誌](.github/workflows/cd.yml) | GitHub Actions、Docker Compose、Nginx、Pino、Seq | 自動部署、代理 HTTP 與 WebSocket、集中查詢結構化日誌 |
+| 領域                                   | 主要技術                                                  | 在 Flowboard 的用途                                                                     |
+| -------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| [前端](frontend/src)                   | Vue 3、Pinia、Vite                                        | 管理工作區狀態、同步看板資料與處理拖曳操作                                              |
+| [UI 元件](frontend/src/components/ui)  | [shadcn-vue](https://www.shadcn-vue.com/)、Tailwind CSS 4 | 使用 Dialog、DropdownMenu 等元件組成卡片編輯介面，底層由 Reka UI 處理焦點管理與鍵盤操作 |
+| [後端](backend/src/modules)            | Node.js 24、NestJS 11、class-validator、Swagger           | 提供 REST API、驗證請求與檢查專案權限                                                   |
+| [資料庫](backend/prisma/schema.prisma) | PostgreSQL 18、Prisma 7                                   | 透過交易、資料列鎖與部分唯一索引維護資料一致性                                          |
+| [即時協作](backend/src/modules/socket) | Socket.IO、Redis Adapter                                  | 跨 API 實例同步看板、成員異動與通知                                                     |
+| [身分驗證](backend/src/modules/auth)   | Google OAuth、Redis 8、Lua                                | 支援第三方登入，管理 Session 輪轉、裝置上限與登入限流                                   |
+| [背景任務](backend/src/worker)         | BullMQ、Nodemailer、Sharp                                 | 非同步寄信與產生頭像縮圖                                                                |
+| [雲端基礎設施](compose.prod.yml)       | Google Cloud Platform（GCP）                              | Compute Engine 執行容器，Cloud Storage 供 API 與 Worker 共用頭像檔案                    |
+| [自動化測試](#測試與驗證)              | Jest、Supertest、Vitest、Playwright                       | 驗證前後端行為、雙實例協作與瀏覽器操作                                                  |
+| [部署與日誌](.github/workflows/cd.yml) | GitHub Actions、Docker Compose、Nginx、Pino、Seq          | 自動部署、代理 HTTP 與 WebSocket、集中查詢結構化日誌                                    |
 
 ## 用兩個分頁試試看
 
 登入後建立工作區和專案，新增一張卡片，再把同一個看板開在兩個分頁。只需要一個帳號就能試這兩種情境。
 
-| 操作 | 你會看到什麼 |
-| --- | --- |
-| 在 A 修改卡片描述，先不儲存。在 B 將同一張卡拖到下一欄 | A 的卡片位置跟著改變，描述草稿仍在，這時可以繼續儲存 |
-| 在 A 和 B 為同一張卡填入不同的描述，先在 B 儲存 | A 保留尚未儲存的文字，顯示衝突提示並停用儲存。按「重新載入」才會換成最新內容 |
+| 操作                                                   | 你會看到什麼                                                                 |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| 在 A 修改卡片描述，先不儲存。在 B 將同一張卡拖到下一欄 | A 的卡片位置跟著改變，描述草稿仍在，這時可以繼續儲存                         |
+| 在 A 和 B 為同一張卡填入不同的描述，先在 B 儲存        | A 保留尚未儲存的文字，顯示衝突提示並停用儲存。按「重新載入」才會換成最新內容 |
 
 <details>
 <summary><strong>查看編輯衝突與成員管理畫面</strong></summary>
 
-| 編輯衝突 | 專案成員管理 |
-| :---: | :---: |
+|                                                      編輯衝突                                                       |                                       專案成員管理                                        |
+| :-----------------------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------: |
 | [![卡片詳情保留本地草稿，提示其他成員已修改這張卡片](docs/images/edit-conflict.png)](docs/images/edit-conflict.png) | [![專案擁有者可調整成員角色或移除成員](docs/images/members.png)](docs/images/members.png) |
 
 </details>
@@ -68,11 +68,11 @@
 
 如果每次移動都改變卡片的內容版本，隊友整理看板時，正在撰寫描述的人就會遇到不必要的衝突。Flowboard 用兩個版本欄位，分別回答不同的問題。
 
-| 判斷依據 | `Card.version` | `Project.boardRevision` |
-| --- | --- | --- |
-| 要回答的問題 | 我編輯的內容還是最新版嗎？ | 我的畫面有漏掉看板異動嗎？ |
-| 何時遞增 | 編輯內容或封存卡片。移動時維持原值 | 新增、修改、封存、移動卡片，以及欄位或類別異動 |
-| 如何處理 | 更新時比對 `expectedVersion`，版本不符回傳 HTTP 409 | HTTP 回應與 Socket 事件走同一條處理流程，重複就忽略、連號就套用、跳號就重抓快照 |
+| 判斷依據     | `Card.version`                                      | `Project.boardRevision`                                                         |
+| ------------ | --------------------------------------------------- | ------------------------------------------------------------------------------- |
+| 要回答的問題 | 我編輯的內容還是最新版嗎？                          | 我的畫面有漏掉看板異動嗎？                                                      |
+| 何時遞增     | 編輯內容或封存卡片。移動時維持原值                  | 新增、修改、封存、移動卡片，以及欄位或類別異動                                  |
+| 如何處理     | 更新時比對 `expectedVersion`，版本不符回傳 HTTP 409 | HTTP 回應與 Socket 事件走同一條處理流程，重複就忽略、連號就套用、跳號就重抓快照 |
 
 每次寫入在同一筆 PostgreSQL 交易內更新專案序號和看板資料，提交後才廣播。這讓同一專案的寫入依序進行，代價是熱門專案的寫入會等待同一筆 Project 資料列。前端在載入或拖曳期間先暫存事件，結束後依序套用，斷線重連時重新取得快照。
 
@@ -80,12 +80,12 @@
 
 ### 其他併發情境
 
-| 情境 | 設計與取捨 | 驗證 |
-| --- | --- | --- |
-| 兩位成員同時拖曳同一張卡 | Redis 短效鎖讓其他分頁顯示「有人正在移動」。鎖服務暫時不可用時仍可嘗試儲存，最終位置由資料庫交易決定 | [拖曳鎖測試](backend/test/socket.e2e.spec.ts) |
-| 兩位擁有者同時移除對方 | 先鎖住專案資料列，再檢查操作者權限與擁有者人數，避免專案失去最後一位擁有者 | [專案成員測試](backend/test/project.e2e.spec.ts) |
-| 同時送出多封相同邀請 | PostgreSQL 部分唯一索引只限制 `PENDING` 邀請，保留已回覆的歷史紀錄 | [邀請測試](backend/test/workspaceInvitation.e2e.spec.ts) |
-| 使用者連到不同 API 實例 | Socket.IO Redis Adapter 跨實例廣播。移除專案成員時，通知其他實例將該成員移出專案 room | [雙實例測試](backend/test/multiInstance.e2e.spec.ts) |
+| 情境                     | 設計與取捨                                                                                           | 驗證                                                     |
+| ------------------------ | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| 兩位成員同時拖曳同一張卡 | Redis 短效鎖讓其他分頁顯示「有人正在移動」。鎖服務暫時不可用時仍可嘗試儲存，最終位置由資料庫交易決定 | [拖曳鎖測試](backend/test/socket.e2e.spec.ts)            |
+| 兩位擁有者同時移除對方   | 先鎖住專案資料列，再檢查操作者權限與擁有者人數，避免專案失去最後一位擁有者                           | [專案成員測試](backend/test/project.e2e.spec.ts)         |
+| 同時送出多封相同邀請     | PostgreSQL 部分唯一索引只限制 `PENDING` 邀請，保留已回覆的歷史紀錄                                   | [邀請測試](backend/test/workspaceInvitation.e2e.spec.ts) |
+| 使用者連到不同 API 實例  | Socket.IO Redis Adapter 跨實例廣播。移除專案成員時，通知其他實例將該成員移出專案 room                | [雙實例測試](backend/test/multiInstance.e2e.spec.ts)     |
 
 ## 系統架構
 
@@ -123,13 +123,13 @@ flowchart TD
 
 前端 Playwright 使用 Chromium 搭配 [模擬 HTTP 回應](frontend/e2e/fixtures.ts)，測試登入、工作區切換、卡片、成員管理與通知。這組測試會關閉 WebSocket，跨實例推播由後端 E2E 驗證。
 
-| 在根目錄執行 | 用途 |
-| --- | --- |
-| `pnpm test:backend` | Jest 後端單元測試 |
-| `pnpm --filter frontend test:unit --run` | Vitest 前端邏輯與元件測試 |
-| `pnpm test:backend:e2e` | Docker 隔離整合測試，結束後清除測試容器與 volumes |
-| `pnpm test:frontend:e2e` | Playwright 瀏覽器操作測試 |
-| `pnpm build` | 建置共用 contracts、前端與後端，包含前端型別檢查 |
+| 在根目錄執行             | 用途                                              |
+| ------------------------ | ------------------------------------------------- |
+| `pnpm test:backend`      | Jest 後端單元測試                                 |
+| `pnpm test:frontend`     | Vitest 前端邏輯與元件測試                         |
+| `pnpm test:backend:e2e`  | Docker 隔離整合測試，結束後清除測試容器與 volumes |
+| `pnpm test:frontend:e2e` | Playwright 瀏覽器操作測試                         |
+| `pnpm build`             | 建置共用 contracts、前端與後端，包含前端型別檢查  |
 
 <details>
 <summary>首次執行 E2E</summary>
@@ -188,18 +188,18 @@ pnpm prisma:deploy
 
 ### 3. 分別開啟三個終端機
 
-| 指令 | 用途 |
-| --- | --- |
-| `pnpm dev:backend` | NestJS API 與 Socket.IO |
-| `pnpm dev:worker` | 處理寄信和頭像縮圖，未啟動時任務會留在佇列 |
+| 指令                | 用途                                                                 |
+| ------------------- | -------------------------------------------------------------------- |
+| `pnpm dev:backend`  | NestJS API 與 Socket.IO                                              |
+| `pnpm dev:worker`   | 處理寄信和頭像縮圖，未啟動時任務會留在佇列                           |
 | `pnpm dev:frontend` | Vite 開發伺服器，啟動後開啟 [localhost:5173](http://localhost:5173/) |
 
 ## 專案導覽
 
-| 目錄 | 內容 |
-| --- | --- |
-| [frontend](frontend/src) | [頁面](frontend/src/views) · [共用元件](frontend/src/components) · [狀態管理](frontend/src/stores) · [API 與 Socket](frontend/src/services) |
-| [backend](backend/src) | [業務模組](backend/src/modules) · [基礎設施](backend/src/infrastructure) · [背景任務](backend/src/worker) · [整合測試](backend/test) |
-| [packages/contracts](packages/contracts) | [HTTP 回應與錯誤碼](packages/contracts/api.ts) · [看板資料](packages/contracts/board.ts) · [Socket 事件](packages/contracts/socket.ts) |
-| [design](design) · [figma-plugin](figma-plugin) | 介面設計稿與 Figma 開發外掛 |
-| [docs](docs/README.md) | [HTTP API](docs/reference/http-api.md) · [資料庫結構](backend/prisma/schema.prisma) · [功能進度與已知限制](docs/progress.md) |
+| 目錄                                            | 內容                                                                                                                                        |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| [frontend](frontend/src)                        | [頁面](frontend/src/views) · [共用元件](frontend/src/components) · [狀態管理](frontend/src/stores) · [API 與 Socket](frontend/src/services) |
+| [backend](backend/src)                          | [業務模組](backend/src/modules) · [基礎設施](backend/src/infrastructure) · [背景任務](backend/src/worker) · [整合測試](backend/test)        |
+| [packages/contracts](packages/contracts)        | [HTTP 回應與錯誤碼](packages/contracts/api.ts) · [看板資料](packages/contracts/board.ts) · [Socket 事件](packages/contracts/socket.ts)      |
+| [design](design) · [figma-plugin](figma-plugin) | 介面設計稿與 Figma 開發外掛                                                                                                                 |
+| [docs](docs/README.md)                          | [HTTP API](docs/reference/http-api.md) · [資料庫結構](backend/prisma/schema.prisma) · [功能進度與已知限制](docs/progress.md)                |
