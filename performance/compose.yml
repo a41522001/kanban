@@ -1,0 +1,18 @@
+name: kanban-performance
+
+x-k6: &k6
+  image: grafana/k6:2.4.0
+  volumes:
+    - ./scenarios:/scripts/scenarios:ro
+
+services:
+  health:
+    <<: *k6
+    command: ["run", "/scripts/scenarios/health.js"]
+
+  userinfo:
+    <<: *k6
+    env_file:
+      - path: ./.env
+        format: raw
+    command: ["run", "/scripts/scenarios/userInfo.js"]
