@@ -8,6 +8,7 @@ import { BoardRepository } from '../board.repository';
 import { ProjectService } from '@/modules/project/project.service';
 import { BoardColumnService } from './boardColumn.service';
 import type { MoveBoardColumnDto } from '../dto/moveBoardColumn.dto';
+import type { UpdateBoardColumnDto } from '../dto/updateBoardColumn.dto';
 
 const projectId = 'project-1';
 const userId = 'user-1';
@@ -16,6 +17,15 @@ describe('BoardColumnService', () => {
   let service: BoardColumnService;
   let findEditableColumn: jest.MockedFunction<
     BoardRepository['findEditableColumn']
+  >;
+  let lockBoardRevision: jest.MockedFunction<
+    BoardRepository['lockBoardRevision']
+  >;
+  let findEditableColumnContent: jest.MockedFunction<
+    BoardRepository['findEditableColumnContent']
+  >;
+  let updateColumnContent: jest.MockedFunction<
+    BoardRepository['updateColumnContent']
   >;
   let incrementBoardRevision: jest.MockedFunction<
     BoardRepository['incrementBoardRevision']
@@ -45,6 +55,9 @@ describe('BoardColumnService', () => {
     findEditableColumn = jest
       .fn()
       .mockResolvedValue({ id: 'column-1', projectId });
+    lockBoardRevision = jest.fn().mockResolvedValue(12n);
+    findEditableColumnContent = jest.fn();
+    updateColumnContent = jest.fn();
     incrementBoardRevision = jest.fn().mockResolvedValue(13n);
     findColumnPositionInProject = jest.fn().mockResolvedValue(1024);
     findNextColumnPosition = jest.fn().mockResolvedValue(null);
@@ -84,6 +97,9 @@ describe('BoardColumnService', () => {
           provide: BoardRepository,
           useValue: {
             findEditableColumn,
+            lockBoardRevision,
+            findEditableColumnContent,
+            updateColumnContent,
             incrementBoardRevision,
             findColumnPositionInProject,
             findNextColumnPosition,
@@ -100,6 +116,134 @@ describe('BoardColumnService', () => {
     }).compile();
 
     service = module.get(BoardColumnService);
+  });
+
+  describe('updateBoardColumn', () => {
+    const current = {
+      id: 'column-1',
+      title: '待辦',
+      colorKey: 'coral',
+      version: 3,
+    } as const;
+    const dto: UpdateBoardColumnDto = {
+      columnId: current.id,
+      title: '開發中',
+      colorKey: 'mint',
+      expectedVersion: 3,
+    };
+
+    beforeEach(() => {
+      findEditableColumnContent.mockResolvedValue(current);
+    });
+
+    it('在同一交易先鎖專案、重驗權限、更新內容，最後才增加 revision', async () => {
+      // Arrange
+      const column = {
+        id: current.id,
+        title: dto.title,
+        colorKey: dto.colorKey,
+        version: 4,
+      };
+      updateColumnContent.mockResolvedValue(column);
+
+      // Act
+      const result = await service.updateBoardColumn(dto, userId);
+
+      // Assert
+      expect(lockBoardRevision).toHaveBeenCalledWith(projectId, tx);
+      expect(findEditableColumnContent).toHaveBeenCalledWith(
+        current.id,
+        projectId,
+        userId,
+        tx,
+      );
+      expect(updateColumnContent).toHaveBeenCalledWith(dto, projectId, tx);
+      expect(incrementBoardRevision).toHaveBeenCalledWith(projectId, tx);
+      expect(incrementBoardRevision).toHaveBeenCalledTimes(1);
+      const order = [
+        lockBoardRevision,
+        findEditableColumnContent,
+        updateColumnContent,
+        incrementBoardRevision,
+      ].map((fn) => fn.mock.invocationCallOrder[0]);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      expect(result).toEqual({ column, boardRevision: '13' });
+    });
+
+    it('名稱和色票皆未變更時保留原版本，revision 可以是 0', async () => {
+      // Arrange
+      lockBoardRevision.mockResolvedValue(0n);
+
+      // Act
+      const result = await service.updateBoardColumn(
+        { ...dto, title: current.title, colorKey: current.colorKey },
+        userId,
+      );
+
+      // Assert
+      expect(result).toEqual({ column: current, boardRevision: '0' });
+      expect(updateColumnContent).not.toHaveBeenCalled();
+      expect(incrementBoardRevision).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['沒有編輯權限', () => findEditableColumn.mockResolvedValue(null)],
+      ['鎖定前專案已封存', () => lockBoardRevision.mockResolvedValue(null)],
+      [
+        '等待鎖期間欄位失效或成員降權',
+        () => findEditableColumnContent.mockResolvedValue(null),
+      ],
+    ] as const)('%s 時回 404，不寫入', async (_, arrange) => {
+      // Arrange
+      arrange();
+
+      // Act
+      const result = service.updateBoardColumn(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toMatchObject({
+        status: HttpStatus.NOT_FOUND,
+        code: ApiCode.ResourceNotFound,
+      });
+      expect(updateColumnContent).not.toHaveBeenCalled();
+      expect(incrementBoardRevision).not.toHaveBeenCalled();
+    });
+
+    it('舊版本即使送出相同內容也回 409', async () => {
+      // Arrange
+      findEditableColumnContent.mockResolvedValue({
+        id: current.id,
+        title: dto.title,
+        colorKey: dto.colorKey,
+        version: 4,
+      });
+
+      // Act
+      const result = service.updateBoardColumn(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toMatchObject({
+        status: HttpStatus.CONFLICT,
+        code: ApiCode.ColumnVersionConflict,
+      });
+      expect(updateColumnContent).not.toHaveBeenCalled();
+      expect(incrementBoardRevision).not.toHaveBeenCalled();
+    });
+
+    it('條件更新沒有寫入任何列時回 409，不增加 revision', async () => {
+      // Arrange
+      updateColumnContent.mockResolvedValue(null);
+
+      // Act
+      const result = service.updateBoardColumn(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toMatchObject({
+        status: HttpStatus.CONFLICT,
+        code: ApiCode.ColumnVersionConflict,
+      });
+      expect(incrementBoardRevision).not.toHaveBeenCalled();
+    });
   });
 
   describe('moveBoardColumn（D-1，Board 規格 §8.3）', () => {

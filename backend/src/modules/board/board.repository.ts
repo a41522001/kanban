@@ -1,6 +1,7 @@
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import { Injectable } from '@nestjs/common';
 import { AddBoardColumnDto } from './dto/addBoardColumn.dto';
+import type { UpdateBoardColumnDto } from './dto/updateBoardColumn.dto';
 import type { Prisma } from '@/generated/prisma/client';
 import { DateTime } from 'luxon';
 import type { CardCategoryColorKey } from '@kanban/contracts/board';
@@ -43,6 +44,26 @@ const CARD_SNAPSHOT_SELECT = {
   updatedAt: true,
   categoryId: true,
 } satisfies Prisma.CardSelect;
+
+const COLUMN_CONTENT_SELECT = {
+  id: true,
+  title: true,
+  colorKey: true,
+  version: true,
+} satisfies Prisma.BoardColumnSelect;
+
+const editableColumnWhere = (
+  columnId: string,
+  userId: string,
+): Prisma.BoardColumnWhereInput => ({
+  id: columnId,
+  archivedAt: null,
+  project: {
+    archivedAt: null,
+    workspace: { archivedAt: null },
+    members: { some: { userId, role: { in: ['EDITOR', 'OWNER'] } } },
+  },
+});
 
 const CATEGORY_SNAPSHOT_SELECT = {
   id: true,
@@ -149,29 +170,55 @@ export class BoardRepository {
 
   /** 找尋可編輯的欄位 */
   async findEditableColumn(columnId: string, userId: string) {
-    const result = await this.prismaService.boardColumn.findFirst({
-      where: {
-        id: columnId,
-        archivedAt: null,
-        project: {
-          archivedAt: null,
-          workspace: {
-            archivedAt: null,
-          },
-          members: {
-            some: {
-              userId,
-              role: {
-                in: ['EDITOR', 'OWNER'],
-              },
-            },
-          },
-        },
-      },
+    return this.prismaService.boardColumn.findFirst({
+      where: editableColumnWhere(columnId, userId),
       select: { id: true, projectId: true },
     });
+  }
 
-    return result;
+  /** 只鎖專案，等確認內容有變更後才遞增 revision。 */
+  async lockBoardRevision(projectId: string, tx: Prisma.TransactionClient) {
+    const rows = await tx.$queryRaw<Array<{ boardRevision: bigint }>>`
+      SELECT board_revision AS "boardRevision"
+      FROM projects
+      WHERE id = ${projectId}::uuid AND archived_at IS NULL
+      FOR UPDATE
+    `;
+    return rows.at(0)?.boardRevision ?? null;
+  }
+
+  async findEditableColumnContent(
+    columnId: string,
+    projectId: string,
+    userId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    return tx.boardColumn.findFirst({
+      where: { ...editableColumnWhere(columnId, userId), projectId },
+      select: COLUMN_CONTENT_SELECT,
+    });
+  }
+
+  async updateColumnContent(
+    dto: UpdateBoardColumnDto,
+    projectId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const columns = await tx.boardColumn.updateManyAndReturn({
+      where: {
+        id: dto.columnId,
+        projectId,
+        archivedAt: null,
+        version: dto.expectedVersion,
+      },
+      data: {
+        title: dto.title,
+        colorKey: dto.colorKey,
+        version: { increment: 1 },
+      },
+      select: COLUMN_CONTENT_SELECT,
+    });
+    return columns.at(0) ?? null;
   }
 
   /** 找尋可編輯的卡片 */

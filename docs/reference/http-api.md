@@ -271,7 +271,7 @@ Project 成員清單補充：`GET /project/:projectId/members` 無 membership �
 
 ## Board 欄位管理與封存還原（規劃）
 
-2026-12-13 定案，F-2 已註冊 `PATCH /board/updateColumn`，其餘五條路徑尚未實作。編輯欄位已套用 Session 與 DTO 驗證，通過後暫回 501，F-3 才會接上權限檢查和資料庫寫入。下表列出完成後的契約。詳見 [Board §10](../features/board.md#10-欄位管理與封存還原)。每次查詢與寫入都要驗證 Session、有效的 Project／Workspace 和目前的 OWNER／EDITOR 權限。VIEWER 不可讀取封存清單。兩條固定 GET 路徑要在 `GET /board/:projectId` 之前註冊，避免被當作專案 ID。
+2026-12-13 定案，F-3 已完成 `PATCH /board/updateColumn` 的權限檢查與交易寫入，待 F-4 廣播事件。其餘五條路徑尚未實作。下表列出完成後的契約。詳見 [Board §10](../features/board.md#10-欄位管理與封存還原)。每次查詢與寫入都要驗證 Session、有效的 Project／Workspace 和目前的 OWNER／EDITOR 權限。VIEWER 不可讀取封存清單。兩條固定 GET 路徑要在 `GET /board/:projectId` 之前註冊，避免被當作專案 ID。
 
 | 階段 | Method / path | Body 或 query | 成功時的資料 |
 | --- | --- | --- | --- |
@@ -284,7 +284,8 @@ Project 成員清單補充：`GET /project/:projectId/members` 無 membership �
 
 ### 寫入與衝突
 
-- F-1 已讓看板 GET、新增欄位的 201 回應與 `board:columnCreated` 共用含 `version` 的 `BoardColumnSnapshot`。編輯時帶入開啟表單當下的版本，版本不符預計回 409 / `ColumnVersionConflict` (7005)。編輯沿用新增的名稱和色票驗證，名稱可重複。還原使用清單項目的版本。
+- F-1 已讓看板 GET、新增欄位的 201 回應與 `board:columnCreated` 共用含 `version` 的 `BoardColumnSnapshot`。編輯沿用新增的名稱和色票驗證，名稱可重複。還原使用清單項目的版本。
+- 編輯時帶入開啟表單當下的 `expectedVersion`。取得專案鎖後重驗權限和欄位歸屬。無編輯權限、欄位不存在或已封存回 404 / `ResourceNotFound`。版本不符即使內容相同也回 409 / `ColumnVersionConflict` (7005)。版本相符且名稱、色票都沒有變更時回 200，保留目前的 `version` 與 `boardRevision`。
 - 封存欄位時傳入開啟確認框當下的未封存卡片 ID 集合，空欄送 `[]`。交易內按集合比較，忽略順序。假設確認時有 A、B，送出時變成 A、C，仍回 409。前端重載並請使用者再次確認。版本不符同樣回 409，編輯時保留草稿。
 - 封存或還原先檢查權限，再判斷是否已達目標狀態，仍需變更時才比對版本與確認集合。重複操作回 HTTP 200，`data` 帶 `changed: false`、目標 `columnId` 或 `cardId` 和目前 `boardRevision`。不寫入、不廣播。前端提示已完成並同步最新資料，不能只把本地 revision 調高。
 - 實際封存或還原回 HTTP 200 與 `changed: true`。既有 `PATCH /board/archiveCard` 同步擴充 `changed`，取代上表「已封存回 404」的行為。卡片還原前必須確認原欄可用，原欄已封存時拒絕操作並提示先還原欄位。

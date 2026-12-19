@@ -1,8 +1,4 @@
-import {
-  HttpStatus,
-  Injectable,
-  NotImplementedException,
-} from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { BoardRepository } from '../board.repository';
 import { AddBoardColumnDto } from '../dto/addBoardColumn.dto';
 import type { UpdateBoardColumnDto } from '../dto/updateBoardColumn.dto';
@@ -21,7 +17,21 @@ import type {
 import type { Prisma } from '@/generated/prisma/client';
 import { positionBetween } from '../boardPosition';
 
-/** 看板欄位：新增、移動（Board 規格 §8.3）。 */
+const columnNotFound = () =>
+  new AppException({
+    status: HttpStatus.NOT_FOUND,
+    message: '找不到欄位或你沒有存取權限',
+    code: ApiCode.ResourceNotFound,
+  });
+
+const columnVersionConflict = () =>
+  new AppException({
+    status: HttpStatus.CONFLICT,
+    message: '欄位已被其他人修改，請重新載入後再試',
+    code: ApiCode.ColumnVersionConflict,
+  });
+
+/** 看板欄位：新增、編輯、移動。 */
 @Injectable()
 export class BoardColumnService {
   constructor(
@@ -90,12 +100,58 @@ export class BoardColumnService {
     return result;
   }
 
-  // F-3 接上權限檢查與版本比對交易前，避免回報儲存成功。
-  updateBoardColumn(
-    _dto: UpdateBoardColumnDto,
-    _userId: string,
+  async updateBoardColumn(
+    dto: UpdateBoardColumnDto,
+    userId: string,
   ): Promise<UpdateColumnResult> {
-    throw new NotImplementedException();
+    const target = await this.boardRepository.findEditableColumn(
+      dto.columnId,
+      userId,
+    );
+    if (!target) throw columnNotFound();
+    const { projectId } = target;
+
+    return this.prismaService.$transaction(async (tx) => {
+      const revision = await this.boardRepository.lockBoardRevision(
+        projectId,
+        tx,
+      );
+      if (revision === null) throw columnNotFound();
+
+      // 等待鎖期間可能發生降權、封存或其他編輯，必須重查。
+      const current = await this.boardRepository.findEditableColumnContent(
+        dto.columnId,
+        projectId,
+        userId,
+        tx,
+      );
+      if (!current) throw columnNotFound();
+      if (current.version !== dto.expectedVersion)
+        throw columnVersionConflict();
+
+      if (current.title === dto.title && current.colorKey === dto.colorKey) {
+        return {
+          column: { ...current, colorKey: dto.colorKey },
+          boardRevision: revision.toString(),
+        };
+      }
+
+      // UPDATE 本身也比對版本，只有成功寫入才推進看板序號。
+      const column = await this.boardRepository.updateColumnContent(
+        dto,
+        projectId,
+        tx,
+      );
+      if (!column) throw columnVersionConflict();
+      const nextRevision = await this.boardRepository.incrementBoardRevision(
+        projectId,
+        tx,
+      );
+      return {
+        column: { ...column, colorKey: dto.colorKey },
+        boardRevision: nextRevision.toString(),
+      };
+    });
   }
 
   /**
@@ -119,11 +175,7 @@ export class BoardColumnService {
       userId,
     );
     if (targetColumn === null) {
-      throw new AppException({
-        status: HttpStatus.NOT_FOUND,
-        message: '找不到欄位或你沒有存取權限',
-        code: ApiCode.ResourceNotFound,
-      });
+      throw columnNotFound();
     }
     const projectId = targetColumn.projectId;
 
@@ -167,11 +219,7 @@ export class BoardColumnService {
       );
       // 欄位在權限檢查之後被封存；rollback 會讓 revision 維持不變。
       if (count === 0) {
-        throw new AppException({
-          status: HttpStatus.NOT_FOUND,
-          message: '找不到欄位或你沒有存取權限',
-          code: ApiCode.ResourceNotFound,
-        });
+        throw columnNotFound();
       }
 
       // 回傳全部欄位的順序：重新編號可能改到其他欄位的 position（Q15）。
