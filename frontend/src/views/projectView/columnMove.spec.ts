@@ -7,6 +7,7 @@ const column = (id: string, position: number): BoardColumnSnapshot => ({
   title: id,
   colorKey: 'coral',
   position,
+  version: 1,
   cards: [],
 });
 

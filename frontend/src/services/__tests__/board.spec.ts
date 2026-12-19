@@ -4,6 +4,7 @@ import api from '@/services/http';
 import {
   addCardApi,
   addCategoryApi,
+  addColumnApi,
   archiveCardApi,
   getBoardSnapshotApi,
   moveCardApi,
@@ -38,6 +39,12 @@ describe('board service', () => {
       url: '/board/project-1',
       method: 'get',
     });
+  });
+
+  it('在看板新增指定名稱與顏色的欄位', async () => {
+    const data = { projectId: 'project-1', title: '等待部署', colorKey: 'mint' } as const;
+    await addColumnApi(data);
+    expect(mockedApi).toHaveBeenCalledWith({ url: '/board/addColumn', method: 'post', data });
   });
 
   it('新增卡片', async () => {

@@ -1,6 +1,8 @@
 import type { ApiResponse } from '@kanban/contracts/api';
 import type {
+  AddBoardColumnRequest,
   AddCardRequest,
+  AddColumnResult,
   AddCategoryRequest,
   AddCategoryResult,
   ArchiveCardRequest,
@@ -21,6 +23,18 @@ export const getBoardSnapshotApi = async (
   const response = await api<ApiResponse<BoardSnapshot>>({
     url: `/board/${projectId}`,
     method: 'get',
+  });
+
+  return response.data;
+};
+
+export const addColumnApi = async (
+  payload: AddBoardColumnRequest,
+): Promise<ApiResponse<AddColumnResult>> => {
+  const response = await api<ApiResponse<AddColumnResult>, AddBoardColumnRequest>({
+    url: '/board/addColumn',
+    method: 'post',
+    data: payload,
   });
 
   return response.data;

@@ -29,6 +29,7 @@ const column = (id: string, position: number, cards: BoardCardSnapshot[] = []): 
   title: id,
   colorKey: 'coral',
   position,
+  version: 1,
   cards,
 });
 

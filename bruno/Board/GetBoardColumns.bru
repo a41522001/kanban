@@ -51,7 +51,7 @@ docs {
 
   - Route: `GET /v1/api/board/:projectId`
   - Auth: 有效 Session，且必須是該 Project 的成員（任何角色，含 VIEWER）
-  - 成功：200 / `BoardSnapshot`：`{ boardRevision, columns: [{ id, title, colorKey, position, cards }] }`，只含未封存的欄位與卡片，依 `position` 排序；所有欄位都封存時 `columns` 為空陣列
+  - 成功：200 / `BoardSnapshot`：`{ boardRevision, columns: [{ id, title, colorKey, position, version, cards }] }`，只含未封存的欄位與卡片，依 `position` 排序；所有欄位都封存時 `columns` 為空陣列
   - 非成員、Project 或 Workspace 已封存：404 / ResourceNotFound (3001)，不透露 Project 是否存在（見 `GetBoardColumnsNotMember`）
 
   `projectId` 由 `Project/ListProjects` 存入 runtime 變數，請先執行它。執行後會把第一個欄位的 id 存成 runtime 變數 `columnId`，供 `AddCard` 使用；第二個欄位存成 `secondColumnId`，供 `MoveCard` 使用。

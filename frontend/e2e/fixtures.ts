@@ -55,6 +55,7 @@ export function createBoard(
         title: '準備開始',
         colorKey: 'coral',
         position: 1024,
+        version: 1,
         cards,
       },
     ],
@@ -79,7 +80,7 @@ type Handler = (request: Request) => ReturnType<typeof reply>;
 type MockApi = { on: (method: string, path: string, handler: Handler) => void };
 
 export const test = base.extend<{ api: MockApi }>({
-  api: async ({ page }, use) => {
+  api: async ({ context }, use) => {
     const handlers = new Map<string, Handler>();
     const on: MockApi['on'] = (method, path, handler) => {
       handlers.set(`${method} ${path}`, handler);
@@ -95,7 +96,7 @@ export const test = base.extend<{ api: MockApi }>({
     on('GET', '/notifications/unreadCount', () => reply({ count: 0 }));
 
     const unexpected: string[] = [];
-    await page.route('**/v1/api/**', async (route) => {
+    await context.route('**/v1/api/**', async (route) => {
       const request = route.request();
       const path = new URL(request.url()).pathname.slice('/v1/api'.length);
       const key = `${request.method()} ${path}`;
@@ -107,7 +108,7 @@ export const test = base.extend<{ api: MockApi }>({
       }
       await route.fulfill(handler(request));
     });
-    await page.routeWebSocket('**/socket.io/**', (socket) => socket.close());
+    await context.routeWebSocket('**/socket.io/**', (socket) => socket.close());
     await use({ on });
     expect(unexpected, '前端送出了未設定的 mock API 請求').toEqual([]);
   },

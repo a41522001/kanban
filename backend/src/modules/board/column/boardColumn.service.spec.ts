@@ -326,7 +326,7 @@ describe('BoardColumnService', () => {
       );
     };
 
-    it('createBoardColumn：回傳 AddColumnResult（只有 4 個欄位與空 cards），並廣播 board:columnCreated', async () => {
+    it('createBoardColumn：回傳含版本與空 cards 的新欄位，並廣播相同的 board:columnCreated 內容', async () => {
       const result = await service.createBoardColumn(
         { projectId, title: '待辦', colorKey: 'coral' },
         userId,
@@ -338,6 +338,7 @@ describe('BoardColumnService', () => {
           title: '待辦',
           colorKey: 'coral',
           position: 3072,
+          version: 1,
           cards: [],
         },
         boardRevision: '13',

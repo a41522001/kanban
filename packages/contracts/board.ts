@@ -89,7 +89,23 @@ export interface BoardColumnSnapshot {
   title: string;
   colorKey: BoardColumnColorKey;
   position: number;
+  /** 欄位的內容版本。拖曳欄位或移動卡片不改變此值。 */
+  version: number;
   cards: BoardCardSnapshot[];
+}
+
+/** 編輯欄位，帶回開啟表單時的版本。 */
+export interface UpdateBoardColumnRequest {
+  columnId: string;
+  title: string;
+  colorKey: BoardColumnColorKey;
+  expectedVersion: number;
+}
+
+/** 只合併欄位內容，保留看板上的位置與卡片。 */
+export interface UpdateColumnResult {
+  column: Pick<BoardColumnSnapshot, 'id' | 'title' | 'colorKey' | 'version'>;
+  boardRevision: string;
 }
 
 /** `GET /board/:projectId` 的回傳。 */
