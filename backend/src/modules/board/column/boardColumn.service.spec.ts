@@ -168,6 +168,36 @@ describe('BoardColumnService', () => {
       ].map((fn) => fn.mock.invocationCallOrder[0]);
       expect(order).toEqual([...order].sort((a, b) => a - b));
       expect(result).toEqual({ column, boardRevision: '13' });
+      expect(emitToProject).toHaveBeenCalledTimes(1);
+      expect(emitToProject).toHaveBeenCalledWith('board:columnUpdated', {
+        projectId,
+        ...result,
+      });
+    });
+
+    it('交易內已完成更新但 commit 失敗時不廣播', async () => {
+      // Arrange
+      updateColumnContent.mockResolvedValue({
+        ...current,
+        title: dto.title,
+        colorKey: dto.colorKey,
+        version: 4,
+      });
+      const commitError = new Error('commit failed');
+      transaction.mockImplementationOnce(
+        async (run: (client: typeof tx) => Promise<unknown>) => {
+          await run(tx);
+          throw commitError;
+        },
+      );
+
+      // Act
+      const result = service.updateBoardColumn(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toBe(commitError);
+      expect(incrementBoardRevision).toHaveBeenCalledTimes(1);
+      expect(emitToProject).not.toHaveBeenCalled();
     });
 
     it('名稱和色票皆未變更時保留原版本，revision 可以是 0', async () => {
@@ -184,6 +214,7 @@ describe('BoardColumnService', () => {
       expect(result).toEqual({ column: current, boardRevision: '0' });
       expect(updateColumnContent).not.toHaveBeenCalled();
       expect(incrementBoardRevision).not.toHaveBeenCalled();
+      expect(emitToProject).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -207,6 +238,7 @@ describe('BoardColumnService', () => {
       });
       expect(updateColumnContent).not.toHaveBeenCalled();
       expect(incrementBoardRevision).not.toHaveBeenCalled();
+      expect(emitToProject).not.toHaveBeenCalled();
     });
 
     it('舊版本即使送出相同內容也回 409', async () => {
@@ -228,6 +260,7 @@ describe('BoardColumnService', () => {
       });
       expect(updateColumnContent).not.toHaveBeenCalled();
       expect(incrementBoardRevision).not.toHaveBeenCalled();
+      expect(emitToProject).not.toHaveBeenCalled();
     });
 
     it('條件更新沒有寫入任何列時回 409，不增加 revision', async () => {
@@ -243,6 +276,7 @@ describe('BoardColumnService', () => {
         code: ApiCode.ColumnVersionConflict,
       });
       expect(incrementBoardRevision).not.toHaveBeenCalled();
+      expect(emitToProject).not.toHaveBeenCalled();
     });
   });
 

@@ -22,7 +22,7 @@
 | C | 多人即時同步 | 看到別人的修改 |
 | D | 欄位拖曳存檔與同步；卡片拖曳鎖與「有人正在移動」提示（§8） | 協作時不亂 |
 | E | [新增欄位前端](../../frontend/src/components/board/DialogAddColumn.vue)（2026-12-14 完成） | 空看板和既有看板都可新增，只有送出表單的分頁捲到新欄位 |
-| F | 編輯欄位（2026-12-14 完成 F-1 欄位版本與共用契約，2026-12-19 完成 F-2 DTO 與 Controller、F-3 權限檢查與樂觀鎖寫入，待 F-4 廣播事件） | 名稱與色票可修改並同步 |
+| F | 編輯欄位（2026-12-14 完成 F-1 欄位版本與共用契約，2026-12-19 完成 F-2 DTO 與 Controller、F-3 權限檢查與樂觀鎖寫入、F-4 事件廣播與接收、F-5 後端測試，待 F-6 編輯表單） | 名稱與色票可修改並同步 |
 | G | 封存欄位 | 確認後隱藏整欄，保留各卡片狀態 |
 | H | 封存管理 | 可查詢及還原欄位、卡片，與 G 一起上線 |
 | I | 協作與整合驗收 | 驗證併發、斷線、權限和草稿處理 |
@@ -196,18 +196,20 @@ Socket 事件遺失、亂序或斷線都不會讓資料出錯。因此 C 不需�
 
 - （Q2）修改一律走 HTTP；`BoardService` 在 `$transaction` 成功回傳**之後**才廣播到 `project:{projectId}`，HTTP 回應不變。不採用 Socket 指令＋ack。
 - （Q1）事件帶完整資料，格式與 HTTP 回應相同，前端沿用套用 API 回應的函式；只有漏號或重連時重新載入整個看板。
-- （Q3）**`boardRevision` +1 就一定要發事件**，否則其他人會誤判漏號。階段 C 共 6 種：
+- （Q3）**`boardRevision` +1 就一定要發事件**，否則其他人會誤判漏號。下表列出已接上的事件。
 
 | 修改 | 事件 | payload |
 | --- | --- | --- |
 | `addColumn` | `board:columnCreated` | 新欄位、`boardRevision` |
+| `updateColumn` | `board:columnUpdated` | 欄位 ID、名稱、色票、版本和 `boardRevision`。內容未變或交易失敗時不發事件。 |
+| `moveColumn` | `board:columnMoved` | 全部可見欄位的 ID、位置和 `boardRevision`（§8.3） |
 | `addCard` | `board:cardCreated` | 完整卡片、`boardRevision` |
 | `updateCard` | `board:cardUpdated` | 完整卡片、`boardRevision` |
 | `archiveCard` | `board:cardArchived` | `cardId`、`columnId`、`boardRevision` |
 | `moveCard` | `board:cardMoved` | 完整卡片、`boardRevision` |
 | `addCategory`（新名稱） | `board:categoryCreated` | 類別、`boardRevision`；沿用既有名稱時 revision 不變，不發事件 |
 
-之後新增會讓 revision +1 的修改時，同時新增事件。`moveColumn` → `board:columnMoved`（階段 D，§8.3）。階段 F～H 的四個新事件見 [Socket.IO §4.1](../architecture/socketio-auth.md#41-欄位管理與封存還原規劃)。
+上表事件都會在 HTTP 回應資料之外加上 `projectId`。階段 F～H 的事件細節見 [Socket.IO §4.1](../architecture/socketio-auth.md#41-欄位管理與封存還原規劃)。
 
 - （Q4）廣播給 room 內所有人（含發送者）。發送者會同時收到 HTTP 回應與事件，先到的套用，後到的因 `boardRevision` 小於或等於目前值而忽略。不在請求中傳 socket id；同一個人的其他分頁自然收到更新。
 

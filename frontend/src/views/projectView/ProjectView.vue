@@ -376,6 +376,8 @@ const receiveChange = (change: BoardChange) => {
 const boardEventHandlers: BoardEventHandlers = {
   'board:columnCreated': ({ projectId: eventProjectId, ...result }) =>
     sync.receive(eventProjectId, { kind: 'columnCreated', result }),
+  'board:columnUpdated': ({ projectId: eventProjectId, ...result }) =>
+    sync.receive(eventProjectId, { kind: 'columnUpdated', result }),
   'board:cardCreated': ({ projectId: eventProjectId, ...result }) =>
     sync.receive(eventProjectId, { kind: 'cardCreated', result }),
   'board:cardUpdated': ({ projectId: eventProjectId, ...result }) =>

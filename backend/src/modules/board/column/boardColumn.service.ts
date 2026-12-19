@@ -111,7 +111,7 @@ export class BoardColumnService {
     if (!target) throw columnNotFound();
     const { projectId } = target;
 
-    return this.prismaService.$transaction(async (tx) => {
+    const update = await this.prismaService.$transaction(async (tx) => {
       const revision = await this.boardRepository.lockBoardRevision(
         projectId,
         tx,
@@ -131,6 +131,7 @@ export class BoardColumnService {
 
       if (current.title === dto.title && current.colorKey === dto.colorKey) {
         return {
+          changed: false,
           column: { ...current, colorKey: dto.colorKey },
           boardRevision: revision.toString(),
         };
@@ -148,10 +149,20 @@ export class BoardColumnService {
         tx,
       );
       return {
+        changed: true,
         column: { ...column, colorKey: dto.colorKey },
         boardRevision: nextRevision.toString(),
       };
     });
+
+    const { changed, ...result } = update;
+    if (changed) {
+      this.socketService.emitToProject('board:columnUpdated', {
+        projectId,
+        ...result,
+      });
+    }
+    return result;
   }
 
   /**

@@ -12,6 +12,7 @@ import {
   type Socket as ClientSocket,
 } from 'socket.io-client';
 import type {
+  BoardEventPayloads,
   ClientToServerEvents,
   ServerToClientEvents,
 } from '@kanban/contracts/socket';
@@ -341,6 +342,61 @@ describe('Socket.IO (e2e)', () => {
   });
 
   describe('看板事件廣播（Board 規格 §7.2）', () => {
+    it('編輯欄位只向同專案的發起者和 VIEWER 各廣播一次', async () => {
+      // Arrange
+      const cookie = await login('owner');
+      const subscribe = async (session: string, projectId: string) => {
+        const client = await connect(session);
+        client.emit('project:into', { projectId });
+        await waitForRoom(client, `project:${projectId}`, true);
+        const events: BoardEventPayloads['board:columnUpdated'][] = [];
+        client.on('board:columnUpdated', (payload) => events.push(payload));
+        return { client, events };
+      };
+      const owner = await subscribe(cookie, fixture.projectId);
+      const viewer = await subscribe(await login('viewer'), fixture.projectId);
+      const other = await subscribe(
+        await login('outsider'),
+        fixture.otherProjectId,
+      );
+      const { version, project } = await prisma.boardColumn.findUniqueOrThrow({
+        where: { id: fixture.columnId },
+        select: { version: true, project: { select: { boardRevision: true } } },
+      });
+      const draft = { title: '待驗收', colorKey: 'mint' };
+
+      // Act
+      const response = await request(app.getHttpServer())
+        .patch('/board/updateColumn')
+        .set('Cookie', cookie)
+        .send({
+          columnId: fixture.columnId,
+          expectedVersion: version,
+          ...draft,
+        });
+      // 同一連線的封包依序抵達，等 echo 回來再檢查之前收到的廣播。
+      await Promise.all(
+        [owner, viewer, other].map(async ({ client }) => {
+          const echoed = nextEvent(client, 'demo:echoed');
+          client.emit('demo:echo', { text: 'after-column-update' });
+          await echoed;
+        }),
+      );
+
+      // Assert
+      expect(response.status).toBe(200);
+      const result = {
+        column: { id: fixture.columnId, ...draft, version: version + 1 },
+        boardRevision: (project.boardRevision + 1n).toString(),
+      };
+      expect(response.body).toHaveProperty('data', result);
+      expect(owner.events).toEqual([
+        { projectId: fixture.projectId, ...result },
+      ]);
+      expect(viewer.events).toEqual(owner.events);
+      expect(other.events).toEqual([]);
+    });
+
     it('修改卡片後，room 內的人收到帶 projectId 的事件；HTTP 回應不含 projectId', async () => {
       const ownerCookie = await login('owner');
       const viewer = await connect(await login('viewer'));
@@ -697,8 +753,9 @@ describe('Socket.IO (e2e)', () => {
       const cookie = await loginWithCredentials(credentials);
       const sessionId = cookie.slice('sessionId='.length);
       const sessionService = app.get(SessionService);
-      const authenticate =
-        sessionService.authenticateSocketSession.bind(sessionService);
+      const authenticate = sessionService.authenticateSocketSession.bind(
+        sessionService,
+      ) as SessionService['authenticateSocketSession'];
       const firstValidation = deferred<string | undefined>();
       const finishHandshake = deferred<void>();
       const validation = jest

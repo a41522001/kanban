@@ -157,6 +157,34 @@ describe('applyBoardChange', () => {
     expect(state.columns.map((item) => item.id)).toEqual(['todo', 'doing', 'done']);
   });
 
+  it('編輯欄位只更新名稱、色票和版本，保留原位置與卡片', () => {
+    const state = createState();
+    const cards = state.columns[0]?.cards;
+    const updated = { id: 'todo', title: '待驗收', colorKey: 'mint', version: 2 } as const;
+
+    const applied = applyBoardChange(state, {
+      kind: 'columnUpdated',
+      result: { column: updated, boardRevision: '11' },
+    });
+
+    expect(applied).toBe(true);
+    expect(state.columns[0]).toEqual({ ...updated, position: 1024, cards });
+    expect(state.columns[0]?.cards).toBe(cards);
+    expect(cardIds(state, 'todo')).toEqual(['a', 'b']);
+  });
+
+  it('編輯事件找不到對應欄位時要求重載', () => {
+    const applied = applyBoardChange(createState(), {
+      kind: 'columnUpdated',
+      result: {
+        column: { id: 'missing', title: '待驗收', colorKey: 'mint', version: 2 },
+        boardRevision: '11',
+      },
+    });
+
+    expect(applied).toBe(false);
+  });
+
   it('新增類別依名稱排序（不分大小寫），重複收到不會重複加入', () => {
     const state = createState();
     const category: CardCategorySnapshot = { id: 'cat-a', name: 'api', colorKey: 'coral' };

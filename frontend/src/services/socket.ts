@@ -202,6 +202,7 @@ export type BoardEventHandlers = {
 /** 監聽看板事件 */
 export const onBoardEvents = (handlers: BoardEventHandlers) => {
   socket.on('board:columnCreated', handlers['board:columnCreated']);
+  socket.on('board:columnUpdated', handlers['board:columnUpdated']);
   socket.on('board:cardCreated', handlers['board:cardCreated']);
   socket.on('board:cardUpdated', handlers['board:cardUpdated']);
   socket.on('board:cardMoved', handlers['board:cardMoved']);
@@ -213,6 +214,7 @@ export const onBoardEvents = (handlers: BoardEventHandlers) => {
 /** 移除監聽看板事件；需傳入註冊時的同一組 handlers */
 export const offBoardEvents = (handlers: BoardEventHandlers) => {
   socket.off('board:columnCreated', handlers['board:columnCreated']);
+  socket.off('board:columnUpdated', handlers['board:columnUpdated']);
   socket.off('board:cardCreated', handlers['board:cardCreated']);
   socket.off('board:cardUpdated', handlers['board:cardUpdated']);
   socket.off('board:cardMoved', handlers['board:cardMoved']);
