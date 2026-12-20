@@ -349,7 +349,7 @@ Kanban 卡片，透過 `column_id` 歸屬欄位，再由欄位歸屬 Project；*
 
 **索引評估**
 
-現有索引為看板的 position 排序設計。封存清單改依 `archived_at DESC, id DESC` 分頁，實作時用查詢計畫評估欄位的 `(project_id, archived_at DESC, id DESC)` 和卡片經欄位關聯查詢的成本。確認有需要才新增索引與 migration。
+H-1 的封存清單依 `archived_at DESC, id DESC` 分頁。2026-12-20 在隔離的 PostgreSQL 18 測試庫額外加入 100 欄與 10,000 張卡片，用 `EXPLAIN (ANALYZE, BUFFERS)` 檢查無關鍵字的首頁示例 SQL（取 21 筆）。欄位查詢反向掃描現有索引，卡片計數使用既有索引。卡片查詢採循序掃描、Hash Join 和 top-N 排序。兩條示例查詢在這批資料下均低於 1 ms，暫不新增索引。正式環境資料量及專案分布不同，若查詢變慢，需以實際 Prisma SQL 重新評估。
 
 ## 12. 後續資料模型
 

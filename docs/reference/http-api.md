@@ -271,7 +271,7 @@ Project 成員清單補充：`GET /project/:projectId/members` 無 membership �
 
 ## Board 欄位管理與封存還原（規劃）
 
-2026-12-13 定案，F-3 已完成 `PATCH /board/updateColumn` 的權限檢查與交易寫入。F-4 在欄位內容實際變更且交易提交後廣播 `board:columnUpdated`。G-1 已完成封存欄位的契約、DTO 與交易。G-3 已接上 `PATCH /board/archiveColumn` 與交易提交後的廣播。H 的四條路由待實作，G 與 H 一起上線。下表列出完成後的契約。詳見 [Board §10](../features/board.md#10-欄位管理與封存還原)。每次查詢與寫入都要驗證 Session、有效的 Project／Workspace 和目前的 OWNER／EDITOR 權限。VIEWER 不可讀取封存清單。兩條固定 GET 路徑要在 `GET /board/:projectId` 之前註冊，避免被當作專案 ID。
+2026-12-13 定案，F-3 已完成 `PATCH /board/updateColumn` 的權限檢查與交易寫入。F-4 在欄位內容實際變更且交易提交後廣播 `board:columnUpdated`。G-1 已完成封存欄位的契約、DTO 與交易。G-3 已接上 `PATCH /board/archiveColumn` 與交易提交後的廣播。H-1 已完成兩條封存清單 GET 路由，兩條還原 PATCH 目前只有共用契約與 DTO。G 與 H 一起上線。下表列出完成後的契約。詳見 [Board §10](../features/board.md#10-欄位管理與封存還原)。每次查詢與寫入都要驗證 Session、有效的 Project／Workspace 和目前的 OWNER／EDITOR 權限。VIEWER 不可讀取封存清單。兩條固定 GET 路徑要在 `GET /board/:projectId` 之前註冊，避免被當作專案 ID。
 
 | 階段 | Method / path | Body 或 query | 成功時的資料 |
 | --- | --- | --- | --- |
@@ -294,9 +294,9 @@ Project 成員清單補充：`GET /project/:projectId/members` 無 membership �
 
 ### 封存清單
 
-- 伺服器以 `keyword` 部分比對欄位名稱或卡片標題，依 `archivedAt DESC, id DESC` 排序，每頁 20 筆。首次省略 `cursor`，`nextCursor` 為字串，末頁回 `null`。切換分頁或關鍵字後從第一頁查起。
-- 游標保存上一頁末筆的時間與 ID。下一頁取時間更早、或時間相同且 ID 更小的資料。即使末筆已被還原，仍可用游標值接續查詢，無須找到該筆資料。
-- 每列含 ID、版本、標題與封存時間。欄位另含色票與未單獨封存的卡片數。卡片另含原欄位 ID、名稱、色票與封存狀態。兩種清單都不需要封存者。
+- 伺服器將 `keyword` 去除前後空白後，對欄位名稱或卡片標題做不分大小寫的部分比對。空字串不篩選，最長 200 字元，`%`、`_` 和反斜線按字面搜尋。依 `archivedAt DESC, id DESC` 排序，每頁 20 筆。首次省略 `cursor`，`nextCursor` 為字串，末頁回 `null`。切換分頁或關鍵字後從第一頁查起。
+- 前端原樣傳回 `nextCursor`，格式錯誤回 400。游標保存上一頁末筆的 UTC 時間（毫秒精度）與 UUID v4。下一頁取時間更早、或時間相同且 ID 更小的資料。即使末筆已被還原，仍可用游標值接續查詢，無須找到該筆資料。
+- 兩種清單每列均含 `id`、`version`、`title` 與 `archivedAt`。欄位另含 `colorKey` 與 `activeCardCount`（還原整欄會出現的卡片數）。單獨封存的卡片另含 `column: { id, title, colorKey, archived }`。若 `column.archived` 為真，需先還原原欄位。
 
 ## Swagger 與待辦
 

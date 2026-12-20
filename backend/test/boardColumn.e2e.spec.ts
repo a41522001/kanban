@@ -1,4 +1,9 @@
-import { ApiCode } from '@kanban/contracts/api';
+import { ApiCode, type ApiResponse } from '@kanban/contracts/api';
+import type {
+  ArchivedCardItem,
+  ArchivedColumnItem,
+  BoardArchivePage,
+} from '@kanban/contracts/board';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import bcrypt from 'bcrypt';
@@ -705,6 +710,242 @@ describe('BoardColumn (e2e)', () => {
       const saved = await readColumn(targetId);
       expect(saved.cards[0].archivedAt).toBeInstanceOf(Date);
       expect(saved.project.boardRevision).toBe(2n);
+    });
+  });
+
+  describe('GET /board/archivedColumns、archivedCards', () => {
+    const columns = '/v1/api/board/archivedColumns';
+    const cards = '/v1/api/board/archivedCards';
+    const archivedAt = new Date('2026-12-19T12:00:00.123Z');
+
+    it('只計入隨欄隱藏的卡片，單獨封存的卡片保留原欄狀態', async () => {
+      // Arrange
+      const { owner, editor, projectId, columnId } = await createBoard();
+      const other = await createBoard();
+      const title = 'Review%_\\事項';
+      const card = { title, position: 1024, createdById: owner.id };
+      const archivedColumn = {
+        title,
+        colorKey: 'mint',
+        position: 2048,
+        archivedAt,
+      };
+      const hiddenCardId = randomUUID();
+      const hidden = await prisma.boardColumn.create({
+        data: {
+          ...archivedColumn,
+          projectId,
+          version: 3,
+          cards: {
+            create: [
+              card,
+              {
+                ...card,
+                id: hiddenCardId,
+                position: 2048,
+                version: 4,
+                archivedAt,
+              },
+            ],
+          },
+        },
+      });
+      const standalone = await prisma.card.create({
+        data: {
+          ...card,
+          columnId,
+          archivedAt: new Date(archivedAt.getTime() + 1),
+        },
+      });
+      await prisma.boardColumn.create({
+        data: {
+          ...archivedColumn,
+          projectId: other.projectId,
+          cards: {
+            create: { ...card, createdById: other.owner.id, archivedAt },
+          },
+        },
+      });
+      await prisma.boardColumn.create({
+        data: {
+          ...archivedColumn,
+          projectId,
+          title: 'ReviewABC\\事項',
+          position: 3072,
+          cards: {
+            create: {
+              ...card,
+              title: 'ReviewABC\\事項',
+              description: title,
+              archivedAt,
+            },
+          },
+        },
+      });
+      const query = { projectId, keyword: ' view%_\\ ' };
+
+      // Act
+      const columnPage = await editor.agent
+        .get(columns)
+        .query(query)
+        .expect(200);
+      const cardPage = await owner.agent.get(cards).query(query).expect(200);
+
+      // Assert
+      expect(
+        (columnPage.body as ApiResponse<BoardArchivePage<ArchivedColumnItem>>)
+          .data,
+      ).toEqual({
+        items: [
+          {
+            id: hidden.id,
+            title,
+            version: 3,
+            colorKey: 'mint',
+            activeCardCount: 1,
+            archivedAt: archivedAt.toISOString(),
+          },
+        ],
+        nextCursor: null,
+      });
+      expect(
+        (cardPage.body as ApiResponse<BoardArchivePage<ArchivedCardItem>>).data,
+      ).toEqual({
+        items: [
+          {
+            id: standalone.id,
+            title,
+            version: 1,
+            archivedAt: new Date(archivedAt.getTime() + 1).toISOString(),
+            column: {
+              id: columnId,
+              title: '待辦',
+              colorKey: 'coral',
+              archived: false,
+            },
+          },
+          {
+            id: hiddenCardId,
+            title,
+            version: 4,
+            archivedAt: archivedAt.toISOString(),
+            column: { id: hidden.id, title, colorKey: 'mint', archived: true },
+          },
+        ],
+        nextCursor: null,
+      });
+      expect((await readColumn(columnId)).project.boardRevision).toBe(0n);
+      expect(emitToProject).not.toHaveBeenCalled();
+    });
+
+    describe.each([columns, cards])('%s', (endpoint) => {
+      it('同時間按 ID 降冪分頁，游標所在列還原後仍能接續', async () => {
+        // Arrange
+        const { editor, owner, columnId, projectId } = await createBoard();
+        const ids = Array.from({ length: 21 }, () => randomUUID())
+          .sort()
+          .reverse();
+        const older = randomUUID();
+        const rows = [...ids, older].map((id, index) => ({
+          id,
+          title: '封存項目',
+          position: (index + 2) * 1024,
+          archivedAt:
+            id === older ? new Date(archivedAt.getTime() - 1) : archivedAt,
+        }));
+        if (endpoint === columns) {
+          await prisma.boardColumn.createMany({
+            data: rows.map((row) => ({ ...row, projectId, colorKey: 'amber' })),
+          });
+        } else {
+          await prisma.card.createMany({
+            data: rows.map((row) => ({
+              ...row,
+              columnId,
+              createdById: owner.id,
+            })),
+          });
+        }
+        const page = async (cursor?: string) => {
+          const response = await editor.agent
+            .get(endpoint)
+            .query({ projectId, cursor })
+            .expect(200);
+          const { data } = response.body as ApiResponse<
+            BoardArchivePage<ArchivedColumnItem | ArchivedCardItem>
+          >;
+          if (!data) throw new Error('缺少封存頁面');
+          return data;
+        };
+
+        // Act
+        const first = await page();
+        if (!first.nextCursor) throw new Error('缺少下一頁游標');
+        const restore = { where: { id: ids[19] }, data: { archivedAt: null } };
+        if (endpoint === columns) await prisma.boardColumn.update(restore);
+        else await prisma.card.update(restore);
+        const second = await page(first.nextCursor);
+
+        // Assert
+        expect(first.items.map((item) => item.id)).toEqual(ids.slice(0, 20));
+        expect(second.items.map((item) => item.id)).toEqual([ids[20], older]);
+        expect(second.nextCursor).toBeNull();
+      });
+
+      it('每次查詢都驗證 Session、游標及最新的專案角色', async () => {
+        // Arrange
+        const { projectId, editor, memberWhere } = await createBoard();
+        const query = { projectId };
+
+        // Act & Assert
+        await request(app.getHttpServer())
+          .get(endpoint)
+          .query(query)
+          .expect(401);
+        await editor.agent
+          .get(endpoint)
+          .query({ ...query, cursor: 'invalid' })
+          .expect(400);
+        const result = await editor.agent
+          .get(endpoint)
+          .query(query)
+          .expect(200);
+        expect(result.body).toMatchObject({
+          data: { items: [], nextCursor: null },
+        });
+        await prisma.projectMember.update({
+          where: memberWhere,
+          data: { role: 'VIEWER' },
+        });
+        await editor.agent.get(endpoint).query(query).expect(404);
+        await prisma.projectMember.delete({ where: memberWhere });
+        await editor.agent.get(endpoint).query(query).expect(404);
+      });
+
+      it.each(['project', 'workspace'])(
+        '%s 已封存時連 OWNER 也無法列出資料',
+        async (target) => {
+          // Arrange
+          const { owner, projectId, workspaceId } = await createBoard();
+          if (target === 'project')
+            await prisma.project.update({
+              where: { id: projectId },
+              data: { archivedAt },
+            });
+          else
+            await prisma.workspace.update({
+              where: { id: workspaceId },
+              data: { archivedAt },
+            });
+
+          // Act
+          const result = await owner.agent.get(endpoint).query({ projectId });
+
+          // Assert
+          expect(result.status).toBe(404);
+          expect(result.body).toMatchObject({ code: ApiCode.ResourceNotFound });
+        },
+      );
     });
   });
 

@@ -4,7 +4,33 @@ import { AddBoardColumnDto } from './dto/addBoardColumn.dto';
 import type { UpdateBoardColumnDto } from './dto/updateBoardColumn.dto';
 import type { Prisma } from '@/generated/prisma/client';
 import { DateTime } from 'luxon';
-import type { CardCategoryColorKey } from '@kanban/contracts/board';
+import { parseArchiveCursor } from './archiveCursor';
+import type {
+  BoardArchiveQuery,
+  CardCategoryColorKey,
+} from '@kanban/contracts/board';
+
+export const ARCHIVE_PAGE_SIZE = 20;
+
+const archiveFilter = ({ keyword, cursor }: BoardArchiveQuery) => {
+  // Prisma contains 在 PostgreSQL 使用 ILIKE，搜尋框裡的萬用字元要按原文比對。
+  const title = keyword
+    ? {
+        contains: keyword.replace(/[\\%_]/g, '\\$&'),
+        mode: 'insensitive' as const,
+      }
+    : undefined;
+  const where = { archivedAt: { not: null }, title };
+  const boundary = parseArchiveCursor(cursor);
+  if (!boundary) return where;
+  const { archivedAt, id } = boundary;
+  return {
+    ...where,
+    OR: [{ archivedAt: { lt: archivedAt } }, { archivedAt, id: { lt: id } }],
+  };
+};
+
+const archiveOrder = [{ archivedAt: 'desc' as const }, { id: 'desc' as const }];
 
 /** 寫入資料庫的卡片內容；與 API request 分開定義，description 已正規化為 null。 */
 export interface CreateCardData {
@@ -172,6 +198,40 @@ export class BoardRepository {
       },
     });
     return result;
+  }
+
+  findArchivedColumns(query: BoardArchiveQuery, tx: Prisma.TransactionClient) {
+    return tx.boardColumn.findMany({
+      where: { projectId: query.projectId, ...archiveFilter(query) },
+      orderBy: archiveOrder,
+      take: ARCHIVE_PAGE_SIZE + 1,
+      select: {
+        ...COLUMN_CONTENT_SELECT,
+        archivedAt: true,
+        _count: { select: { cards: { where: { archivedAt: null } } } },
+      },
+    });
+  }
+
+  findArchivedCards(query: BoardArchiveQuery, tx: Prisma.TransactionClient) {
+    return tx.card.findMany({
+      // 單獨封存的卡片即使原欄也已封存，仍須列出並標示還原限制。
+      where: {
+        column: { projectId: query.projectId },
+        ...archiveFilter(query),
+      },
+      orderBy: archiveOrder,
+      take: ARCHIVE_PAGE_SIZE + 1,
+      select: {
+        id: true,
+        title: true,
+        version: true,
+        archivedAt: true,
+        column: {
+          select: { id: true, title: true, colorKey: true, archivedAt: true },
+        },
+      },
+    });
   }
 
   /** 找尋可編輯的欄位 */

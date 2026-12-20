@@ -7,11 +7,13 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { AddBoardColumnDto } from './dto/addBoardColumn.dto';
+import { BoardArchiveQueryDto } from './dto/boardArchiveQuery.dto';
 import { ArchiveBoardColumnDto } from './dto/archiveBoardColumn.dto';
 import { UpdateBoardColumnDto } from './dto/updateBoardColumn.dto';
 import { MoveBoardColumnDto } from './dto/moveBoardColumn.dto';
@@ -29,6 +31,9 @@ import type {
   AddCategoryResult,
   ArchiveCardResult,
   ArchiveColumnResult,
+  ArchivedCardItem,
+  ArchivedColumnItem,
+  BoardArchivePage,
   CardMutationResult,
   MoveColumnResult,
   UpdateColumnResult,
@@ -43,6 +48,25 @@ export class BoardController {
     private readonly cardService: CardService,
     private readonly cardCategoryService: CardCategoryService,
   ) {}
+
+  // 固定路徑須先於 :projectId 註冊，避免被當作專案 UUID。
+  @Get('archivedColumns')
+  async getArchivedColumns(
+    @Query() query: BoardArchiveQueryDto,
+    @Req() req: Request,
+  ): Promise<ApiResult<BoardArchivePage<ArchivedColumnItem>>> {
+    const data = await this.boardService.getArchivedColumns(query, req.userId!);
+    return { data, message: '' };
+  }
+
+  @Get('archivedCards')
+  async getArchivedCards(
+    @Query() query: BoardArchiveQueryDto,
+    @Req() req: Request,
+  ): Promise<ApiResult<BoardArchivePage<ArchivedCardItem>>> {
+    const data = await this.boardService.getArchivedCards(query, req.userId!);
+    return { data, message: '' };
+  }
 
   @Get(':projectId')
   async getBoardSnapshot(
