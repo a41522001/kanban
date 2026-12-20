@@ -15,6 +15,8 @@ import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/infrastructure/prisma/prisma.service';
 import type { Prisma } from '../src/generated/prisma/client';
 import { SocketService } from '../src/modules/socket/socket.service';
+import { BoardColumnService } from '../src/modules/board/column/boardColumn.service';
+import { CardService } from '../src/modules/board/card/card.service';
 
 describe('BoardColumn (e2e)', () => {
   jest.setTimeout(30000);
@@ -946,6 +948,267 @@ describe('BoardColumn (e2e)', () => {
           expect(result.body).toMatchObject({ code: ApiCode.ResourceNotFound });
         },
       );
+    });
+  });
+
+  describe('還原交易', () => {
+    const archivedAt = new Date('2026-12-19T10:00:00Z');
+
+    const createArchive = async (parentArchived: boolean) => {
+      const board = await createBoard();
+      const { owner, columnId, projectId } = board;
+      const cardId = randomUUID();
+      const card = { createdById: owner.id, columnId };
+      await prisma.card.createMany({
+        data: [
+          { ...card, title: '第二張', position: 1500, version: 5 },
+          { ...card, title: '第一張', position: 300 },
+          {
+            ...card,
+            id: cardId,
+            title: '單獨封存',
+            description: '保留內容',
+            position: 9000,
+            archivedAt,
+            version: 2,
+          },
+        ],
+      });
+      if (parentArchived) {
+        await prisma.boardColumn.update({
+          where: { id: columnId },
+          data: { archivedAt, version: 2, position: 8000 },
+        });
+        await prisma.boardColumn.create({
+          data: {
+            projectId,
+            title: '可見欄位',
+            colorKey: 'mint',
+            position: 500,
+          },
+        });
+      }
+      return { ...board, cardId };
+    };
+
+    it('整欄追加至最右，回傳有序的可見卡片，所有子卡片保持原狀', async () => {
+      // Arrange
+      const { editor, columnId } = await createArchive(true);
+      const before = await readColumn(columnId);
+
+      // Act
+      const result = await app
+        .get(BoardColumnService)
+        .restoreBoardColumn({ columnId, expectedVersion: 2 }, editor.id);
+
+      // Assert
+      const saved = await readColumn(columnId);
+      expect(saved).toMatchObject({
+        archivedAt: null,
+        version: 3,
+        position: 1524,
+        project: { boardRevision: 1n },
+      });
+      expect(saved.cards).toEqual(before.cards);
+      expect(result).toMatchObject({
+        changed: true,
+        boardRevision: '1',
+        column: {
+          id: columnId,
+          title: '待辦',
+          colorKey: 'coral',
+          position: 1524,
+          version: 3,
+          cards: [
+            { title: '第一張', position: 300 },
+            { title: '第二張', position: 1500, version: 5 },
+          ],
+        },
+      });
+    });
+
+    it('原欄封存時拒絕還原單卡，保留原欄及卡片版本', async () => {
+      // Arrange
+      const { owner, cardId, columnId } = await createArchive(true);
+      const before = await readColumn(columnId);
+
+      // Act
+      const result = app
+        .get(CardService)
+        .restoreCard({ cardId, expectedVersion: 2 }, owner.id);
+
+      // Assert
+      await expect(result).rejects.toMatchObject({
+        status: 409,
+        code: ApiCode.CardRestoreColumnArchived,
+      });
+      expect(await readColumn(columnId)).toEqual(before);
+    });
+
+    it('還原原欄後，兩人同時還原不同卡片時依序追加到原欄底部', async () => {
+      // Arrange
+      const { owner, editor, columnId, cardId } = await createArchive(true);
+      const other = await prisma.card.create({
+        data: {
+          columnId,
+          title: '另一張封存卡',
+          position: 7000,
+          createdById: owner.id,
+          version: 4,
+          archivedAt,
+        },
+      });
+      await app
+        .get(BoardColumnService)
+        .restoreBoardColumn({ columnId, expectedVersion: 2 }, owner.id);
+      const cards = app.get(CardService);
+
+      // Act
+      const results = await Promise.all([
+        cards.restoreCard({ cardId, expectedVersion: 2 }, owner.id),
+        cards.restoreCard({ cardId: other.id, expectedVersion: 4 }, editor.id),
+      ]);
+
+      // Assert
+      expect(results.find((row) => row.boardRevision === '2')).toMatchObject({
+        changed: true,
+        card: { columnId, position: 2524 },
+      });
+      expect(results.find((row) => row.boardRevision === '3')).toMatchObject({
+        changed: true,
+        card: { columnId, position: 3548 },
+      });
+      const saved = await readColumn(columnId);
+      expect(saved.project.boardRevision).toBe(3n);
+      expect(
+        saved.cards
+          .filter((card) => !card.archivedAt)
+          .map((card) => card.position)
+          .sort((a, b) => a - b),
+      ).toEqual([300, 1500, 2524, 3548]);
+    });
+
+    describe.each(['column', 'card'] as const)('%s', (kind) => {
+      const arrangeRestore = async () => {
+        const board = await createArchive(kind === 'column');
+        const { columnId, cardId } = board;
+        const restore = (userId: string, expectedVersion = 2) =>
+          kind === 'column'
+            ? app
+                .get(BoardColumnService)
+                .restoreBoardColumn({ columnId, expectedVersion }, userId)
+            : app
+                .get(CardService)
+                .restoreCard({ cardId, expectedVersion }, userId);
+        return { ...board, restore };
+      };
+
+      it('兩人同時還原只寫入一次，重試優先於舊版本檢查', async () => {
+        // Arrange
+        const { owner, editor, columnId, cardId, restore } =
+          await arrangeRestore();
+
+        // Act
+        const results = await Promise.all([
+          restore(owner.id),
+          restore(editor.id),
+        ]);
+
+        // Assert
+        const saved = await readColumn(columnId);
+        expect(saved.project.boardRevision).toBe(1n);
+        expect(results.find((row) => !row.changed)).toEqual({
+          changed: false,
+          boardRevision: '1',
+          ...(kind === 'column' ? { columnId } : { cardId }),
+        });
+        const changed = results.find((row) => row.changed);
+        expect(changed).toMatchObject({ changed: true, boardRevision: '1' });
+        if (kind === 'column') {
+          expect(saved).toMatchObject({
+            version: 3,
+            archivedAt: null,
+            position: 1524,
+          });
+        } else {
+          const card = {
+            id: cardId,
+            columnId,
+            version: 3,
+            position: 2524,
+            description: '保留內容',
+          };
+          expect(changed).toMatchObject({ card });
+          expect(saved.cards.find((row) => row.id === cardId)).toMatchObject({
+            ...card,
+            archivedAt: null,
+          });
+          expect(saved.version).toBe(1);
+        }
+      });
+
+      it('仍在封存中且版本過期時不修改資料', async () => {
+        // Arrange
+        const { owner, columnId, restore } = await arrangeRestore();
+        const before = await readColumn(columnId);
+
+        // Act
+        const result = restore(owner.id, 1);
+
+        // Assert
+        await expect(result).rejects.toMatchObject({
+          status: 409,
+          code:
+            kind === 'column'
+              ? ApiCode.ColumnVersionConflict
+              : ApiCode.CardVersionConflict,
+        });
+        expect(await readColumn(columnId)).toEqual(before);
+      });
+
+      it('等鎖時降為 VIEWER，取得鎖後拒絕還原', async () => {
+        // Arrange
+        const { editor, projectId, memberWhere, columnId, restore } =
+          await arrangeRestore();
+        const before = await readColumn(columnId);
+
+        // Act
+        const { pending } = await prisma.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM projects WHERE id = ${projectId}::uuid FOR UPDATE`;
+          const pending = restore(editor.id).catch((error: unknown) => error);
+          await waitForBlockedWriter(tx);
+          await tx.projectMember.update({
+            where: memberWhere,
+            data: { role: 'VIEWER' },
+          });
+          return { pending };
+        });
+
+        // Assert
+        expect(await pending).toMatchObject({
+          status: 404,
+          code: ApiCode.ResourceNotFound,
+        });
+        expect(await readColumn(columnId)).toEqual(before);
+      });
+
+      it('看板序號溢位時回滾封存時間、位置與版本', async () => {
+        // Arrange
+        const { owner, columnId, projectId, restore } = await arrangeRestore();
+        await prisma.project.update({
+          where: { id: projectId },
+          data: { boardRevision: 9223372036854775807n },
+        });
+        const before = await readColumn(columnId);
+
+        // Act
+        const result = restore(owner.id);
+
+        // Assert
+        await expect(result).rejects.toThrow();
+        expect(await readColumn(columnId)).toEqual(before);
+        expect(emitToProject).not.toHaveBeenCalled();
+      });
     });
   });
 

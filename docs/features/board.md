@@ -24,7 +24,7 @@
 | E | [新增欄位前端](../../frontend/src/components/board/DialogColumnForm.vue)（2026-12-14 完成） | 空看板和既有看板都可新增，只有送出表單的分頁捲到新欄位 |
 | F | 編輯欄位（2026-12-14 完成 F-1 欄位版本與共用契約，2026-12-19 完成 F-2 DTO 與 Controller、F-3 權限檢查與樂觀鎖寫入、F-4 事件廣播與接收、F-5 後端測試、F-6 編輯表單與 API 串接、F-7 多人同步與草稿保護驗收） | 名稱與色票可修改並同步 |
 | G | 封存欄位（2026-12-20 本機完成 G-1～G-5，與 H 一起上線） | 確認後隱藏整欄，保留各卡片狀態 |
-| H | 封存管理與還原（2026-12-20 本機完成 H-1） | 已完成兩支清單 API。還原寫入、廣播與前端待實作，與 G 一起上線 |
+| H | 封存管理與還原（2026-12-20 本機完成 H-1～H-2） | 已完成兩支清單 API 與還原交易。還原 HTTP 路由、廣播與前端待實作，與 G 一起上線 |
 | I | 協作與整合驗收 | 驗證併發、斷線、權限和草稿處理 |
 | 之後 | Checklist、到期日、成員、活動紀錄 | — |
 
@@ -377,6 +377,8 @@ D 不改變資料正確性的做法：正確性仍由 PostgreSQL（`boardRevisio
 | 單獨封存卡片 | 沿用既有封存操作。卡片進入「卡片」分頁，之後封存原欄位仍可查到。 |
 | 還原卡片 | 追加到原欄位最下方。若原欄位已封存，顯示「原欄位已封存」，停用還原並引導先還原欄位。後端也要檢查，不能自動還原父欄或改放其他欄。 |
 
+H-2 已完成[欄位還原](../../backend/src/modules/board/column/boardColumn.service.ts)和[卡片還原](../../backend/src/modules/board/card/card.service.ts)的後端交易。取得專案鎖後重新確認編輯權限與歸屬。若已還原，回傳 `changed: false` 和目前看板序號。仍需還原時才比對版本並計算末端位置。原欄仍封存時，單卡還原回 409 / `CardRestoreColumnArchived`（7007）。H-3 再接上還原 HTTP 路由與提交後的 Socket 廣播。
+
 **封存欄位要二次確認**。對話框顯示欄位名稱、目前未封存的卡片數量，說明整欄會隱藏且可從封存管理還原。開啟當下固定欄位版本與未封存卡片 ID 集合，送出時使用這份快照。若期間有卡片移入、移出、新增、封存或還原導致集合不同，即使總數相同也要重新確認。只改卡片文字或順序不影響這次確認。
 
 G-1 已在 [BoardColumnService](../../backend/src/modules/board/column/boardColumn.service.ts) 實作封存交易，並以 [PostgreSQL 整合測試](../../backend/test/boardColumn.e2e.spec.ts) 驗證。G-2 已讓既有看板寫入在取得專案鎖後重驗權限與資源狀態。G-3 已接上 `PATCH /board/archiveColumn`。交易提交且整欄首次封存時，向該專案廣播一次 `board:columnArchived`。前端經 `boardSync` 移除整欄，找不到目標欄時背景重載。
@@ -389,7 +391,7 @@ G-4 已接上[封存確認視窗](../../frontend/src/components/board/DialogArch
 
 ### 10.3 封存管理
 
-H-1 已完成[封存清單與還原契約](../../packages/contracts/board.ts)、查詢及還原 DTO，以及[封存欄位與卡片清單 API](../reference/http-api.md#封存清單)。每次翻頁都會在同一份資料庫快照中重新確認編輯權限並讀取該頁，不更動看板版本或廣播事件。H-2 接續實作還原交易。以下為前端規格。
+H-1 已完成[封存清單與還原契約](../../packages/contracts/board.ts)、查詢及還原 DTO，以及[封存欄位與卡片清單 API](../reference/http-api.md#封存清單)。每次翻頁都會在同一份資料庫快照中重新確認編輯權限並讀取該頁，不更動看板版本或廣播事件。以下為前端規格。
 
 桌面入口在看板右上角「專案成員」旁，從右側開啟 Sheet。手機入口放在 `⋯`，使用全螢幕 Sheet。只有 OWNER／EDITOR 看得到入口並能查詢。
 

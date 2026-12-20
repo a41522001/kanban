@@ -1,5 +1,7 @@
 import type {
   BoardCardSnapshot,
+  BoardColumnColorKey,
+  BoardColumnSnapshot,
   CardCategoryColorKey,
   CardCategorySnapshot,
 } from '@kanban/contracts/board';
@@ -15,6 +17,22 @@ export const toCardSnapshot = (card: CardRecord): BoardCardSnapshot => ({
   ...card,
   createdAt: card.createdAt.toISOString(),
   updatedAt: card.updatedAt.toISOString(),
+});
+
+export const toColumnSnapshot = (column: {
+  id: string;
+  title: string;
+  colorKey: string;
+  position: number;
+  version: number;
+  cards: CardRecord[];
+}): BoardColumnSnapshot => ({
+  id: column.id,
+  title: column.title,
+  colorKey: column.colorKey as BoardColumnColorKey,
+  position: column.position,
+  version: column.version,
+  cards: column.cards.map(toCardSnapshot),
 });
 
 /** colorKey is stored as a string; the DTO only ever writes contract keys. */

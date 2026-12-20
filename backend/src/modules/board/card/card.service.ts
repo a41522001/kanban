@@ -8,13 +8,15 @@ import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type {
   ArchiveCardResult,
   CardMutationResult,
+  RestoreCardResult,
 } from '@kanban/contracts/board';
 import { AddCardDto } from '../dto/addCard.dto';
 import { UpdateCardDto } from '../dto/updateCard.dto';
 import { ArchiveCardDto } from '../dto/archiveCard.dto';
+import type { RestoreCardDto } from '../dto/restoreCard.dto';
 import { MoveCardDto } from '../dto/moveCard.dto';
 import type { Prisma } from '@/generated/prisma/client';
-import { positionBetween } from '../boardPosition';
+import { POSITION_STEP, positionBetween } from '../boardPosition';
 import { toCardSnapshot } from '../board.mappers';
 
 const cardNotFound = () =>
@@ -31,7 +33,14 @@ const columnNotFound = () =>
     code: ApiCode.ResourceNotFound,
   });
 
-/** 卡片：新增、編輯、封存、移動（Board 規格 §4、§5）。 */
+const cardVersionConflict = () =>
+  new AppException({
+    status: HttpStatus.CONFLICT,
+    message: '卡片已被其他人修改，請重新載入',
+    code: ApiCode.CardVersionConflict,
+  });
+
+/** 卡片：新增、編輯、封存、還原、移動（Board 規格 §4、§5、§10）。 */
 @Injectable()
 export class CardService {
   constructor(
@@ -143,13 +152,7 @@ export class CardService {
         tx,
       );
 
-      if (count === 0) {
-        throw new AppException({
-          status: HttpStatus.CONFLICT,
-          message: '卡片已被其他人修改，請重新載入',
-          code: ApiCode.CardVersionConflict,
-        });
-      }
+      if (count === 0) throw cardVersionConflict();
       const card = await this.boardRepository.findCardSnapshot(dto.cardId, tx);
       return {
         boardRevision: revision.toString(),
@@ -190,13 +193,7 @@ export class CardService {
         tx,
       );
       // 丟錯會讓 transaction rollback，上面遞增的 boardRevision 也一起復原。
-      if (count === 0) {
-        throw new AppException({
-          status: HttpStatus.CONFLICT,
-          message: '卡片已被其他人修改，請重新載入',
-          code: ApiCode.CardVersionConflict,
-        });
-      }
+      if (count === 0) throw cardVersionConflict();
 
       // 卡片已封存，前端只需要 cardId、columnId 把它從畫面上移除。
       return {
@@ -212,6 +209,69 @@ export class CardService {
     };
     this.socketService.emitToProject('board:cardArchived', payload);
     return result;
+  }
+
+  async restoreCard(
+    dto: RestoreCardDto,
+    userId: string,
+  ): Promise<RestoreCardResult> {
+    const target = await this.boardRepository.findCardForRestore(
+      dto.cardId,
+      userId,
+    );
+    if (!target) throw cardNotFound();
+    const {
+      id: cardId,
+      column: { projectId },
+    } = target;
+
+    return this.prismaService.$transaction(
+      async (tx): Promise<RestoreCardResult> => {
+        const revision = await this.boardRepository.lockBoardRevision(
+          projectId,
+          tx,
+        );
+        if (revision === null) throw cardNotFound();
+        const current = await this.boardRepository.findCardForRestore(
+          cardId,
+          userId,
+          tx,
+        );
+        if (current?.column.projectId !== projectId) throw cardNotFound();
+        if (current.archivedAt === null) {
+          return { changed: false, cardId, boardRevision: revision.toString() };
+        }
+        if (current.version !== dto.expectedVersion)
+          throw cardVersionConflict();
+        if (current.column.archivedAt !== null) {
+          throw new AppException({
+            status: HttpStatus.CONFLICT,
+            code: ApiCode.CardRestoreColumnArchived,
+            message: '原欄位已封存，請先還原欄位',
+          });
+        }
+
+        const { columnId } = current;
+        const max = await this.boardRepository.getCardMaxPosition(columnId, tx);
+        const card = await this.boardRepository.restoreCard(
+          cardId,
+          columnId,
+          dto.expectedVersion,
+          (max ?? 0) + POSITION_STEP,
+          tx,
+        );
+        if (!card) throw cardVersionConflict();
+        const nextRevision = await this.boardRepository.incrementBoardRevision(
+          projectId,
+          tx,
+        );
+        return {
+          changed: true,
+          card: toCardSnapshot(card),
+          boardRevision: nextRevision.toString(),
+        };
+      },
+    );
   }
 
   /**

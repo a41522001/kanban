@@ -39,6 +39,10 @@ const createCard = (overrides: Partial<CardRecord> = {}): CardRecord => ({
 
 describe('CardService', () => {
   let service: CardService;
+  let findCardForRestore: jest.MockedFunction<
+    BoardRepository['findCardForRestore']
+  >;
+  let restoreCard: jest.MockedFunction<BoardRepository['restoreCard']>;
   let findEditableColumn: jest.MockedFunction<
     BoardRepository['findEditableColumn']
   >;
@@ -81,6 +85,8 @@ describe('CardService', () => {
   const tx = { isTransaction: true };
 
   beforeEach(async () => {
+    findCardForRestore = jest.fn();
+    restoreCard = jest.fn();
     findEditableColumn = jest
       .fn()
       .mockResolvedValue({ id: 'column-1', projectId });
@@ -121,6 +127,8 @@ describe('CardService', () => {
             getCardMaxPosition,
             createCard: createCardRecord,
             findEditableCard,
+            findCardForRestore,
+            restoreCard,
             updateCardContent,
             findCardSnapshot,
             archiveCard: archiveCardRecord,
@@ -325,6 +333,82 @@ describe('CardService', () => {
       expect(transaction).not.toHaveBeenCalled();
     });
   });
+  describe('restoreCard', () => {
+    const dto = { cardId: 'card-1', expectedVersion: 2 };
+    const archived = {
+      id: dto.cardId,
+      columnId: 'column-1',
+      version: 2,
+      archivedAt: new Date(),
+      column: { projectId, archivedAt: null },
+    };
+
+    it('空欄還原到 1024，回傳含類別與日期的卡片快照', async () => {
+      // Arrange
+      findCardForRestore.mockResolvedValue(archived);
+      getCardMaxPosition.mockResolvedValue(null);
+      const card = createCard({ version: 3, categoryId: CATEGORY_ID });
+      restoreCard.mockResolvedValue(card);
+
+      // Act
+      const result = await service.restoreCard(dto, userId);
+
+      // Assert
+      expect(result).toEqual({
+        changed: true,
+        boardRevision: '13',
+        card: {
+          ...card,
+          createdAt: createdAt.toISOString(),
+          updatedAt: updatedAt.toISOString(),
+        },
+      });
+      expect(restoreCard).toHaveBeenCalledWith(
+        dto.cardId,
+        archived.columnId,
+        2,
+        1024,
+        tx,
+      );
+      expect(incrementBoardRevision).toHaveBeenCalledWith(projectId, tx);
+    });
+
+    it('等鎖時原欄已被封存，不自動還原原欄或移往他欄', async () => {
+      // Arrange
+      findCardForRestore.mockResolvedValueOnce(archived).mockResolvedValueOnce({
+        ...archived,
+        column: { projectId, archivedAt: new Date() },
+      });
+
+      // Act
+      const result = service.restoreCard(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toMatchObject({
+        code: ApiCode.CardRestoreColumnArchived,
+        status: HttpStatus.CONFLICT,
+      });
+      expect(restoreCard).not.toHaveBeenCalled();
+      expect(incrementBoardRevision).not.toHaveBeenCalled();
+    });
+
+    it('條件更新沒有命中時回版本衝突，保留看板序號', async () => {
+      // Arrange
+      findCardForRestore.mockResolvedValue(archived);
+      restoreCard.mockResolvedValue(null);
+
+      // Act
+      const result = service.restoreCard(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toMatchObject({
+        code: ApiCode.CardVersionConflict,
+      });
+      expect(restoreCard).toHaveBeenCalledTimes(1);
+      expect(incrementBoardRevision).not.toHaveBeenCalled();
+    });
+  });
+
   describe('archiveCard', () => {
     const dto: ArchiveCardDto = { cardId: 'card-1', expectedVersion: 3 };
 

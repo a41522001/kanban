@@ -271,7 +271,7 @@ Project 成員清單補充：`GET /project/:projectId/members` 無 membership �
 
 ## Board 欄位管理與封存還原（規劃）
 
-2026-12-13 定案，F-3 已完成 `PATCH /board/updateColumn` 的權限檢查與交易寫入。F-4 在欄位內容實際變更且交易提交後廣播 `board:columnUpdated`。G-1 已完成封存欄位的契約、DTO 與交易。G-3 已接上 `PATCH /board/archiveColumn` 與交易提交後的廣播。H-1 已完成兩條封存清單 GET 路由，兩條還原 PATCH 目前只有共用契約與 DTO。G 與 H 一起上線。下表列出完成後的契約。詳見 [Board §10](../features/board.md#10-欄位管理與封存還原)。每次查詢與寫入都要驗證 Session、有效的 Project／Workspace 和目前的 OWNER／EDITOR 權限。VIEWER 不可讀取封存清單。兩條固定 GET 路徑要在 `GET /board/:projectId` 之前註冊，避免被當作專案 ID。
+2026-12-13 定案，F-3 已完成 `PATCH /board/updateColumn` 的權限檢查與交易寫入。F-4 在欄位內容實際變更且交易提交後廣播 `board:columnUpdated`。G-1 已完成封存欄位的契約、DTO 與交易。G-3 已接上 `PATCH /board/archiveColumn` 與交易提交後的廣播。H-1 已完成兩條封存清單 GET 路由。H-2 已完成兩項還原交易，還原 PATCH 路由與廣播待 H-3 串接。G 與 H 一起上線。下表列出完成後的契約。詳見 [Board §10](../features/board.md#10-欄位管理與封存還原)。每次查詢與寫入都要驗證 Session、有效的 Project／Workspace 和目前的 OWNER／EDITOR 權限。VIEWER 不可讀取封存清單。兩條固定 GET 路徑要在 `GET /board/:projectId` 之前註冊，避免被當作專案 ID。
 
 | 階段 | Method / path | Body 或 query | 成功時的資料 |
 | --- | --- | --- | --- |
@@ -289,7 +289,8 @@ Project 成員清單補充：`GET /project/:projectId/members` 無 membership �
 - 封存欄位時傳入開啟確認框當下的未封存卡片 ID 集合，空欄送 `[]`。缺少陣列、ID 非 UUID v4 或忽略大小寫後重複均回 400。無權限或欄位不存在回 404。
 - 封存交易先比對欄位版本，不符回 409 / `ColumnVersionConflict` (7005)。再比對卡片 ID 集合，忽略順序。若確認時有 A、B，送出時變成 A、C，回 409 / `ColumnCardsConflict` (7006)。兩種衝突都要重載並請使用者再次確認。
 - 封存或還原先檢查權限，再判斷是否已達目標狀態，仍需變更時才比對版本與確認集合。重複操作回 HTTP 200，`data` 帶 `changed: false`、目標 `columnId` 或 `cardId` 和目前 `boardRevision`。不寫入、不廣播。前端提示已完成並同步最新資料，不能只把本地 revision 調高。
-- 實際封存或還原回 HTTP 200 與 `changed: true`。既有 `PATCH /board/archiveCard` 同步擴充 `changed`，取代上表「已封存回 404」的行為。卡片還原前必須確認原欄可用，原欄已封存時拒絕操作並提示先還原欄位。
+- 實際封存或還原回 HTTP 200 與 `changed: true`。既有 `PATCH /board/archiveCard` 同步擴充 `changed`，取代上表「已封存回 404」的行為。
+- 還原時若目標仍封存且版本已過期，欄位回 409 / `ColumnVersionConflict` (7005)，卡片回 409 / `CardVersionConflict` (7001)。單卡版本相符但原欄仍封存時回 409 / `CardRestoreColumnArchived` (7007)，提示先還原欄位。整欄還原只帶回未單獨封存的卡片。
 - 每次實際異動只增加一次 `boardRevision`，以字串回傳。詳見[交易規則](database-schema.md#111-欄位管理與封存還原規劃)與[事件對照](../architecture/socketio-auth.md#41-欄位管理與封存還原規劃)。
 
 ### 封存清單

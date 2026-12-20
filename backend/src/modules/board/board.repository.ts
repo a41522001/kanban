@@ -78,6 +78,17 @@ const COLUMN_CONTENT_SELECT = {
   version: true,
 } satisfies Prisma.BoardColumnSelect;
 
+// 讀取看板與還原整欄共用相同的可見卡片範圍與排序。
+const COLUMN_SNAPSHOT_SELECT = {
+  ...COLUMN_CONTENT_SELECT,
+  position: true,
+  cards: {
+    select: CARD_SNAPSHOT_SELECT,
+    where: { archivedAt: null },
+    orderBy: [{ position: 'asc' }, { updatedAt: 'desc' }],
+  },
+} satisfies Prisma.BoardColumnSelect;
+
 const editableProjectWhere = (userId: string): Prisma.ProjectWhereInput => ({
   archivedAt: null,
   workspace: { archivedAt: null },
@@ -165,27 +176,7 @@ export class BoardRepository {
           where: {
             archivedAt: null,
           },
-          select: {
-            id: true,
-            title: true,
-            colorKey: true,
-            position: true,
-            version: true,
-            cards: {
-              select: CARD_SNAPSHOT_SELECT,
-              where: {
-                archivedAt: null,
-              },
-              orderBy: [
-                {
-                  position: 'asc',
-                },
-                {
-                  updatedAt: 'desc',
-                },
-              ],
-            },
-          },
+          select: COLUMN_SNAPSHOT_SELECT,
           orderBy: [
             {
               position: 'asc',
@@ -332,6 +323,69 @@ export class BoardRepository {
       },
     });
     return result.count;
+  }
+
+  async restoreColumn(
+    columnId: string,
+    projectId: string,
+    expectedVersion: number,
+    position: number,
+    tx: Prisma.TransactionClient,
+  ) {
+    const { count } = await tx.boardColumn.updateMany({
+      where: {
+        id: columnId,
+        projectId,
+        archivedAt: { not: null },
+        version: expectedVersion,
+      },
+      data: { archivedAt: null, position, version: { increment: 1 } },
+    });
+    if (count !== 1) return null;
+    return tx.boardColumn.findUniqueOrThrow({
+      where: { id: columnId },
+      select: COLUMN_SNAPSHOT_SELECT,
+    });
+  }
+
+  /** 還原需查到已封存的卡片和原欄，並能辨認已成功的重試。 */
+  findCardForRestore(
+    cardId: string,
+    userId: string,
+    tx?: Prisma.TransactionClient,
+  ) {
+    const db = tx ?? this.prismaService;
+    return db.card.findFirst({
+      where: { id: cardId, column: { project: editableProjectWhere(userId) } },
+      select: {
+        id: true,
+        columnId: true,
+        version: true,
+        archivedAt: true,
+        column: { select: { projectId: true, archivedAt: true } },
+      },
+    });
+  }
+
+  async restoreCard(
+    cardId: string,
+    columnId: string,
+    expectedVersion: number,
+    position: number,
+    tx: Prisma.TransactionClient,
+  ) {
+    const cards = await tx.card.updateManyAndReturn({
+      where: {
+        id: cardId,
+        columnId,
+        column: { archivedAt: null },
+        archivedAt: { not: null },
+        version: expectedVersion,
+      },
+      data: { archivedAt: null, position, version: { increment: 1 } },
+      select: CARD_SNAPSHOT_SELECT,
+    });
+    return cards.at(0) ?? null;
   }
 
   /** 找尋可編輯的卡片 */

@@ -12,7 +12,7 @@ import type {
   BoardColumnColorKey,
   BoardSnapshot,
 } from '@kanban/contracts/board';
-import { toCardSnapshot, toCategorySnapshot } from './board.mappers';
+import { toColumnSnapshot, toCategorySnapshot } from './board.mappers';
 import { encodeArchiveCursor } from './archiveCursor';
 
 const projectNotFound = () =>
@@ -118,14 +118,7 @@ export class BoardService {
       boardRevision: result.boardRevision.toString(),
       currentUserRole: result.members[0].role,
       categories: result.cardCategories.map(toCategorySnapshot),
-      columns: result.boardColumns.map(({ cards, ...column }) => ({
-        id: column.id,
-        title: column.title,
-        colorKey: column.colorKey as BoardColumnColorKey,
-        position: column.position,
-        version: column.version,
-        cards: cards.map(toCardSnapshot),
-      })),
+      columns: result.boardColumns.map(toColumnSnapshot),
     };
   }
 }
