@@ -73,7 +73,7 @@ type SocketAck<T> =
 | --- | --- | --- |
 | `board:columnCreated` | 沿用，F-1 已補欄位版本 | 追加新欄。僅發起 HTTP 的分頁捲到新欄，不能用使用者 ID 判斷。 |
 | `board:columnUpdated` | F-4 已接上 | 依 ID 合併名稱、色票和版本，保留原位置與卡片。找不到該欄時背景重載。 |
-| `board:columnArchived` | G 新增 | 依 `columnId` 移除整欄，不逐張發卡片封存事件。 |
+| `board:columnArchived` | G-3 已接上廣播與接收 | 帶 `projectId`、`columnId`、`changed: true` 和字串 `boardRevision`。依 ID 移除整欄，不傳卡片清單，也不逐張發卡片封存事件。 |
 | `board:cardArchived` | 沿用 | 依 `cardId`、`columnId` 移除單卡。 |
 | `board:columnRestored` | H 新增 | 使用含版本和可見卡片的完整欄位，追加到最右側。 |
 | `board:cardRestored` | H 新增 | 將完整卡片放回原欄最下方。 |

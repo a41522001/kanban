@@ -9,7 +9,6 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/infrastructure/prisma/prisma.service';
 import type { Prisma } from '../src/generated/prisma/client';
-import { BoardColumnService } from '../src/modules/board/column/boardColumn.service';
 import { SocketService } from '../src/modules/socket/socket.service';
 
 describe('BoardColumn (e2e)', () => {
@@ -397,15 +396,16 @@ describe('BoardColumn (e2e)', () => {
     expect(emitToProject).not.toHaveBeenCalled();
   });
 
-  it.each([
+  const unavailable = [
     'VIEWER',
     '已移出專案',
-    '欄位封存',
     '專案封存',
     '工作區封存',
     '欄位不存在',
-  ])('%s 時回 404，不寫入也不透露版本', async (scenario) => {
-    // Arrange
+  ] as const;
+  const prepareUnavailableColumn = async (
+    scenario: (typeof unavailable)[number] | '欄位封存',
+  ) => {
     const { editor, columnId, projectId, workspaceId, memberWhere } =
       await createBoard();
     const data = { archivedAt: new Date() };
@@ -429,24 +429,35 @@ describe('BoardColumn (e2e)', () => {
         await prisma.workspace.update({ where: { id: workspaceId }, data });
         break;
     }
-    const before = await readColumn(columnId);
+    const targetId = scenario === '欄位不存在' ? randomUUID() : columnId;
+    return { editor, columnId, targetId };
+  };
 
-    // Act
-    const response = await editor.agent.patch(path).send({
-      columnId: scenario === '欄位不存在' ? randomUUID() : columnId,
-      ...draft,
-      expectedVersion: 99,
-    });
+  it.each([...unavailable, '欄位封存'] as const)(
+    '%s 時回 404，不寫入也不透露版本',
+    async (scenario) => {
+      // Arrange
+      const { editor, columnId, targetId } =
+        await prepareUnavailableColumn(scenario);
+      const before = await readColumn(columnId);
 
-    // Assert
-    expect(response.status).toBe(404);
-    expect(response.body).toMatchObject({
-      code: ApiCode.ResourceNotFound,
-      data: null,
-    });
-    expect(await readColumn(columnId)).toEqual(before);
-    expect(emitToProject).not.toHaveBeenCalled();
-  });
+      // Act
+      const response = await editor.agent.patch(path).send({
+        columnId: targetId,
+        ...draft,
+        expectedVersion: 99,
+      });
+
+      // Assert
+      expect(response.status).toBe(404);
+      expect(response.body).toMatchObject({
+        code: ApiCode.ResourceNotFound,
+        data: null,
+      });
+      expect(await readColumn(columnId)).toEqual(before);
+      expect(emitToProject).not.toHaveBeenCalled();
+    },
+  );
 
   describe('既有寫入等待專案鎖', () => {
     const prepareWrite = async () => {
@@ -697,20 +708,61 @@ describe('BoardColumn (e2e)', () => {
     });
   });
 
-  // G-1 直接驗證 Service 與 PostgreSQL，讀取看板仍走實際的 HTTP Session。
-  describe('archiveBoardColumn', () => {
-    const archive = (
-      userId: string,
+  describe('PATCH /board/archiveColumn', () => {
+    const archivePath = '/v1/api/board/archiveColumn';
+    // 立即啟動請求，等鎖案例才能在另一個交易提交前觀察到等待中的寫入。
+    const archive = async (
+      { agent }: Awaited<ReturnType<typeof signIn>>,
       columnId: string,
       expectedActiveCardIds: string[] = [],
       expectedVersion = 1,
     ) =>
-      app
-        .get(BoardColumnService)
-        .archiveBoardColumn(
-          { columnId, expectedVersion, expectedActiveCardIds },
-          userId,
-        );
+      agent
+        .patch(archivePath)
+        .send({ columnId, expectedVersion, expectedActiveCardIds });
+
+    it('沒有 Session 時回 401，不封存也不廣播', async () => {
+      // Arrange
+      const { columnId } = await createBoard();
+      const before = await readColumn(columnId);
+
+      // Act
+      const response = await request(app.getHttpServer())
+        .patch(archivePath)
+        .send({ columnId, expectedVersion: 1, expectedActiveCardIds: [] });
+
+      // Assert
+      expect(response.status).toBe(401);
+      expect(response.body).toMatchObject({ code: ApiCode.Unauthenticated });
+      expect(await readColumn(columnId)).toEqual(before);
+      expect(emitToProject).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { expectedVersion: 1 },
+      { expectedVersion: 1, expectedActiveCardIds: [randomUUID(), 'invalid'] },
+      { expectedVersion: 1, expectedActiveCardIds: [], userId: randomUUID() },
+      {
+        expectedVersion: 1,
+        expectedActiveCardIds: [],
+        projectId: randomUUID(),
+      },
+    ])('確認資料不合法或夾帶身分與專案時回 400 %p', async (body) => {
+      // Arrange
+      const { owner, columnId } = await createBoard();
+      const before = await readColumn(columnId);
+
+      // Act
+      const response = await owner.agent
+        .patch(archivePath)
+        .send({ columnId, ...body });
+
+      // Assert
+      expect(response.status).toBe(400);
+      expect(response.body).toMatchObject({ code: ApiCode.ValidationError });
+      expect(await readColumn(columnId)).toEqual(before);
+      expect(emitToProject).not.toHaveBeenCalled();
+    });
 
     it('可封存最後一欄，忽略卡片順序並保留所有卡片與各自的封存狀態', async () => {
       // Arrange
@@ -729,13 +781,21 @@ describe('BoardColumn (e2e)', () => {
       const before = await readColumn(columnId);
 
       // Act
-      const result = await archive(editor.id, columnId, [
+      const response = await archive(editor, columnId, [
         ids[1].toUpperCase(),
         ids[0],
       ]);
 
       // Assert
-      expect(result).toEqual({ columnId, changed: true, boardRevision: '1' });
+      const data = { columnId, changed: true, boardRevision: '1' };
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({ code: ApiCode.Success });
+      expect(response.body).toHaveProperty('data', data);
+      expect(emitToProject).toHaveBeenCalledTimes(1);
+      expect(emitToProject).toHaveBeenCalledWith('board:columnArchived', {
+        projectId,
+        ...data,
+      });
       const saved = await readColumn(columnId);
       expect(saved.archivedAt).toBeInstanceOf(Date);
       expect(saved.version).toBe(2);
@@ -755,29 +815,35 @@ describe('BoardColumn (e2e)', () => {
 
       // Act
       const results = await Promise.all([
-        archive(owner.id, columnId),
-        archive(editor.id, columnId),
+        archive(owner, columnId),
+        archive(editor, columnId),
       ]);
 
       // Assert
-      expect(results).toEqual(
+      expect(results.map(({ status }) => status)).toEqual([200, 200]);
+      expect(results.map(({ body }) => body as unknown)).toEqual(
         expect.arrayContaining([
-          { columnId, changed: true, boardRevision: '1' },
-          { columnId, changed: false, boardRevision: '1' },
+          expect.objectContaining({
+            data: { columnId, changed: true, boardRevision: '1' },
+          }),
+          expect.objectContaining({
+            data: { columnId, changed: false, boardRevision: '1' },
+          }),
         ]),
       );
       const saved = await readColumn(columnId);
       expect(saved.archivedAt).toBeInstanceOf(Date);
       expect(saved.version).toBe(2);
       expect(saved.project.boardRevision).toBe(1n);
-      await expect(
-        archive(owner.id, columnId, [randomUUID()]),
-      ).resolves.toEqual({
+      const retry = await archive(owner, columnId, [randomUUID()]);
+      expect(retry.status).toBe(200);
+      expect(retry.body).toHaveProperty('data', {
         columnId,
         changed: false,
         boardRevision: '1',
       });
       expect(await readColumn(columnId)).toEqual(saved);
+      expect(emitToProject).toHaveBeenCalledTimes(1);
     });
 
     it('等待專案鎖時換入另一張卡片，即使總數相同仍拒絕原確認', async () => {
@@ -791,7 +857,7 @@ describe('BoardColumn (e2e)', () => {
       // Act
       const { pending } = await prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM projects WHERE id = ${projectId}::uuid FOR UPDATE`;
-        const pending = archive(owner.id, columnId, [card.id]);
+        const pending = archive(owner, columnId, [card.id]);
         await waitForBlockedWriter(tx);
         await tx.card.update({
           where: { id: card.id },
@@ -805,10 +871,13 @@ describe('BoardColumn (e2e)', () => {
         return { pending };
       });
 
+      const response = await pending;
+
       // Assert
-      await expect(pending).rejects.toMatchObject({
-        status: 409,
+      expect(response.status).toBe(409);
+      expect(response.body).toMatchObject({
         code: ApiCode.ColumnCardsConflict,
+        data: null,
       });
       expect(await readColumn(columnId)).toMatchObject({
         archivedAt: null,
@@ -824,32 +893,39 @@ describe('BoardColumn (e2e)', () => {
       const before = await readColumn(columnId);
 
       // Act
-      const pending = archive(owner.id, columnId, [randomUUID()]);
+      const response = await archive(owner, columnId, [randomUUID()]);
 
       // Assert
-      await expect(pending).rejects.toMatchObject({
-        status: 409,
+      expect(response.status).toBe(409);
+      expect(response.body).toMatchObject({
         code: ApiCode.ColumnCardsConflict,
+        data: null,
       });
       expect(await readColumn(columnId)).toEqual(before);
+      expect(emitToProject).not.toHaveBeenCalled();
     });
 
-    it('非專案成員無法封存，也不會得知版本是否相符', async () => {
-      // Arrange
-      const { columnId } = await createBoard();
-      const outsider = await signIn();
-      const before = await readColumn(columnId);
+    it.each(unavailable)(
+      '%s 回 404，不透露版本或封存狀態',
+      async (scenario) => {
+        // Arrange
+        const { editor, columnId, targetId } =
+          await prepareUnavailableColumn(scenario);
+        const before = await readColumn(columnId);
 
-      // Act
-      const pending = archive(outsider.id, columnId, [], 99);
+        // Act
+        const response = await archive(editor, targetId, [], 99);
 
-      // Assert
-      await expect(pending).rejects.toMatchObject({
-        status: 404,
-        code: ApiCode.ResourceNotFound,
-      });
-      expect(await readColumn(columnId)).toEqual(before);
-    });
+        // Assert
+        expect(response.status).toBe(404);
+        expect(response.body).toMatchObject({
+          code: ApiCode.ResourceNotFound,
+          data: null,
+        });
+        expect(await readColumn(columnId)).toEqual(before);
+        expect(emitToProject).not.toHaveBeenCalled();
+      },
+    );
 
     it('版本不同回 409，不修改欄位或看板序號', async () => {
       // Arrange
@@ -857,12 +933,13 @@ describe('BoardColumn (e2e)', () => {
       const before = await readColumn(columnId);
 
       // Act
-      const pending = archive(owner.id, columnId, [], 2);
+      const response = await archive(owner, columnId, [], 2);
 
       // Assert
-      await expect(pending).rejects.toMatchObject({
-        status: 409,
+      expect(response.status).toBe(409);
+      expect(response.body).toMatchObject({
         code: ApiCode.ColumnVersionConflict,
+        data: null,
       });
       expect(await readColumn(columnId)).toEqual(before);
       expect(emitToProject).not.toHaveBeenCalled();
@@ -880,7 +957,7 @@ describe('BoardColumn (e2e)', () => {
       // Act
       const { pending } = await prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM projects WHERE id = ${projectId}::uuid FOR UPDATE`;
-        const pending = archive(editor.id, columnId);
+        const pending = archive(editor, columnId);
         await waitForBlockedWriter(tx);
         await tx.projectMember.update({
           where: memberWhere,
@@ -889,10 +966,13 @@ describe('BoardColumn (e2e)', () => {
         return { pending };
       });
 
+      const response = await pending;
+
       // Assert
-      await expect(pending).rejects.toMatchObject({
-        status: 404,
+      expect(response.status).toBe(404);
+      expect(response.body).toMatchObject({
         code: ApiCode.ResourceNotFound,
+        data: null,
       });
       expect(await readColumn(columnId)).toEqual(before);
       expect(emitToProject).not.toHaveBeenCalled();
@@ -908,10 +988,11 @@ describe('BoardColumn (e2e)', () => {
       const before = await readColumn(columnId);
 
       // Act
-      const pending = archive(owner.id, columnId);
+      const response = await archive(owner, columnId);
 
       // Assert
-      await expect(pending).rejects.toThrow();
+      expect(response.status).toBe(500);
+      expect(response.body).toMatchObject({ code: ApiCode.InternalError });
       expect(await readColumn(columnId)).toEqual(before);
       expect(emitToProject).not.toHaveBeenCalled();
     });

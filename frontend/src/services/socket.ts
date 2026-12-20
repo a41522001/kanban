@@ -203,6 +203,7 @@ export type BoardEventHandlers = {
 export const onBoardEvents = (handlers: BoardEventHandlers) => {
   socket.on('board:columnCreated', handlers['board:columnCreated']);
   socket.on('board:columnUpdated', handlers['board:columnUpdated']);
+  socket.on('board:columnArchived', handlers['board:columnArchived']);
   socket.on('board:cardCreated', handlers['board:cardCreated']);
   socket.on('board:cardUpdated', handlers['board:cardUpdated']);
   socket.on('board:cardMoved', handlers['board:cardMoved']);
@@ -215,6 +216,7 @@ export const onBoardEvents = (handlers: BoardEventHandlers) => {
 export const offBoardEvents = (handlers: BoardEventHandlers) => {
   socket.off('board:columnCreated', handlers['board:columnCreated']);
   socket.off('board:columnUpdated', handlers['board:columnUpdated']);
+  socket.off('board:columnArchived', handlers['board:columnArchived']);
   socket.off('board:cardCreated', handlers['board:cardCreated']);
   socket.off('board:cardUpdated', handlers['board:cardUpdated']);
   socket.off('board:cardMoved', handlers['board:cardMoved']);

@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { AddBoardColumnDto } from './dto/addBoardColumn.dto';
+import { ArchiveBoardColumnDto } from './dto/archiveBoardColumn.dto';
 import { UpdateBoardColumnDto } from './dto/updateBoardColumn.dto';
 import { MoveBoardColumnDto } from './dto/moveBoardColumn.dto';
 import { SessionGuard } from '@/modules/session/session.guard';
@@ -27,6 +28,7 @@ import { MoveCardDto } from './dto/moveCard.dto';
 import type {
   AddCategoryResult,
   ArchiveCardResult,
+  ArchiveColumnResult,
   CardMutationResult,
   MoveColumnResult,
   UpdateColumnResult,
@@ -78,6 +80,18 @@ export class BoardController {
     @Req() req: Request,
   ): Promise<ApiResult<UpdateColumnResult>> {
     const result = await this.boardColumnService.updateBoardColumn(
+      dto,
+      req.userId!,
+    );
+    return { data: result, message: '' };
+  }
+
+  @Patch('archiveColumn')
+  async archiveBoardColumn(
+    @Body() dto: ArchiveBoardColumnDto,
+    @Req() req: Request,
+  ): Promise<ApiResult<ArchiveColumnResult>> {
+    const result = await this.boardColumnService.archiveBoardColumn(
       dto,
       req.userId!,
     );

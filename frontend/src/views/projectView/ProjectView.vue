@@ -413,6 +413,8 @@ const boardEventHandlers: BoardEventHandlers = {
     sync.receive(eventProjectId, { kind: 'columnCreated', result }),
   'board:columnUpdated': ({ projectId: eventProjectId, ...result }) =>
     sync.receive(eventProjectId, { kind: 'columnUpdated', result }),
+  'board:columnArchived': ({ projectId: eventProjectId, ...result }) =>
+    sync.receive(eventProjectId, { kind: 'columnArchived', result }),
   'board:cardCreated': ({ projectId: eventProjectId, ...result }) =>
     sync.receive(eventProjectId, { kind: 'cardCreated', result }),
   'board:cardUpdated': ({ projectId: eventProjectId, ...result }) =>

@@ -2,6 +2,7 @@ import type {
   AddCategoryResult,
   AddColumnResult,
   ArchiveCardResult,
+  ArchiveColumnResult,
   BoardCardSnapshot,
   BoardColumnSnapshot,
   CardCategorySnapshot,
@@ -17,6 +18,7 @@ import type {
 export type BoardChange =
   | { kind: 'columnCreated'; result: AddColumnResult }
   | { kind: 'columnUpdated'; result: UpdateColumnResult }
+  | { kind: 'columnArchived'; result: ArchiveColumnResult & { changed: true } }
   | { kind: 'cardCreated' | 'cardUpdated' | 'cardMoved'; result: CardMutationResult }
   | { kind: 'cardArchived'; result: ArchiveCardResult }
   | { kind: 'categoryCreated'; result: AddCategoryResult }
@@ -86,6 +88,12 @@ export const applyBoardChange = (state: BoardState, change: BoardChange): boolea
       target.title = column.title;
       target.colorKey = column.colorKey;
       target.version = column.version;
+      return true;
+    }
+    case 'columnArchived': {
+      const index = state.columns.findIndex((item) => item.id === change.result.columnId);
+      if (index === -1) return false;
+      state.columns.splice(index, 1);
       return true;
     }
     case 'cardCreated':

@@ -271,12 +271,12 @@ Project 成員清單補充：`GET /project/:projectId/members` 無 membership �
 
 ## Board 欄位管理與封存還原（規劃）
 
-2026-12-13 定案，F-3 已完成 `PATCH /board/updateColumn` 的權限檢查與交易寫入。F-4 在欄位內容實際變更且交易提交後廣播 `board:columnUpdated`。G-1 已完成封存欄位的契約、DTO 與交易。G、H 的 HTTP 路由尚未開放。下表列出完成後的契約。詳見 [Board §10](../features/board.md#10-欄位管理與封存還原)。每次查詢與寫入都要驗證 Session、有效的 Project／Workspace 和目前的 OWNER／EDITOR 權限。VIEWER 不可讀取封存清單。兩條固定 GET 路徑要在 `GET /board/:projectId` 之前註冊，避免被當作專案 ID。
+2026-12-13 定案，F-3 已完成 `PATCH /board/updateColumn` 的權限檢查與交易寫入。F-4 在欄位內容實際變更且交易提交後廣播 `board:columnUpdated`。G-1 已完成封存欄位的契約、DTO 與交易。G-3 已接上 `PATCH /board/archiveColumn` 與交易提交後的廣播。H 的四條路由待實作，G 與 H 一起上線。下表列出完成後的契約。詳見 [Board §10](../features/board.md#10-欄位管理與封存還原)。每次查詢與寫入都要驗證 Session、有效的 Project／Workspace 和目前的 OWNER／EDITOR 權限。VIEWER 不可讀取封存清單。兩條固定 GET 路徑要在 `GET /board/:projectId` 之前註冊，避免被當作專案 ID。
 
 | 階段 | Method / path | Body 或 query | 成功時的資料 |
 | --- | --- | --- | --- |
 | F | PATCH `/board/updateColumn` | `{ columnId, title, colorKey, expectedVersion }` | `UpdateColumnResult` 回傳 `{ column: { id, title, colorKey, version }, boardRevision }`，前端保留位置與卡片 |
-| G | PATCH `/board/archiveColumn` | `{ columnId, expectedVersion, expectedActiveCardIds: string[] }` | `columnId`、`changed`、`boardRevision` |
+| G | PATCH `/board/archiveColumn` | `{ columnId, expectedVersion, expectedActiveCardIds: string[] }` | `ArchiveColumnResult` 回傳 `{ columnId, changed, boardRevision }`，重試已封存欄位時 `changed: false` |
 | H | PATCH `/board/restoreColumn` | `{ columnId, expectedVersion }` | 實際還原時帶完整欄位與可見卡片、`changed`、`boardRevision` |
 | H | PATCH `/board/restoreCard` | `{ cardId, expectedVersion }` | 實際還原時帶完整卡片、`changed`、`boardRevision` |
 | H | GET `/board/archivedColumns` | `{ projectId, keyword?, cursor? }` | `{ items, nextCursor }`，僅已封存的欄位 |

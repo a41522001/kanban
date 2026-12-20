@@ -115,7 +115,7 @@ export class BoardColumnService {
     if (!target) throw columnNotFound();
     const { id: columnId, projectId } = target;
 
-    return this.prismaService.$transaction(async (tx) => {
+    const result = await this.prismaService.$transaction(async (tx) => {
       const revision = await this.boardRepository.lockBoardRevision(
         projectId,
         tx,
@@ -130,7 +130,11 @@ export class BoardColumnService {
       );
       if (!current || current.projectId !== projectId) throw columnNotFound();
       if (current.archivedAt !== null) {
-        return { columnId, changed: false, boardRevision: revision.toString() };
+        return {
+          columnId,
+          changed: false,
+          boardRevision: revision.toString(),
+        } as const;
       }
       if (current.version !== dto.expectedVersion)
         throw columnVersionConflict();
@@ -168,8 +172,17 @@ export class BoardColumnService {
         columnId,
         changed: true,
         boardRevision: nextRevision.toString(),
-      };
+      } as const;
     });
+
+    // 整欄封存只產生一個事件。重試取得的序號不代表新異動。
+    if (result.changed) {
+      this.socketService.emitToProject('board:columnArchived', {
+        projectId,
+        ...result,
+      });
+    }
+    return result;
   }
 
   async updateBoardColumn(

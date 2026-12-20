@@ -23,7 +23,7 @@
 | D | 欄位拖曳存檔與同步；卡片拖曳鎖與「有人正在移動」提示（§8） | 協作時不亂 |
 | E | [新增欄位前端](../../frontend/src/components/board/DialogColumnForm.vue)（2026-12-14 完成） | 空看板和既有看板都可新增，只有送出表單的分頁捲到新欄位 |
 | F | 編輯欄位（2026-12-14 完成 F-1 欄位版本與共用契約，2026-12-19 完成 F-2 DTO 與 Controller、F-3 權限檢查與樂觀鎖寫入、F-4 事件廣播與接收、F-5 後端測試、F-6 編輯表單與 API 串接、F-7 多人同步與草稿保護驗收） | 名稱與色票可修改並同步 |
-| G | 封存欄位（2026-12-20 完成 G-1 封存交易與 G-2 既有寫入併發保護） | 確認後隱藏整欄，保留各卡片狀態 |
+| G | 封存欄位（2026-12-20 完成 G-1 封存交易、G-2 既有寫入併發保護與 G-3 HTTP 及 Socket 串接） | 確認後隱藏整欄，保留各卡片狀態 |
 | H | 封存管理 | 可查詢及還原欄位、卡片，與 G 一起上線 |
 | I | 協作與整合驗收 | 驗證併發、斷線、權限和草稿處理 |
 | 之後 | Checklist、到期日、成員、活動紀錄 | — |
@@ -202,6 +202,7 @@ Socket 事件遺失、亂序或斷線都不會讓資料出錯。因此 C 不需�
 | --- | --- | --- |
 | `addColumn` | `board:columnCreated` | 新欄位、`boardRevision` |
 | `updateColumn` | `board:columnUpdated` | 欄位 ID、名稱、色票、版本和 `boardRevision`。內容未變或交易失敗時不發事件。 |
+| `archiveColumn` | `board:columnArchived` | `columnId`、`changed: true`、`boardRevision`。重複封存不發事件。 |
 | `moveColumn` | `board:columnMoved` | 全部可見欄位的 ID、位置和 `boardRevision`（§8.3） |
 | `addCard` | `board:cardCreated` | 完整卡片、`boardRevision` |
 | `updateCard` | `board:cardUpdated` | 完整卡片、`boardRevision` |
@@ -378,7 +379,7 @@ D 不改變資料正確性的做法：正確性仍由 PostgreSQL（`boardRevisio
 
 **封存欄位要二次確認**。對話框顯示欄位名稱、目前未封存的卡片數量，說明整欄會隱藏且可從封存管理還原。開啟當下固定欄位版本與未封存卡片 ID 集合，送出時使用這份快照。若期間有卡片移入、移出、新增、封存或還原導致集合不同，即使總數相同也要重新確認。只改卡片文字或順序不影響這次確認。
 
-G-1 已在 [BoardColumnService](../../backend/src/modules/board/column/boardColumn.service.ts) 實作封存交易，並以 [PostgreSQL 整合測試](../../backend/test/boardColumn.e2e.spec.ts) 驗證。G-2 已讓既有看板寫入在取得專案鎖後重驗權限與資源狀態。後續接上 HTTP 路由、Socket 廣播與前端確認框，與 H 一起上線。
+G-1 已在 [BoardColumnService](../../backend/src/modules/board/column/boardColumn.service.ts) 實作封存交易，並以 [PostgreSQL 整合測試](../../backend/test/boardColumn.e2e.spec.ts) 驗證。G-2 已讓既有看板寫入在取得專案鎖後重驗權限與資源狀態。G-3 已接上 `PATCH /board/archiveColumn`。交易提交且整欄首次封存時，向該專案廣播一次 `board:columnArchived`。前端經 `boardSync` 移除整欄，找不到目標欄時背景重載。G-4 將接上封存入口與確認框，G-5 處理多人衝突及草稿保護。G 與 H 一起上線。
 
 - 新增卡片重查目標欄。編輯、封存與移動卡片重查卡片及目前所在欄，移動還要確認目標欄仍在同一專案且未封存。若卡片已移到另一個可見欄位，封存回應與事件使用最新 `columnId`。
 - 移動欄位先重查被移動的欄位。若指定的前一欄已封存，沿用 409 / `ColumnMoveConflict`。

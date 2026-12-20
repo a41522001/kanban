@@ -88,6 +88,14 @@ describe('BoardColumnService', () => {
         {
           provide: BoardRepository,
           useValue: {
+            findColumnForArchive: jest.fn().mockResolvedValue({
+              id: 'column-1',
+              projectId,
+              version: 1,
+              archivedAt: null,
+            }),
+            findActiveCardIds: jest.fn().mockResolvedValue([]),
+            archiveColumn: jest.fn().mockResolvedValue(1),
             findEditableProject: jest.fn().mockResolvedValue({ id: projectId }),
             lockEditableProject: jest.fn().mockResolvedValue(12n),
             findEditableColumn,
@@ -110,6 +118,28 @@ describe('BoardColumnService', () => {
     }).compile();
 
     service = module.get(BoardColumnService);
+  });
+
+  it('封存已寫入但交易提交失敗時，不廣播欄位封存事件', async () => {
+    // Arrange
+    const commitError = new Error('commit failed');
+    transaction.mockImplementationOnce(
+      async (run: (client: typeof tx) => Promise<unknown>) => {
+        await run(tx);
+        throw commitError;
+      },
+    );
+
+    // Act
+    const result = service.archiveBoardColumn(
+      { columnId: 'column-1', expectedVersion: 1, expectedActiveCardIds: [] },
+      userId,
+    );
+
+    // Assert
+    await expect(result).rejects.toBe(commitError);
+    expect(incrementBoardRevision).toHaveBeenCalledTimes(1);
+    expect(emitToProject).not.toHaveBeenCalled();
   });
 
   describe('updateBoardColumn', () => {

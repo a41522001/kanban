@@ -133,6 +133,32 @@ describe('applyBoardChange', () => {
     expect(applyBoardChange(state, moved(card('a', 'missing', 1024)))).toBe(false);
   });
 
+  it('封存整欄時保留其他欄與卡片，最後一欄也可移除', () => {
+    const state = createState();
+    const remaining = state.columns[1];
+    const archive = (columnId: string, boardRevision: string) =>
+      applyBoardChange(state, {
+        kind: 'columnArchived',
+        result: { columnId, changed: true, boardRevision },
+      });
+
+    expect(archive('todo', '11')).toBe(true);
+    expect(state.columns).toEqual([remaining]);
+    expect(cardIds(state, 'done')).toEqual(['c']);
+    expect(archive('done', '12')).toBe(true);
+    expect(state.columns).toEqual([]);
+  });
+
+  it('封存事件找不到對應欄位時要求重載，不移除其他欄位', () => {
+    const state = createState();
+    const applied = applyBoardChange(state, {
+      kind: 'columnArchived',
+      result: { columnId: 'missing', changed: true, boardRevision: '11' },
+    });
+    expect(applied).toBe(false);
+    expect(state).toEqual(createState());
+  });
+
   it('封存卡片：從所在欄位移除', () => {
     const state = createState();
 

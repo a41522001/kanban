@@ -57,11 +57,12 @@ describe('socket service', () => {
     );
   });
 
-  it('看板事件註冊與移除使用同一組 handlers，包含編輯欄位', async () => {
+  it('看板事件註冊與移除使用同一組 handlers，包含編輯與封存欄位', async () => {
     const socket = await loadModule();
     const handlers = {
       'board:columnCreated': vi.fn(),
       'board:columnUpdated': vi.fn(),
+      'board:columnArchived': vi.fn(),
       'board:columnMoved': vi.fn(),
       'board:cardCreated': vi.fn(),
       'board:cardUpdated': vi.fn(),
