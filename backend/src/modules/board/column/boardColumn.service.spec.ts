@@ -155,6 +155,10 @@ describe('BoardColumnService', () => {
 
       // Assert
       expect(result).toEqual({ changed: true, boardRevision: '13', column });
+      expect(emitToProject).toHaveBeenCalledWith('board:columnRestored', {
+        projectId,
+        ...result,
+      });
       expect(restoreColumn).toHaveBeenCalledWith(
         dto.columnId,
         projectId,
@@ -163,6 +167,34 @@ describe('BoardColumnService', () => {
         tx,
       );
       expect(incrementBoardRevision).toHaveBeenCalledWith(projectId, tx);
+    });
+
+    it('欄位還原寫入後提交失敗時不廣播', async () => {
+      // Arrange
+      findColumnForArchive.mockResolvedValue(archived);
+      restoreColumn.mockResolvedValue({
+        id: dto.columnId,
+        title: '待辦',
+        colorKey: 'mint',
+        position: 3072,
+        version: 3,
+        cards: [],
+      });
+      const error = new Error('commit failed');
+      transaction.mockImplementationOnce(
+        async (run: (client: typeof tx) => Promise<unknown>) => {
+          await run(tx);
+          throw error;
+        },
+      );
+
+      // Act
+      const result = service.restoreBoardColumn(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toBe(error);
+      expect(incrementBoardRevision).toHaveBeenCalledTimes(1);
+      expect(emitToProject).not.toHaveBeenCalled();
     });
 
     it('鎖內重新讀到不同專案時，不可還原', async () => {

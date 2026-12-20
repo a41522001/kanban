@@ -344,6 +344,54 @@ describe('createBoardSync', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
+  it('拖曳期間先收到單卡再收到整欄還原，依版本補回卡片並忽略重複事件', () => {
+    const { sync, state, apply, reload } = setup();
+    const board = createState();
+    apply.mockImplementation((change) => applyBoardChange(board, change));
+    const restoredColumn: BoardChange = {
+      kind: 'columnRestored',
+      result: {
+        changed: true,
+        boardRevision: '11',
+        column: { ...column('review', 3072, [card('d', 'review', 1024)]), version: 3 },
+      },
+    };
+    const restoredCard: BoardChange = {
+      kind: 'cardRestored',
+      result: { changed: true, boardRevision: '12', card: card('e', 'review', 2048) },
+    };
+
+    sync.pause('dragging');
+    sync.receive('p1', restoredCard);
+    sync.receive('p1', restoredColumn);
+    expect(apply).not.toHaveBeenCalled();
+    sync.resume('dragging');
+    sync.receive('p1', restoredColumn);
+    sync.receive('p1', restoredCard);
+
+    expect(board.columns.map((item) => item.id)).toEqual(['todo', 'done', 'review']);
+    expect(board.columns[2]?.version).toBe(3);
+    expect(cardIds(board, 'review')).toEqual(['d', 'e']);
+    expect(state.revision).toBe('12');
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('收到單卡還原但缺少原欄時重載，保留目前版本', () => {
+    const { sync, state, apply, reload } = setup();
+    const board = createState();
+    apply.mockImplementation((change) => applyBoardChange(board, change));
+
+    sync.receive('p1', {
+      kind: 'cardRestored',
+      result: { changed: true, boardRevision: '11', card: card('d', 'missing', 1024) },
+    });
+
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(state.revision).toBe('10');
+    expect(board).toEqual(createState());
+  });
+
   it('next：套用並更新 revision', () => {
     const { sync, state, apply } = setup();
 

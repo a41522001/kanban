@@ -442,6 +442,8 @@ const boardEventHandlers: BoardEventHandlers = {
     sync.receive(eventProjectId, { kind: 'columnUpdated', result }),
   'board:columnArchived': ({ projectId: eventProjectId, ...result }) =>
     sync.receive(eventProjectId, { kind: 'columnArchived', result }),
+  'board:columnRestored': ({ projectId: eventProjectId, ...result }) =>
+    sync.receive(eventProjectId, { kind: 'columnRestored', result }),
   'board:cardCreated': ({ projectId: eventProjectId, ...result }) =>
     sync.receive(eventProjectId, { kind: 'cardCreated', result }),
   'board:cardUpdated': ({ projectId: eventProjectId, ...result }) =>
@@ -450,6 +452,8 @@ const boardEventHandlers: BoardEventHandlers = {
     sync.receive(eventProjectId, { kind: 'cardMoved', result }),
   'board:cardArchived': ({ projectId: eventProjectId, ...result }) =>
     sync.receive(eventProjectId, { kind: 'cardArchived', result }),
+  'board:cardRestored': ({ projectId: eventProjectId, ...result }) =>
+    sync.receive(eventProjectId, { kind: 'cardRestored', result }),
   'board:categoryCreated': ({ projectId: eventProjectId, ...result }) =>
     sync.receive(eventProjectId, { kind: 'categoryCreated', result }),
   'board:columnMoved': ({ projectId: eventProjectId, ...result }) =>

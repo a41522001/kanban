@@ -3,6 +3,8 @@ import type {
   ArchivedCardItem,
   ArchivedColumnItem,
   BoardArchivePage,
+  RestoreCardResult,
+  RestoreColumnResult,
 } from '@kanban/contracts/board';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
@@ -15,8 +17,6 @@ import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/infrastructure/prisma/prisma.service';
 import type { Prisma } from '../src/generated/prisma/client';
 import { SocketService } from '../src/modules/socket/socket.service';
-import { BoardColumnService } from '../src/modules/board/column/boardColumn.service';
-import { CardService } from '../src/modules/board/card/card.service';
 
 describe('BoardColumn (e2e)', () => {
   jest.setTimeout(30000);
@@ -951,8 +951,17 @@ describe('BoardColumn (e2e)', () => {
     });
   });
 
-  describe('還原交易', () => {
+  describe('PATCH /board/restoreColumn、restoreCard', () => {
     const archivedAt = new Date('2026-12-19T10:00:00Z');
+    const columnPath = '/v1/api/board/restoreColumn';
+    const cardPath = '/v1/api/board/restoreCard';
+    const restoredData = ({ body }: { body: unknown }) => {
+      const { data } = body as ApiResponse<
+        RestoreColumnResult | RestoreCardResult
+      >;
+      if (!data) throw new Error('缺少還原結果');
+      return data;
+    };
 
     const createArchive = async (parentArchived: boolean) => {
       const board = await createBoard();
@@ -997,9 +1006,9 @@ describe('BoardColumn (e2e)', () => {
       const before = await readColumn(columnId);
 
       // Act
-      const result = await app
-        .get(BoardColumnService)
-        .restoreBoardColumn({ columnId, expectedVersion: 2 }, editor.id);
+      const response = await editor.agent
+        .patch(columnPath)
+        .send({ columnId, expectedVersion: 2 });
 
       // Assert
       const saved = await readColumn(columnId);
@@ -1010,7 +1019,8 @@ describe('BoardColumn (e2e)', () => {
         project: { boardRevision: 1n },
       });
       expect(saved.cards).toEqual(before.cards);
-      expect(result).toMatchObject({
+      expect(response.status).toBe(200);
+      expect(restoredData(response)).toMatchObject({
         changed: true,
         boardRevision: '1',
         column: {
@@ -1033,16 +1043,18 @@ describe('BoardColumn (e2e)', () => {
       const before = await readColumn(columnId);
 
       // Act
-      const result = app
-        .get(CardService)
-        .restoreCard({ cardId, expectedVersion: 2 }, owner.id);
+      const response = await owner.agent
+        .patch(cardPath)
+        .send({ cardId, expectedVersion: 2 });
 
       // Assert
-      await expect(result).rejects.toMatchObject({
-        status: 409,
+      expect(response.status).toBe(409);
+      expect(response.body).toMatchObject({
         code: ApiCode.CardRestoreColumnArchived,
+        data: null,
       });
       expect(await readColumn(columnId)).toEqual(before);
+      expect(emitToProject).not.toHaveBeenCalled();
     });
 
     it('還原原欄後，兩人同時還原不同卡片時依序追加到原欄底部', async () => {
@@ -1058,18 +1070,22 @@ describe('BoardColumn (e2e)', () => {
           archivedAt,
         },
       });
-      await app
-        .get(BoardColumnService)
-        .restoreBoardColumn({ columnId, expectedVersion: 2 }, owner.id);
-      const cards = app.get(CardService);
+      await owner.agent
+        .patch(columnPath)
+        .send({ columnId, expectedVersion: 2 })
+        .expect(200);
 
       // Act
-      const results = await Promise.all([
-        cards.restoreCard({ cardId, expectedVersion: 2 }, owner.id),
-        cards.restoreCard({ cardId: other.id, expectedVersion: 4 }, editor.id),
+      const responses = await Promise.all([
+        owner.agent.patch(cardPath).send({ cardId, expectedVersion: 2 }),
+        editor.agent
+          .patch(cardPath)
+          .send({ cardId: other.id, expectedVersion: 4 }),
       ]);
 
       // Assert
+      expect(responses.map((row) => row.status)).toEqual([200, 200]);
+      const results = responses.map(restoredData);
       expect(results.find((row) => row.boardRevision === '2')).toMatchObject({
         changed: true,
         card: { columnId, position: 2524 },
@@ -1089,32 +1105,60 @@ describe('BoardColumn (e2e)', () => {
     });
 
     describe.each(['column', 'card'] as const)('%s', (kind) => {
+      const path = kind === 'column' ? columnPath : cardPath;
+      const event =
+        kind === 'column' ? 'board:columnRestored' : 'board:cardRestored';
       const arrangeRestore = async () => {
         const board = await createArchive(kind === 'column');
         const { columnId, cardId } = board;
-        const restore = (userId: string, expectedVersion = 2) =>
-          kind === 'column'
-            ? app
-                .get(BoardColumnService)
-                .restoreBoardColumn({ columnId, expectedVersion }, userId)
-            : app
-                .get(CardService)
-                .restoreCard({ cardId, expectedVersion }, userId);
-        return { ...board, restore };
+        const target = kind === 'column' ? { columnId } : { cardId };
+        // 立即送出 HTTP 請求，讓等鎖案例能在另一個交易提交前觀察到寫入。
+        const restore = async (
+          { agent }: Awaited<ReturnType<typeof signIn>>,
+          expectedVersion = 2,
+        ) => agent.patch(path).send({ ...target, expectedVersion });
+        return { ...board, restore, target };
       };
+
+      it('拒絕未登入、偽造目標欄位與無權限的請求，資料和事件均不變', async () => {
+        // Arrange
+        const { owner, columnId, restore, target } = await arrangeRestore();
+        const outsider = await signIn();
+        const before = await readColumn(columnId);
+        const body = { ...target, expectedVersion: 2 };
+
+        // Act
+        const anonymous = await request(app.getHttpServer())
+          .patch(path)
+          .send(body);
+        const invalid = await owner.agent
+          .patch(path)
+          .send({ ...body, targetColumnId: randomUUID() });
+        const forbidden = await restore(outsider);
+
+        // Assert
+        expect(anonymous.status).toBe(401);
+        expect(invalid.status).toBe(400);
+        expect(invalid.body).toMatchObject({ code: ApiCode.ValidationError });
+        expect(forbidden.status).toBe(404);
+        expect(forbidden.body).toMatchObject({
+          code: ApiCode.ResourceNotFound,
+        });
+        expect(await readColumn(columnId)).toEqual(before);
+        expect(emitToProject).not.toHaveBeenCalled();
+      });
 
       it('兩人同時還原只寫入一次，重試優先於舊版本檢查', async () => {
         // Arrange
-        const { owner, editor, columnId, cardId, restore } =
+        const { owner, editor, projectId, columnId, cardId, restore } =
           await arrangeRestore();
 
         // Act
-        const results = await Promise.all([
-          restore(owner.id),
-          restore(editor.id),
-        ]);
+        const responses = await Promise.all([restore(owner), restore(editor)]);
 
         // Assert
+        expect(responses.map((row) => row.status)).toEqual([200, 200]);
+        const results = responses.map(restoredData);
         const saved = await readColumn(columnId);
         expect(saved.project.boardRevision).toBe(1n);
         expect(results.find((row) => !row.changed)).toEqual({
@@ -1124,6 +1168,12 @@ describe('BoardColumn (e2e)', () => {
         });
         const changed = results.find((row) => row.changed);
         expect(changed).toMatchObject({ changed: true, boardRevision: '1' });
+        expect(changed).not.toHaveProperty('projectId');
+        expect(emitToProject).toHaveBeenCalledTimes(1);
+        expect(emitToProject).toHaveBeenCalledWith(event, {
+          projectId,
+          ...changed,
+        });
         if (kind === 'column') {
           expect(saved).toMatchObject({
             version: 3,
@@ -1153,17 +1203,19 @@ describe('BoardColumn (e2e)', () => {
         const before = await readColumn(columnId);
 
         // Act
-        const result = restore(owner.id, 1);
+        const response = await restore(owner, 1);
 
         // Assert
-        await expect(result).rejects.toMatchObject({
-          status: 409,
+        expect(response.status).toBe(409);
+        expect(response.body).toMatchObject({
+          data: null,
           code:
             kind === 'column'
               ? ApiCode.ColumnVersionConflict
               : ApiCode.CardVersionConflict,
         });
         expect(await readColumn(columnId)).toEqual(before);
+        expect(emitToProject).not.toHaveBeenCalled();
       });
 
       it('等鎖時降為 VIEWER，取得鎖後拒絕還原', async () => {
@@ -1175,7 +1227,7 @@ describe('BoardColumn (e2e)', () => {
         // Act
         const { pending } = await prisma.$transaction(async (tx) => {
           await tx.$queryRaw`SELECT id FROM projects WHERE id = ${projectId}::uuid FOR UPDATE`;
-          const pending = restore(editor.id).catch((error: unknown) => error);
+          const pending = restore(editor);
           await waitForBlockedWriter(tx);
           await tx.projectMember.update({
             where: memberWhere,
@@ -1184,12 +1236,16 @@ describe('BoardColumn (e2e)', () => {
           return { pending };
         });
 
+        const response = await pending;
+
         // Assert
-        expect(await pending).toMatchObject({
-          status: 404,
+        expect(response.status).toBe(404);
+        expect(response.body).toMatchObject({
           code: ApiCode.ResourceNotFound,
+          data: null,
         });
         expect(await readColumn(columnId)).toEqual(before);
+        expect(emitToProject).not.toHaveBeenCalled();
       });
 
       it('看板序號溢位時回滾封存時間、位置與版本', async () => {
@@ -1202,10 +1258,11 @@ describe('BoardColumn (e2e)', () => {
         const before = await readColumn(columnId);
 
         // Act
-        const result = restore(owner.id);
+        const response = await restore(owner);
 
         // Assert
-        await expect(result).rejects.toThrow();
+        expect(response.status).toBe(500);
+        expect(response.body).toMatchObject({ code: ApiCode.InternalError });
         expect(await readColumn(columnId)).toEqual(before);
         expect(emitToProject).not.toHaveBeenCalled();
       });

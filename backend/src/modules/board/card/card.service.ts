@@ -225,7 +225,7 @@ export class CardService {
       column: { projectId },
     } = target;
 
-    return this.prismaService.$transaction(
+    const result = await this.prismaService.$transaction(
       async (tx): Promise<RestoreCardResult> => {
         const revision = await this.boardRepository.lockBoardRevision(
           projectId,
@@ -272,6 +272,13 @@ export class CardService {
         };
       },
     );
+    if (result.changed) {
+      this.socketService.emitToProject('board:cardRestored', {
+        projectId,
+        ...result,
+      });
+    }
+    return result;
   }
 
   /**

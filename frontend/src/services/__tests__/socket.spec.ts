@@ -12,7 +12,7 @@ const fakeSocket = {
   emit: vi.fn<(event: string, payload?: unknown) => void>(),
   emitWithAck,
   // socket.timeout(ms) returns an emitter whose emitWithAck rejects after ms without an ack.
-  timeout: vi.fn((_ms: number) => ({ emitWithAck })),
+  timeout: vi.fn<(ms: number) => { emitWithAck: typeof emitWithAck }>(() => ({ emitWithAck })),
   connect: vi.fn<() => void>(),
   disconnect: vi.fn<() => void>(),
 };
@@ -23,7 +23,7 @@ fakeSocket.on.mockImplementation((event, handler) => {
   fakeSocket.handlers.set(event, list);
 });
 
-const ioMock = vi.fn((..._args: unknown[]) => fakeSocket);
+const ioMock = vi.fn<(...args: unknown[]) => typeof fakeSocket>(() => fakeSocket);
 
 vi.mock('socket.io-client', () => ({ io: (...args: unknown[]) => ioMock(...args) }));
 
@@ -57,18 +57,20 @@ describe('socket service', () => {
     );
   });
 
-  it('看板事件註冊與移除使用同一組 handlers，包含編輯與封存欄位', async () => {
+  it('看板事件註冊與移除使用同一組 handlers，包含欄位與卡片還原', async () => {
     const socket = await loadModule();
     const handlers = {
-      'board:columnCreated': vi.fn(),
-      'board:columnUpdated': vi.fn(),
-      'board:columnArchived': vi.fn(),
-      'board:columnMoved': vi.fn(),
-      'board:cardCreated': vi.fn(),
-      'board:cardUpdated': vi.fn(),
-      'board:cardMoved': vi.fn(),
-      'board:cardArchived': vi.fn(),
-      'board:categoryCreated': vi.fn(),
+      'board:columnCreated': vi.fn<Handler>(),
+      'board:columnUpdated': vi.fn<Handler>(),
+      'board:columnArchived': vi.fn<Handler>(),
+      'board:columnRestored': vi.fn<Handler>(),
+      'board:columnMoved': vi.fn<Handler>(),
+      'board:cardCreated': vi.fn<Handler>(),
+      'board:cardUpdated': vi.fn<Handler>(),
+      'board:cardMoved': vi.fn<Handler>(),
+      'board:cardArchived': vi.fn<Handler>(),
+      'board:cardRestored': vi.fn<Handler>(),
+      'board:categoryCreated': vi.fn<Handler>(),
     };
 
     socket.onBoardEvents(handlers);
@@ -315,8 +317,8 @@ describe('socket service', () => {
     it('onCardDragEvents／offCardDragEvents 註冊與移除同一組 handlers', async () => {
       const socket = await loadModule();
       const handlers = {
-        'board:cardDragStarted': vi.fn(),
-        'board:cardDragEnded': vi.fn(),
+        'board:cardDragStarted': vi.fn<Handler>(),
+        'board:cardDragEnded': vi.fn<Handler>(),
       };
 
       socket.onCardDragEvents(handlers);
@@ -342,9 +344,9 @@ describe('socket service', () => {
 
     it('專案成員事件的 on／off 正確註冊與移除監聽器', async () => {
       const socket = await loadModule();
-      const onRemoved = vi.fn();
-      const onRoleChanged = vi.fn();
-      const onMemberChanged = vi.fn();
+      const onRemoved = vi.fn<Handler>();
+      const onRoleChanged = vi.fn<Handler>();
+      const onMemberChanged = vi.fn<Handler>();
 
       socket.onProjectMemberRemoved(onRemoved);
       socket.onProjectRoleChanged(onRoleChanged);

@@ -354,6 +354,10 @@ describe('CardService', () => {
       const result = await service.restoreCard(dto, userId);
 
       // Assert
+      expect(emitToProject).toHaveBeenCalledWith('board:cardRestored', {
+        projectId,
+        ...result,
+      });
       expect(result).toEqual({
         changed: true,
         boardRevision: '13',
@@ -371,6 +375,27 @@ describe('CardService', () => {
         tx,
       );
       expect(incrementBoardRevision).toHaveBeenCalledWith(projectId, tx);
+    });
+
+    it('卡片還原寫入後提交失敗時不廣播', async () => {
+      // Arrange
+      findCardForRestore.mockResolvedValue(archived);
+      restoreCard.mockResolvedValue(createCard({ version: 3 }));
+      const error = new Error('commit failed');
+      transaction.mockImplementationOnce(
+        async (run: (client: typeof tx) => Promise<unknown>) => {
+          await run(tx);
+          throw error;
+        },
+      );
+
+      // Act
+      const result = service.restoreCard(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toBe(error);
+      expect(incrementBoardRevision).toHaveBeenCalledTimes(1);
+      expect(emitToProject).not.toHaveBeenCalled();
     });
 
     it('等鎖時原欄已被封存，不自動還原原欄或移往他欄', async () => {

@@ -204,10 +204,12 @@ export const onBoardEvents = (handlers: BoardEventHandlers) => {
   socket.on('board:columnCreated', handlers['board:columnCreated']);
   socket.on('board:columnUpdated', handlers['board:columnUpdated']);
   socket.on('board:columnArchived', handlers['board:columnArchived']);
+  socket.on('board:columnRestored', handlers['board:columnRestored']);
   socket.on('board:cardCreated', handlers['board:cardCreated']);
   socket.on('board:cardUpdated', handlers['board:cardUpdated']);
   socket.on('board:cardMoved', handlers['board:cardMoved']);
   socket.on('board:cardArchived', handlers['board:cardArchived']);
+  socket.on('board:cardRestored', handlers['board:cardRestored']);
   socket.on('board:categoryCreated', handlers['board:categoryCreated']);
   socket.on('board:columnMoved', handlers['board:columnMoved']);
 };
@@ -217,10 +219,12 @@ export const offBoardEvents = (handlers: BoardEventHandlers) => {
   socket.off('board:columnCreated', handlers['board:columnCreated']);
   socket.off('board:columnUpdated', handlers['board:columnUpdated']);
   socket.off('board:columnArchived', handlers['board:columnArchived']);
+  socket.off('board:columnRestored', handlers['board:columnRestored']);
   socket.off('board:cardCreated', handlers['board:cardCreated']);
   socket.off('board:cardUpdated', handlers['board:cardUpdated']);
   socket.off('board:cardMoved', handlers['board:cardMoved']);
   socket.off('board:cardArchived', handlers['board:cardArchived']);
+  socket.off('board:cardRestored', handlers['board:cardRestored']);
   socket.off('board:categoryCreated', handlers['board:categoryCreated']);
   socket.off('board:columnMoved', handlers['board:columnMoved']);
 };

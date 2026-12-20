@@ -213,7 +213,7 @@ export class BoardColumnService {
     if (!target) throw columnNotFound();
     const { id: columnId, projectId } = target;
 
-    return this.prismaService.$transaction(
+    const result = await this.prismaService.$transaction(
       async (tx): Promise<RestoreColumnResult> => {
         const { current, revision } = await this.lockColumnForArchive(
           columnId,
@@ -255,6 +255,14 @@ export class BoardColumnService {
         };
       },
     );
+    // 一次還原只推進一個 revision，整欄快照已包含可見卡片。
+    if (result.changed) {
+      this.socketService.emitToProject('board:columnRestored', {
+        projectId,
+        ...result,
+      });
+    }
+    return result;
   }
 
   async updateBoardColumn(
