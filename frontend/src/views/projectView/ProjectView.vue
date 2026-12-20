@@ -751,6 +751,8 @@ const handleProjectRoleChanged = ({
     isAddCardOpen.value = false;
     dragLock = null;
     toast.info(t('workspace.projectMembers.roleChangedToViewerNotice'));
+    // 先停止編輯，再用最新快照取代降權前可能仍在傳輸中的看板。
+    void loadBoard({ silent: true });
     return;
   }
   toast.info(

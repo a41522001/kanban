@@ -1,3 +1,4 @@
+import { nextTick, reactive } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'vue-sonner';
@@ -191,6 +192,47 @@ describe('DialogColumnForm', () => {
     await wrapper.get('input[value=coral]').setValue(true);
     expect(wrapper.find('[role=alert]').exists()).toBe(false);
     expect(submit.element.disabled).toBe(false);
+  });
+
+  it('尚未修改時跟隨原地更新的版本，下一次儲存使用新版本', async () => {
+    const column = reactive<UpdateColumnResult['column']>({ ...result.column });
+    const wrapper = mountDialog(column);
+    Object.assign(column, { version: 2, title: '驗收中', colorKey: 'amber' });
+    await nextTick();
+    const input = wrapper.get<HTMLInputElement>('#column-title');
+    expect(input.element.value).toBe('驗收中');
+    expect(wrapper.get<HTMLInputElement>('input[value=amber]').element.checked).toBe(true);
+    expect(wrapper.find('[role=alert]').exists()).toBe(false);
+    expect(wrapper.get<HTMLButtonElement>('button[type=submit]').element.disabled).toBe(true);
+
+    const updated = { column: { ...column, title: '已驗收', version: 3 }, boardRevision: '3' };
+    vi.mocked(updateColumnApi).mockResolvedValueOnce({ ...success, data: updated });
+    await input.setValue('已驗收');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(updateColumnApi).toHaveBeenCalledWith({
+      columnId: column.id,
+      expectedVersion: 2,
+      title: '已驗收',
+      colorKey: 'amber',
+    });
+    expect(wrapper.emitted('updated')).toEqual([[updated]]);
+  });
+
+  it('只改色票也算草稿，多次更新後只能手動載入最新版本', async () => {
+    const wrapper = mountDialog(result.column);
+    await wrapper.get('input[value=violet]').setValue(true);
+    await wrapper.setProps({ column: { ...result.column, title: '第一版修改', version: 2 } });
+    await wrapper.setProps({ column: { ...result.column, title: '第二版修改', version: 3 } });
+    const input = wrapper.get<HTMLInputElement>('#column-title');
+    expect(input.element.value).toBe(result.column.title);
+    expect(wrapper.get<HTMLInputElement>('input[value=violet]').element.checked).toBe(true);
+    await wrapper.get('form').trigger('submit');
+    expect(updateColumnApi).not.toHaveBeenCalled();
+    await wrapper.get('[role=alert] button').trigger('click');
+    expect(input.element.value).toBe('第二版修改');
+    expect(wrapper.get<HTMLInputElement>('input[value=mint]').element.checked).toBe(true);
+    expect(wrapper.emitted('reload')).toBeUndefined();
   });
 
   it('編輯遇到 409 保留草稿，採用最新內容後才以新版本重試', async () => {

@@ -127,7 +127,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { isAxiosError } from 'axios';
 import { Check, X } from 'lucide-vue-next';
 import { toast } from 'vue-sonner';
@@ -201,6 +201,16 @@ const loadLatest = () => {
   colorError.value = undefined;
   serverConflict.value = false;
 };
+
+// 只在表單尚未修改時跟隨新版。若有草稿或正在儲存，保留原版本等使用者決定。
+watch(
+  () => props.column?.version,
+  () => {
+    if (hasLatest.value && !hasChanges.value && !isSaving.value && !serverConflict.value) {
+      loadLatest();
+    }
+  },
+);
 
 let disposed = false;
 let created = false;

@@ -1,6 +1,10 @@
-import type { WebSocketRoute } from '@playwright/test';
+import type { Page, WebSocketRoute } from '@playwright/test';
 import { ApiCode } from '@kanban/contracts/api';
-import type { BoardCardSnapshot, BoardColumnSnapshot } from '@kanban/contracts/board';
+import type {
+  BoardCardSnapshot,
+  BoardColumnSnapshot,
+  UpdateColumnResult,
+} from '@kanban/contracts/board';
 import { columnId, createBoard, expect, project, reply, test, time } from './fixtures';
 
 const card = {
@@ -274,6 +278,7 @@ test('同帳號雙分頁，Socket 先到時同名欄位只新增一次，只有�
   await expect(other.locator('.board__columns')).toHaveJSProperty('scrollLeft', 0);
 
   // 降權時，即使表單已經開啟也不能送出。
+  board.currentUserRole = 'VIEWER';
   await page.getByRole('button', { name: '新增欄位' }).click();
   await expect(dialog).toBeVisible();
   for (const socket of peers) {
@@ -309,4 +314,242 @@ test('手機捲到末端新增時遇到版本跳號，重新載入後仍定位�
   await expect(created).toBeFocused();
   await expect(created).toBeInViewport({ ratio: 0.99 });
   await expect(created.getByText('尚無卡片')).toBeVisible();
+});
+
+const openEditor = async (page: Page) => {
+  const peers = new Set<WebSocketRoute>();
+  await page.routeWebSocket('**/socket.io/**', (socket) => joinBoard(socket, peers));
+  await page.goto(`/projects/${project.id}`);
+  await expect.poll(() => peers.size).toBe(1);
+  await page.getByRole('button', { name: '欄位「準備開始」選單' }).click();
+  await page.getByRole('menuitem', { name: '編輯欄位' }).click();
+  const dialog = page.getByRole('dialog', { name: '編輯欄位' });
+  const title = dialog.getByRole('textbox');
+  await expect(title).toHaveValue('準備開始');
+  const socket = [...peers][0]!;
+  const update = (result: UpdateColumnResult) =>
+    socket.send(
+      '42' + JSON.stringify(['board:columnUpdated', { projectId: project.id, ...result }]),
+    );
+  return {
+    dialog,
+    title,
+    socket,
+    update,
+    save: dialog.getByRole('button', { name: '儲存變更' }),
+    header: page.locator(`[data-board-column-id="${columnId}"] .board__column-title`),
+  };
+};
+
+test('降權立即停止編輯並取得唯讀看板，遲到的儲存回應不再提示成功', async ({ page, api }) => {
+  const board = createBoard('EDITOR', [card]);
+  api.on('GET', `/board/${project.id}`, () => reply(board));
+  const { dialog, title, save, socket } = await openEditor(page);
+  const pending = Promise.withResolvers<void>();
+  await page.route('**/board/updateColumn', async (route) => {
+    await pending.promise;
+    await route.fulfill(
+      reply({
+        column: { id: columnId, title: '送出時的名稱', colorKey: 'coral', version: 2 },
+        boardRevision: '1',
+      }),
+    );
+  });
+  await title.fill('送出時的名稱');
+  await Promise.all([page.waitForRequest('**/board/updateColumn'), save.click()]);
+  const response = page.waitForResponse('**/board/updateColumn');
+  try {
+    board.currentUserRole = 'VIEWER';
+    board.boardRevision = '2';
+    board.columns = [{ ...column, id: columnId, title: '唯讀快照', version: 3, cards: [card] }];
+    socket.send(
+      '42' + JSON.stringify(['project:roleChanged', { projectId: project.id, role: 'VIEWER' }]),
+    );
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('button', { name: /欄位「.+」選單/ })).toHaveCount(0);
+    await expect(page.getByText('唯讀快照')).toBeVisible();
+  } finally {
+    pending.resolve();
+    await response;
+  }
+  await expect(page.getByText('已更新欄位')).toHaveCount(0);
+  await expect(page.getByText('唯讀快照')).toBeVisible();
+});
+
+const editResult = {
+  column: { id: columnId, title: '待審核', colorKey: 'amber', version: 2 },
+  boardRevision: '1',
+} satisfies UpdateColumnResult;
+const newerResult = {
+  column: { id: columnId, title: '已審核', colorKey: 'mint', version: 3 },
+  boardRevision: '2',
+} satisfies UpdateColumnResult;
+
+test('雙分頁 Socket 先到，後到的 HTTP 不回退新版，另一分頁保留草稿', async ({
+  page,
+  context,
+  api,
+}) => {
+  const board = createBoard('EDITOR', [card]);
+  api.on('GET', `/board/${project.id}`, () => reply(board));
+  const writer = await openEditor(page);
+  const other = await context.newPage();
+  const reader = await openEditor(other);
+  await reader.title.fill('尚未送出的名稱');
+  await reader.dialog.getByRole('radio', { name: '紫羅蘭' }).check();
+  const pending = Promise.withResolvers<void>();
+  await page.route('**/board/updateColumn', async (route) => {
+    writer.update(editResult);
+    reader.update(editResult);
+    await pending.promise;
+    await route.fulfill(reply(editResult));
+  });
+  await writer.title.fill('待審核');
+  await writer.dialog.getByRole('radio', { name: '琥珀黃' }).check();
+  await writer.save.click();
+  try {
+    await expect(writer.header).toHaveText('待審核');
+    await expect(reader.header).toHaveText('待審核');
+    await expect(writer.dialog.getByRole('alert')).toHaveCount(0);
+    await expect(writer.save).toBeDisabled();
+    await expect(page.getByText('已更新欄位')).toHaveCount(0);
+    writer.update(newerResult);
+    reader.update(newerResult);
+    await expect(writer.header).toHaveText('已審核');
+  } finally {
+    pending.resolve();
+  }
+  await expect(writer.dialog).toBeHidden();
+  await expect(writer.header).toHaveText('已審核');
+  await expect(page.getByText('已更新欄位')).toHaveCount(1);
+  await expect(other.getByText('已更新欄位')).toHaveCount(0);
+  await expect(reader.header).toHaveText('已審核');
+  await expect(reader.title).toHaveValue('尚未送出的名稱');
+  await expect(reader.dialog.getByRole('radio', { name: '紫羅蘭' })).toBeChecked();
+  await expect(reader.save).toBeDisabled();
+  await reader.dialog.getByRole('button', { name: '載入最新內容' }).click();
+  await expect(reader.title).toHaveValue('已審核');
+  await expect(reader.dialog.getByRole('radio', { name: '薄荷綠' })).toBeChecked();
+});
+
+test('HTTP 先到，忽略遲到的舊事件，拖曳只改順序且草稿沿用最新欄位版本', async ({ page, api }) => {
+  const board = createBoard('EDITOR', [card]);
+  board.columns.push(column);
+  api.on('GET', `/board/${project.id}`, () => reply(board));
+  const editor = await openEditor(page);
+  api.on('PATCH', '/board/updateColumn', () => reply(editResult));
+  await editor.title.fill('待審核');
+  await editor.dialog.getByRole('radio', { name: '琥珀黃' }).check();
+  await editor.save.click();
+  await expect(editor.dialog).toBeHidden();
+  await expect(editor.header).toHaveText('待審核');
+  await expect(page.getByText('已更新欄位')).toHaveCount(1);
+  await page.getByRole('button', { name: '欄位「待審核」選單' }).click();
+  await page.getByRole('menuitem', { name: '編輯欄位' }).click();
+  await expect(editor.title).toHaveValue('待審核');
+  editor.update(newerResult);
+  await expect(editor.title).toHaveValue('已審核');
+  await expect(editor.dialog.getByRole('radio', { name: '薄荷綠' })).toBeChecked();
+  await editor.title.fill('我的草稿');
+  editor.update(editResult);
+  editor.socket.send(
+    '42' +
+      JSON.stringify([
+        'board:columnMoved',
+        {
+          projectId: project.id,
+          boardRevision: '3',
+          columns: [
+            { id: column.id, position: 1024 },
+            { id: columnId, position: 2048 },
+          ],
+        },
+      ]),
+  );
+  await expect(page.locator('.board__column-title')).toHaveText([column.title, '已審核']);
+  await expect(editor.title).toHaveValue('我的草稿');
+  await expect(editor.dialog.getByRole('alert')).toHaveCount(0);
+  api.on('PATCH', '/board/updateColumn', (request) => {
+    expect(request.postDataJSON()).toEqual({
+      columnId,
+      expectedVersion: 3,
+      title: '我的草稿',
+      colorKey: 'mint',
+    });
+    return reply({
+      column: { ...newerResult.column, title: '我的草稿', version: 4 },
+      boardRevision: '4',
+    });
+  });
+  await editor.save.click();
+  await expect(editor.dialog).toBeHidden();
+  await expect(page.locator('.board__column-title')).toHaveText([column.title, '我的草稿']);
+  await expect(page.locator('.board__column').last().getByText(card.title)).toBeVisible();
+});
+
+test('重連後從快照取得漏掉的更新，保留編輯中的草稿', async ({ page, api }) => {
+  const board = createBoard('EDITOR', [card]);
+  api.on('GET', `/board/${project.id}`, () => reply(board));
+  const { title, socket, header, dialog, save } = await openEditor(page);
+  await title.fill('離線草稿');
+  board.boardRevision = '2';
+  board.columns = [{ ...board.columns[0]!, ...newerResult.column }];
+  await socket.close();
+  await expect(header).toHaveText('已審核', { timeout: 10000 });
+  await expect(title).toHaveValue('離線草稿');
+  await expect(save).toBeDisabled();
+  await dialog.getByRole('button', { name: '載入最新內容' }).click();
+  await expect(title).toHaveValue('已審核');
+  await expect(dialog.getByRole('radio', { name: '薄荷綠' })).toBeChecked();
+});
+
+test('看板序號跳號時重載快照，重放載入期間的新事件並保留草稿', async ({ page, api }) => {
+  const board = createBoard('EDITOR', [card]);
+  api.on('GET', `/board/${project.id}`, () => reply(board));
+  const { title, header, update, save, dialog } = await openEditor(page);
+  await title.fill('尚未儲存');
+  const pending = Promise.withResolvers<void>();
+  await page.route(
+    `**/board/${project.id}`,
+    async (route) => {
+      await pending.promise;
+      await route.fulfill(
+        reply({
+          ...board,
+          boardRevision: '2',
+          columns: [{ ...board.columns[0]!, ...newerResult.column }],
+        }),
+      );
+    },
+    { times: 1 },
+  );
+  const reload = page.waitForRequest(`**/board/${project.id}`);
+  update(newerResult);
+  try {
+    await reload;
+    await expect(title).toHaveValue('尚未儲存');
+    update({
+      column: { ...newerResult.column, title: '重新確認', version: 4 },
+      boardRevision: '3',
+    });
+    update(editResult);
+  } finally {
+    pending.resolve();
+  }
+  await expect(header).toHaveText('重新確認');
+  await expect(title).toHaveValue('尚未儲存');
+  await expect(save).toBeDisabled();
+  await dialog.getByRole('button', { name: '載入最新內容' }).click();
+  await expect(title).toHaveValue('重新確認');
+});
+
+test('編輯欄位時被移出專案會關閉表單並回到工作區', async ({ page, api }) => {
+  api.on('GET', `/board/${project.id}`, () => reply(createBoard('EDITOR')));
+  const { title, socket, dialog } = await openEditor(page);
+  await title.fill('未完成的修改');
+  socket.send(
+    '42' + JSON.stringify(['project:memberRemoved', { projectId: project.id, reason: 'removed' }]),
+  );
+  await expect(page).toHaveURL(/\/workspace$/);
+  await expect(dialog).toBeHidden();
 });
