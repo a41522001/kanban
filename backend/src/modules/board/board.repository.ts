@@ -52,17 +52,21 @@ const COLUMN_CONTENT_SELECT = {
   version: true,
 } satisfies Prisma.BoardColumnSelect;
 
-const editableColumnWhere = (
+const manageableColumnWhere = (
   columnId: string,
   userId: string,
 ): Prisma.BoardColumnWhereInput => ({
   id: columnId,
-  archivedAt: null,
   project: {
     archivedAt: null,
     workspace: { archivedAt: null },
     members: { some: { userId, role: { in: ['EDITOR', 'OWNER'] } } },
   },
+});
+
+const editableColumnWhere = (columnId: string, userId: string) => ({
+  ...manageableColumnWhere(columnId, userId),
+  archivedAt: null,
 });
 
 const CATEGORY_SNAPSHOT_SELECT = {
@@ -219,6 +223,48 @@ export class BoardRepository {
       select: COLUMN_CONTENT_SELECT,
     });
     return columns.at(0) ?? null;
+  }
+
+  /** 重複封存需要讀到已封存的欄位，仍須驗證專案、工作區和角色。 */
+  async findColumnForArchive(
+    columnId: string,
+    userId: string,
+    tx?: Prisma.TransactionClient,
+  ) {
+    const db = tx ?? this.prismaService;
+    return db.boardColumn.findFirst({
+      where: manageableColumnWhere(columnId, userId),
+      select: { id: true, projectId: true, version: true, archivedAt: true },
+    });
+  }
+
+  async findActiveCardIds(columnId: string, tx: Prisma.TransactionClient) {
+    const cards = await tx.card.findMany({
+      where: { columnId, archivedAt: null },
+      select: { id: true },
+    });
+    return cards.map(({ id }) => id);
+  }
+
+  async archiveColumn(
+    columnId: string,
+    projectId: string,
+    expectedVersion: number,
+    tx: Prisma.TransactionClient,
+  ) {
+    const result = await tx.boardColumn.updateMany({
+      where: {
+        id: columnId,
+        projectId,
+        archivedAt: null,
+        version: expectedVersion,
+      },
+      data: {
+        archivedAt: DateTime.utc().toJSDate(),
+        version: { increment: 1 },
+      },
+    });
+    return result.count;
   }
 
   /** 找尋可編輯的卡片 */

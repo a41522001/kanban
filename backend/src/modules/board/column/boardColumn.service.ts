@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { BoardRepository } from '../board.repository';
 import { AddBoardColumnDto } from '../dto/addBoardColumn.dto';
+import type { ArchiveBoardColumnDto } from '../dto/archiveBoardColumn.dto';
 import type { UpdateBoardColumnDto } from '../dto/updateBoardColumn.dto';
 import { MoveBoardColumnDto } from '../dto/moveBoardColumn.dto';
 import { ProjectService } from '@/modules/project/project.service';
@@ -10,6 +11,7 @@ import { ApiCode } from '@kanban/contracts/api';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type {
   AddColumnResult,
+  ArchiveColumnResult,
   BoardColumnColorKey,
   MoveColumnResult,
   UpdateColumnResult,
@@ -31,7 +33,7 @@ const columnVersionConflict = () =>
     code: ApiCode.ColumnVersionConflict,
   });
 
-/** 看板欄位：新增、編輯、移動。 */
+/** 看板欄位：新增、編輯、封存、移動。 */
 @Injectable()
 export class BoardColumnService {
   constructor(
@@ -98,6 +100,74 @@ export class BoardColumnService {
     };
     this.socketService.emitToProject('board:columnCreated', payload);
     return result;
+  }
+
+  async archiveBoardColumn(
+    dto: ArchiveBoardColumnDto,
+    userId: string,
+  ): Promise<ArchiveColumnResult> {
+    const target = await this.boardRepository.findColumnForArchive(
+      dto.columnId,
+      userId,
+    );
+    if (!target) throw columnNotFound();
+    const { id: columnId, projectId } = target;
+
+    return this.prismaService.$transaction(async (tx) => {
+      const revision = await this.boardRepository.lockBoardRevision(
+        projectId,
+        tx,
+      );
+      if (revision === null) throw columnNotFound();
+
+      // 取得鎖後先重驗權限與歸屬。另一人已封存時，原確認快照即使過期也能安全重試。
+      const current = await this.boardRepository.findColumnForArchive(
+        columnId,
+        userId,
+        tx,
+      );
+      if (!current || current.projectId !== projectId) throw columnNotFound();
+      if (current.archivedAt !== null) {
+        return { columnId, changed: false, boardRevision: revision.toString() };
+      }
+      if (current.version !== dto.expectedVersion)
+        throw columnVersionConflict();
+
+      const activeIds = await this.boardRepository.findActiveCardIds(
+        columnId,
+        tx,
+      );
+      const expected = new Set(
+        dto.expectedActiveCardIds.map((id) => id.toLowerCase()),
+      );
+      if (
+        activeIds.length !== expected.size ||
+        activeIds.some((id) => !expected.has(id))
+      ) {
+        throw new AppException({
+          status: HttpStatus.CONFLICT,
+          code: ApiCode.ColumnCardsConflict,
+          message: '欄位中的卡片已變更，請重新確認後再封存',
+        });
+      }
+
+      const count = await this.boardRepository.archiveColumn(
+        columnId,
+        projectId,
+        dto.expectedVersion,
+        tx,
+      );
+      if (count !== 1) throw columnVersionConflict();
+      const nextRevision = await this.boardRepository.incrementBoardRevision(
+        projectId,
+        tx,
+      );
+      return {
+        columnId,
+        changed: true,
+        boardRevision: nextRevision.toString(),
+      };
+    });
   }
 
   async updateBoardColumn(

@@ -271,7 +271,7 @@ Project 成員清單補充：`GET /project/:projectId/members` 無 membership �
 
 ## Board 欄位管理與封存還原（規劃）
 
-2026-12-13 定案，F-3 已完成 `PATCH /board/updateColumn` 的權限檢查與交易寫入。F-4 在欄位內容實際變更且交易提交後廣播 `board:columnUpdated`。其餘五條路徑尚未實作。下表列出完成後的契約。詳見 [Board §10](../features/board.md#10-欄位管理與封存還原)。每次查詢與寫入都要驗證 Session、有效的 Project／Workspace 和目前的 OWNER／EDITOR 權限。VIEWER 不可讀取封存清單。兩條固定 GET 路徑要在 `GET /board/:projectId` 之前註冊，避免被當作專案 ID。
+2026-12-13 定案，F-3 已完成 `PATCH /board/updateColumn` 的權限檢查與交易寫入。F-4 在欄位內容實際變更且交易提交後廣播 `board:columnUpdated`。G-1 已完成封存欄位的契約、DTO 與交易。G、H 的 HTTP 路由尚未開放。下表列出完成後的契約。詳見 [Board §10](../features/board.md#10-欄位管理與封存還原)。每次查詢與寫入都要驗證 Session、有效的 Project／Workspace 和目前的 OWNER／EDITOR 權限。VIEWER 不可讀取封存清單。兩條固定 GET 路徑要在 `GET /board/:projectId` 之前註冊，避免被當作專案 ID。
 
 | 階段 | Method / path | Body 或 query | 成功時的資料 |
 | --- | --- | --- | --- |
@@ -286,7 +286,8 @@ Project 成員清單補充：`GET /project/:projectId/members` 無 membership �
 
 - F-1 已讓看板 GET、新增欄位的 201 回應與 `board:columnCreated` 共用含 `version` 的 `BoardColumnSnapshot`。編輯沿用新增的名稱和色票驗證，名稱可重複。還原使用清單項目的版本。
 - 編輯時帶入開啟表單當下的 `expectedVersion`。取得專案鎖後重驗權限和欄位歸屬。無編輯權限、欄位不存在或已封存回 404 / `ResourceNotFound`。版本不符即使內容相同也回 409 / `ColumnVersionConflict` (7005)。版本相符且名稱、色票都沒有變更時回 200，保留目前的 `version` 與 `boardRevision`。
-- 封存欄位時傳入開啟確認框當下的未封存卡片 ID 集合，空欄送 `[]`。交易內按集合比較，忽略順序。假設確認時有 A、B，送出時變成 A、C，仍回 409。前端重載並請使用者再次確認。版本不符同樣回 409，編輯時保留草稿。
+- 封存欄位時傳入開啟確認框當下的未封存卡片 ID 集合，空欄送 `[]`。缺少陣列、ID 非 UUID v4 或忽略大小寫後重複均回 400。無權限或欄位不存在回 404。
+- 封存交易先比對欄位版本，不符回 409 / `ColumnVersionConflict` (7005)。再比對卡片 ID 集合，忽略順序。若確認時有 A、B，送出時變成 A、C，回 409 / `ColumnCardsConflict` (7006)。兩種衝突都要重載並請使用者再次確認。
 - 封存或還原先檢查權限，再判斷是否已達目標狀態，仍需變更時才比對版本與確認集合。重複操作回 HTTP 200，`data` 帶 `changed: false`、目標 `columnId` 或 `cardId` 和目前 `boardRevision`。不寫入、不廣播。前端提示已完成並同步最新資料，不能只把本地 revision 調高。
 - 實際封存或還原回 HTTP 200 與 `changed: true`。既有 `PATCH /board/archiveCard` 同步擴充 `changed`，取代上表「已封存回 404」的行為。卡片還原前必須確認原欄可用，原欄已封存時拒絕操作並提示先還原欄位。
 - 每次實際異動只增加一次 `boardRevision`，以字串回傳。詳見[交易規則](database-schema.md#111-欄位管理與封存還原規劃)與[事件對照](../architecture/socketio-auth.md#41-欄位管理與封存還原規劃)。

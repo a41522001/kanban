@@ -8,9 +8,11 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/infrastructure/prisma/prisma.service';
+import type { Prisma } from '../src/generated/prisma/client';
+import { BoardColumnService } from '../src/modules/board/column/boardColumn.service';
 import { SocketService } from '../src/modules/socket/socket.service';
 
-describe('PATCH /board/updateColumn (e2e)', () => {
+describe('BoardColumn (e2e)', () => {
   jest.setTimeout(30000);
   let app: NestExpressApplication;
   let prisma: PrismaService;
@@ -113,8 +115,25 @@ describe('PATCH /board/updateColumn (e2e)', () => {
   const readColumn = (id: string) =>
     prisma.boardColumn.findUniqueOrThrow({
       where: { id },
-      include: { project: { select: { boardRevision: true } }, cards: true },
+      include: {
+        project: { select: { boardRevision: true } },
+        cards: { orderBy: { id: 'asc' } },
+      },
     });
+
+  const waitForBlockedWriter = async (tx: Prisma.TransactionClient) => {
+    // 確認另一條連線正在等本交易釋放鎖，避免靠固定延遲猜測請求進度。
+    const deadline = Date.now() + 3000;
+    while (true) {
+      const waiting = await tx.$queryRaw<{ pid: number }[]>`
+          SELECT pid FROM pg_locks
+          WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+        `;
+      if (waiting.length) break;
+      if (Date.now() >= deadline) throw new Error('欄位操作沒有等待專案鎖');
+      await delay(20);
+    }
+  };
 
   const draft = { title: '開發中', colorKey: 'mint', expectedVersion: 1 };
 
@@ -342,17 +361,7 @@ describe('PATCH /board/updateColumn (e2e)', () => {
         .send({ columnId, ...draft })
         .then((res) => res);
 
-      // 確認另一條連線正在等本交易釋放鎖，避免靠固定延遲猜測請求進度。
-      const deadline = Date.now() + 3000;
-      while (true) {
-        const waiting = await tx.$queryRaw<{ pid: number }[]>`
-          SELECT pid FROM pg_locks
-          WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
-        `;
-        if (waiting.length) break;
-        if (Date.now() >= deadline) throw new Error('編輯請求沒有等待專案鎖');
-        await delay(20);
-      }
+      await waitForBlockedWriter(tx);
       await tx.projectMember.update({
         where: memberWhere,
         data: { role: 'VIEWER' },
@@ -437,5 +446,225 @@ describe('PATCH /board/updateColumn (e2e)', () => {
     });
     expect(await readColumn(columnId)).toEqual(before);
     expect(emitToProject).not.toHaveBeenCalled();
+  });
+
+  // G-1 直接驗證 Service 與 PostgreSQL，讀取看板仍走實際的 HTTP Session。
+  describe('archiveBoardColumn', () => {
+    const archive = (
+      userId: string,
+      columnId: string,
+      expectedActiveCardIds: string[] = [],
+      expectedVersion = 1,
+    ) =>
+      app
+        .get(BoardColumnService)
+        .archiveBoardColumn(
+          { columnId, expectedVersion, expectedActiveCardIds },
+          userId,
+        );
+
+    it('可封存最後一欄，忽略卡片順序並保留所有卡片與各自的封存狀態', async () => {
+      // Arrange
+      const { owner, editor, columnId, projectId } = await createBoard();
+      const ids = [randomUUID(), randomUUID(), randomUUID()];
+      await prisma.card.createMany({
+        data: ids.map((id, index) => ({
+          id,
+          columnId,
+          createdById: owner.id,
+          title: '卡片' + index,
+          position: (index + 1) * 1024,
+          archivedAt: index === 2 ? new Date() : null,
+        })),
+      });
+      const before = await readColumn(columnId);
+
+      // Act
+      const result = await archive(editor.id, columnId, [
+        ids[1].toUpperCase(),
+        ids[0],
+      ]);
+
+      // Assert
+      expect(result).toEqual({ columnId, changed: true, boardRevision: '1' });
+      const saved = await readColumn(columnId);
+      expect(saved.archivedAt).toBeInstanceOf(Date);
+      expect(saved.version).toBe(2);
+      expect(saved.position).toBe(before.position);
+      expect(saved.cards).toEqual(before.cards);
+      const snapshot = await owner.agent
+        .get(`/v1/api/board/${projectId}`)
+        .expect(200);
+      expect(snapshot.body).toMatchObject({
+        data: { boardRevision: '1', columns: [] },
+      });
+    });
+
+    it('兩人同時封存空欄只變更一次，過期的重試不再比對版本和卡片', async () => {
+      // Arrange
+      const { owner, editor, columnId } = await createBoard();
+
+      // Act
+      const results = await Promise.all([
+        archive(owner.id, columnId),
+        archive(editor.id, columnId),
+      ]);
+
+      // Assert
+      expect(results).toEqual(
+        expect.arrayContaining([
+          { columnId, changed: true, boardRevision: '1' },
+          { columnId, changed: false, boardRevision: '1' },
+        ]),
+      );
+      const saved = await readColumn(columnId);
+      expect(saved.archivedAt).toBeInstanceOf(Date);
+      expect(saved.version).toBe(2);
+      expect(saved.project.boardRevision).toBe(1n);
+      await expect(
+        archive(owner.id, columnId, [randomUUID()]),
+      ).resolves.toEqual({
+        columnId,
+        changed: false,
+        boardRevision: '1',
+      });
+      expect(await readColumn(columnId)).toEqual(saved);
+    });
+
+    it('等待專案鎖時換入另一張卡片，即使總數相同仍拒絕原確認', async () => {
+      // Arrange
+      const { owner, columnId, projectId } = await createBoard();
+      const initial = { columnId, createdById: owner.id, position: 1024 };
+      const card = await prisma.card.create({
+        data: { ...initial, title: '原卡片' },
+      });
+
+      // Act
+      const { pending } = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM projects WHERE id = ${projectId}::uuid FOR UPDATE`;
+        const pending = archive(owner.id, columnId, [card.id]);
+        await waitForBlockedWriter(tx);
+        await tx.card.update({
+          where: { id: card.id },
+          data: { archivedAt: new Date() },
+        });
+        await tx.card.create({ data: { ...initial, title: '新卡片' } });
+        await tx.project.update({
+          where: { id: projectId },
+          data: { boardRevision: { increment: 1 } },
+        });
+        return { pending };
+      });
+
+      // Assert
+      await expect(pending).rejects.toMatchObject({
+        status: 409,
+        code: ApiCode.ColumnCardsConflict,
+      });
+      expect(await readColumn(columnId)).toMatchObject({
+        archivedAt: null,
+        version: 1,
+        project: { boardRevision: 1n },
+      });
+      expect(emitToProject).not.toHaveBeenCalled();
+    });
+
+    it('確認時的最後一張卡片已離開，不能直接封存現在的空欄', async () => {
+      // Arrange
+      const { owner, columnId } = await createBoard();
+      const before = await readColumn(columnId);
+
+      // Act
+      const pending = archive(owner.id, columnId, [randomUUID()]);
+
+      // Assert
+      await expect(pending).rejects.toMatchObject({
+        status: 409,
+        code: ApiCode.ColumnCardsConflict,
+      });
+      expect(await readColumn(columnId)).toEqual(before);
+    });
+
+    it('非專案成員無法封存，也不會得知版本是否相符', async () => {
+      // Arrange
+      const { columnId } = await createBoard();
+      const outsider = await signIn();
+      const before = await readColumn(columnId);
+
+      // Act
+      const pending = archive(outsider.id, columnId, [], 99);
+
+      // Assert
+      await expect(pending).rejects.toMatchObject({
+        status: 404,
+        code: ApiCode.ResourceNotFound,
+      });
+      expect(await readColumn(columnId)).toEqual(before);
+    });
+
+    it('版本不同回 409，不修改欄位或看板序號', async () => {
+      // Arrange
+      const { owner, columnId } = await createBoard();
+      const before = await readColumn(columnId);
+
+      // Act
+      const pending = archive(owner.id, columnId, [], 2);
+
+      // Assert
+      await expect(pending).rejects.toMatchObject({
+        status: 409,
+        code: ApiCode.ColumnVersionConflict,
+      });
+      expect(await readColumn(columnId)).toEqual(before);
+      expect(emitToProject).not.toHaveBeenCalled();
+    });
+
+    it('等鎖期間被降權，取得鎖後即使已封存也不可取得成功回應', async () => {
+      // Arrange
+      const { editor, projectId, columnId, memberWhere } = await createBoard();
+      await prisma.boardColumn.update({
+        where: { id: columnId },
+        data: { archivedAt: new Date() },
+      });
+      const before = await readColumn(columnId);
+
+      // Act
+      const { pending } = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM projects WHERE id = ${projectId}::uuid FOR UPDATE`;
+        const pending = archive(editor.id, columnId);
+        await waitForBlockedWriter(tx);
+        await tx.projectMember.update({
+          where: memberWhere,
+          data: { role: 'VIEWER' },
+        });
+        return { pending };
+      });
+
+      // Assert
+      await expect(pending).rejects.toMatchObject({
+        status: 404,
+        code: ApiCode.ResourceNotFound,
+      });
+      expect(await readColumn(columnId)).toEqual(before);
+      expect(emitToProject).not.toHaveBeenCalled();
+    });
+
+    it('看板序號溢位時回滾欄位封存時間與版本', async () => {
+      // Arrange
+      const { owner, columnId, projectId } = await createBoard();
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { boardRevision: 9223372036854775807n },
+      });
+      const before = await readColumn(columnId);
+
+      // Act
+      const pending = archive(owner.id, columnId);
+
+      // Assert
+      await expect(pending).rejects.toThrow();
+      expect(await readColumn(columnId)).toEqual(before);
+      expect(emitToProject).not.toHaveBeenCalled();
+    });
   });
 });

@@ -57,6 +57,8 @@ export enum ApiCode {
   ColumnMoveConflict = 7004,
   /** 欄位內容已變更，expectedVersion 與目前版本不符 */
   ColumnVersionConflict = 7005,
+  /** 封存確認後欄位內的未封存卡片集合已改變 */
+  ColumnCardsConflict = 7006,
   /** 專案必須至少保留一位 OWNER，無法降級、移除或離開最後一位 OWNER */
   ProjectLastOwnerConflict = 8001,
 }

@@ -8,7 +8,7 @@ export class UpdateBoardColumnDto
   implements UpdateBoardColumnRequest
 {
   @ApiProperty({
-    description: '要編輯的欄位 UUID',
+    description: '欄位 UUID',
     example: '7c9e6679-7425-40de-944b-e07fc1f90ae7',
     format: 'uuid',
   })
@@ -16,7 +16,7 @@ export class UpdateBoardColumnDto
   columnId!: string;
 
   @ApiProperty({
-    description: '開啟編輯表單時的欄位版本',
+    description: '開啟操作視窗時的欄位版本',
     example: 3,
     minimum: 1,
     maximum: 2147483647,

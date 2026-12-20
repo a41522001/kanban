@@ -108,6 +108,21 @@ export interface UpdateColumnResult {
   boardRevision: string;
 }
 
+/** 開啟封存確認框時固定此快照，送出時不可從最新看板重建。 */
+export interface ArchiveBoardColumnRequest {
+  columnId: string;
+  expectedVersion: number;
+  /** 未封存的卡片 ID，忽略順序，空欄傳 []。 */
+  expectedActiveCardIds: string[];
+}
+
+export interface ArchiveColumnResult {
+  columnId: string;
+  /** false 表示欄位先前已封存；此時 boardRevision 不是新事件的序號。 */
+  changed: boolean;
+  boardRevision: string;
+}
+
 /** `GET /board/:projectId` 的回傳。 */
 export interface BoardSnapshot {
   /** Project.boardRevision；BigInt 無法直接 JSON 序列化，以字串傳輸。 */
