@@ -42,6 +42,9 @@ describe('CardService', () => {
   let findEditableColumn: jest.MockedFunction<
     BoardRepository['findEditableColumn']
   >;
+  let lockBoardRevision: jest.MockedFunction<
+    BoardRepository['lockBoardRevision']
+  >;
   let incrementBoardRevision: jest.MockedFunction<
     BoardRepository['incrementBoardRevision']
   >;
@@ -81,6 +84,7 @@ describe('CardService', () => {
     findEditableColumn = jest
       .fn()
       .mockResolvedValue({ id: 'column-1', projectId });
+    lockBoardRevision = jest.fn().mockResolvedValue(12n);
     incrementBoardRevision = jest.fn().mockResolvedValue(13n);
     getCardMaxPosition = jest.fn().mockResolvedValue(2048);
     createCardRecord = jest.fn().mockResolvedValue(createCard());
@@ -112,6 +116,7 @@ describe('CardService', () => {
           provide: BoardRepository,
           useValue: {
             findEditableColumn,
+            lockBoardRevision,
             incrementBoardRevision,
             getCardMaxPosition,
             createCard: createCardRecord,
@@ -174,9 +179,15 @@ describe('CardService', () => {
       });
     });
 
-    it('先遞增 revision（鎖住 Project）再查最大 position，避免同時新增時 position 重複', async () => {
+    it('取得專案鎖並重驗後遞增 revision，再查最大 position，避免同時新增時 position 重複', async () => {
       await service.createCard(dto, userId);
 
+      expect(lockBoardRevision).toHaveBeenCalledWith(projectId, tx);
+      expect(findEditableColumn).toHaveBeenLastCalledWith(
+        dto.columnId,
+        userId,
+        tx,
+      );
       expect(incrementBoardRevision.mock.invocationCallOrder[0]).toBeLessThan(
         getCardMaxPosition.mock.invocationCallOrder[0],
       );
@@ -257,9 +268,11 @@ describe('CardService', () => {
       );
     });
 
-    it('先遞增 revision（鎖住 Project）再更新卡片', async () => {
+    it('取得專案鎖並重驗後遞增 revision，再更新卡片', async () => {
       await service.updateCard(dto, userId);
 
+      expect(lockBoardRevision).toHaveBeenCalledWith(projectId, tx);
+      expect(findEditableCard).toHaveBeenLastCalledWith(dto.cardId, userId, tx);
       expect(incrementBoardRevision.mock.invocationCallOrder[0]).toBeLessThan(
         updateCardContent.mock.invocationCallOrder[0],
       );
@@ -344,9 +357,11 @@ describe('CardService', () => {
       );
     });
 
-    it('先遞增 revision（鎖住 Project）再封存卡片', async () => {
+    it('取得專案鎖並重驗後遞增 revision，再封存卡片', async () => {
       await service.archiveCard(dto, userId);
 
+      expect(lockBoardRevision).toHaveBeenCalledWith(projectId, tx);
+      expect(findEditableCard).toHaveBeenLastCalledWith(dto.cardId, userId, tx);
       expect(incrementBoardRevision.mock.invocationCallOrder[0]).toBeLessThan(
         archiveCardRecord.mock.invocationCallOrder[0],
       );
@@ -548,9 +563,16 @@ describe('CardService', () => {
       expect(transaction).not.toHaveBeenCalled();
     });
 
-    it('先遞增 revision（鎖住 Project），再查 afterCardId 的位置', async () => {
-      await service.moveCard(dto, userId).catch(() => undefined);
+    it('取得專案鎖並重驗後遞增 revision，再查 afterCardId 的位置', async () => {
+      await service.moveCard(dto, userId);
 
+      expect(lockBoardRevision).toHaveBeenCalledWith(projectId, tx);
+      expect(findEditableCard).toHaveBeenLastCalledWith(dto.cardId, userId, tx);
+      expect(findEditableColumn).toHaveBeenLastCalledWith(
+        dto.toColumnId,
+        userId,
+        tx,
+      );
       expect(incrementBoardRevision).toHaveBeenCalledWith(projectId, tx);
       expect(findCardPositionInColumn).toHaveBeenCalledWith(
         'card-2',

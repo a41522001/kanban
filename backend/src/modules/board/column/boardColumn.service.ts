@@ -4,7 +4,6 @@ import { AddBoardColumnDto } from '../dto/addBoardColumn.dto';
 import type { ArchiveBoardColumnDto } from '../dto/archiveBoardColumn.dto';
 import type { UpdateBoardColumnDto } from '../dto/updateBoardColumn.dto';
 import { MoveBoardColumnDto } from '../dto/moveBoardColumn.dto';
-import { ProjectService } from '@/modules/project/project.service';
 import { SocketService } from '@/modules/socket/socket.service';
 import { AppException } from '@/common/exceptions/app.exception';
 import { ApiCode } from '@kanban/contracts/api';
@@ -18,6 +17,13 @@ import type {
 } from '@kanban/contracts/board';
 import type { Prisma } from '@/generated/prisma/client';
 import { positionBetween } from '../boardPosition';
+
+const projectForbidden = () =>
+  new AppException({
+    status: HttpStatus.FORBIDDEN,
+    message: '你沒有管理此專案的權限',
+    code: ApiCode.RequestError,
+  });
 
 const columnNotFound = () =>
   new AppException({
@@ -38,7 +44,6 @@ const columnVersionConflict = () =>
 export class BoardColumnService {
   constructor(
     private readonly boardRepository: BoardRepository,
-    private readonly projectService: ProjectService,
     private readonly prismaService: PrismaService,
     private readonly socketService: SocketService,
   ) {}
@@ -48,30 +53,27 @@ export class BoardColumnService {
     addBoardColumnDto: AddBoardColumnDto,
     userId: string,
   ): Promise<AddColumnResult> {
-    const membership = await this.projectService.findMembership(
+    const { projectId } = addBoardColumnDto;
+    const project = await this.boardRepository.findEditableProject(
+      projectId,
       userId,
-      addBoardColumnDto.projectId,
     );
-    if (
-      !membership ||
-      membership.projectArchivedAt !== null ||
-      membership.role === 'VIEWER' ||
-      membership.workspaceArchivedAt !== null
-    ) {
-      throw new AppException({
-        status: HttpStatus.FORBIDDEN,
-        message: '你沒有管理此專案的權限',
-        code: ApiCode.RequestError,
-      });
-    }
+    if (!project) throw projectForbidden();
 
     const result = await this.prismaService.$transaction(async (tx) => {
+      const revision = await this.boardRepository.lockEditableProject(
+        projectId,
+        userId,
+        tx,
+      );
+      if (revision === null) throw projectForbidden();
+
       const boardRevision = await this.boardRepository.incrementBoardRevision(
-        addBoardColumnDto.projectId,
+        projectId,
         tx,
       );
       const position = await this.boardRepository.getBoardMaxPosition(
-        addBoardColumnDto.projectId,
+        projectId,
         tx,
       );
       const nextPosition = (position ?? 0) + 1024;
@@ -95,7 +97,7 @@ export class BoardColumnService {
     });
 
     const payload = {
-      projectId: addBoardColumnDto.projectId,
+      projectId,
       ...result,
     };
     this.socketService.emitToProject('board:columnCreated', payload);
@@ -261,7 +263,18 @@ export class BoardColumnService {
     const projectId = targetColumn.projectId;
 
     const result = await this.prismaService.$transaction(async (tx) => {
-      // 先鎖住專案：後面讀取的 position 都可能被其他人的移動改變。
+      const locked = await this.boardRepository.lockBoardRevision(
+        projectId,
+        tx,
+      );
+      if (locked === null) throw columnNotFound();
+      const current = await this.boardRepository.findEditableColumn(
+        dto.columnId,
+        userId,
+        tx,
+      );
+      if (current?.projectId !== projectId) throw columnNotFound();
+
       const revision = await this.boardRepository.incrementBoardRevision(
         projectId,
         tx,

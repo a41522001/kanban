@@ -5,7 +5,6 @@ import { AppException } from '@/common/exceptions/app.exception';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import { SocketService } from '@/modules/socket/socket.service';
 import { BoardRepository } from '../board.repository';
-import { ProjectService } from '@/modules/project/project.service';
 import { BoardColumnService } from './boardColumn.service';
 import type { MoveBoardColumnDto } from '../dto/moveBoardColumn.dto';
 import type { UpdateBoardColumnDto } from '../dto/updateBoardColumn.dto';
@@ -45,7 +44,6 @@ describe('BoardColumnService', () => {
   >;
   let transaction: jest.Mock;
   let emitToProject: jest.Mock;
-  let findMembership: jest.Mock;
   let getBoardMaxPosition: jest.Mock;
   let createBoardColumnRecord: jest.Mock;
   // Stand-in for the Prisma transaction client passed to the callback.
@@ -67,11 +65,6 @@ describe('BoardColumnService', () => {
       { id: 'column-2', position: 1024 },
       { id: 'column-1', position: 2048 },
     ]);
-    findMembership = jest.fn().mockResolvedValue({
-      role: 'EDITOR',
-      projectArchivedAt: null,
-      workspaceArchivedAt: null,
-    });
     getBoardMaxPosition = jest.fn().mockResolvedValue(2048);
     createBoardColumnRecord = jest.fn().mockResolvedValue({
       id: 'column-9',
@@ -92,10 +85,11 @@ describe('BoardColumnService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         BoardColumnService,
-        { provide: ProjectService, useValue: { findMembership } },
         {
           provide: BoardRepository,
           useValue: {
+            findEditableProject: jest.fn().mockResolvedValue({ id: projectId }),
+            lockEditableProject: jest.fn().mockResolvedValue(12n),
             findEditableColumn,
             lockBoardRevision,
             findEditableColumnContent,
@@ -315,9 +309,15 @@ describe('BoardColumnService', () => {
       expect(transaction).not.toHaveBeenCalled();
     });
 
-    it('先遞增 revision（鎖住 Project），再查 afterColumnId 的位置', async () => {
+    it('取得專案鎖並重驗後遞增 revision，再查 afterColumnId 的位置', async () => {
       await service.moveBoardColumn(dto, userId);
 
+      expect(lockBoardRevision).toHaveBeenCalledWith(projectId, tx);
+      expect(findEditableColumn).toHaveBeenLastCalledWith(
+        dto.columnId,
+        userId,
+        tx,
+      );
       expect(incrementBoardRevision).toHaveBeenCalledWith(projectId, tx);
       expect(findColumnPositionInProject).toHaveBeenCalledWith(
         'column-2',

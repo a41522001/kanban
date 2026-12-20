@@ -52,16 +52,18 @@ const COLUMN_CONTENT_SELECT = {
   version: true,
 } satisfies Prisma.BoardColumnSelect;
 
+const editableProjectWhere = (userId: string): Prisma.ProjectWhereInput => ({
+  archivedAt: null,
+  workspace: { archivedAt: null },
+  members: { some: { userId, role: { in: ['EDITOR', 'OWNER'] } } },
+});
+
 const manageableColumnWhere = (
   columnId: string,
   userId: string,
 ): Prisma.BoardColumnWhereInput => ({
   id: columnId,
-  project: {
-    archivedAt: null,
-    workspace: { archivedAt: null },
-    members: { some: { userId, role: { in: ['EDITOR', 'OWNER'] } } },
-  },
+  project: editableProjectWhere(userId),
 });
 
 const editableColumnWhere = (columnId: string, userId: string) => ({
@@ -173,8 +175,13 @@ export class BoardRepository {
   }
 
   /** 找尋可編輯的欄位 */
-  async findEditableColumn(columnId: string, userId: string) {
-    return this.prismaService.boardColumn.findFirst({
+  async findEditableColumn(
+    columnId: string,
+    userId: string,
+    tx?: Prisma.TransactionClient,
+  ) {
+    const db = tx ?? this.prismaService;
+    return db.boardColumn.findFirst({
       where: editableColumnWhere(columnId, userId),
       select: { id: true, projectId: true },
     });
@@ -268,27 +275,19 @@ export class BoardRepository {
   }
 
   /** 找尋可編輯的卡片 */
-  async findEditableCard(cardId: string, userId: string) {
-    const result = await this.prismaService.card.findFirst({
+  async findEditableCard(
+    cardId: string,
+    userId: string,
+    tx?: Prisma.TransactionClient,
+  ) {
+    const db = tx ?? this.prismaService;
+    return db.card.findFirst({
       where: {
         id: cardId,
         archivedAt: null,
         column: {
           archivedAt: null,
-          project: {
-            archivedAt: null,
-            workspace: {
-              archivedAt: null,
-            },
-            members: {
-              some: {
-                userId,
-                role: {
-                  in: ['EDITOR', 'OWNER'],
-                },
-              },
-            },
-          },
+          project: editableProjectWhere(userId),
         },
       },
       select: {
@@ -301,8 +300,6 @@ export class BoardRepository {
         },
       },
     });
-
-    return result;
   }
 
   /**
@@ -368,7 +365,7 @@ export class BoardRepository {
     return result._max.position;
   }
 
-  /** 鎖定 Project 並遞增 Board revision */
+  /** 在已鎖定並重驗權限的交易內遞增看板序號 */
   async incrementBoardRevision(
     projectId: string,
     tx: Prisma.TransactionClient,
@@ -443,27 +440,30 @@ export class BoardRepository {
 
   /**
    * 使用者可編輯（OWNER／EDITOR）且專案、工作區都未封存時回傳 { id }，否則 null。
-   * 用於建立類別等專案層級的看板資料；VIEWER、非成員、已封存一律查不到（service 回 404）。
+   * 新增欄位及類別共用。VIEWER、非成員、已封存一律查不到。
    */
-  async findEditableProject(projectId: string, userId: string) {
-    return await this.prismaService.project.findFirst({
-      where: {
-        id: projectId,
-        archivedAt: null,
-        members: {
-          some: {
-            userId,
-            role: {
-              in: ['OWNER', 'EDITOR'],
-            },
-          },
-        },
-        workspace: {
-          archivedAt: null,
-        },
-      },
+  async findEditableProject(
+    projectId: string,
+    userId: string,
+    tx?: Prisma.TransactionClient,
+  ) {
+    const db = tx ?? this.prismaService;
+    return db.project.findFirst({
+      where: { id: projectId, ...editableProjectWhere(userId) },
       select: { id: true },
     });
+  }
+
+  /** 新增欄位與類別共用。等鎖後再查成員與工作區，沿用既有類別時也要驗權。 */
+  async lockEditableProject(
+    projectId: string,
+    userId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const revision = await this.lockBoardRevision(projectId, tx);
+    if (revision === null) return null;
+    const project = await this.findEditableProject(projectId, userId, tx);
+    return project ? revision : null;
   }
 
   /** 專案目前的類別數，用於 50 個上限檢查。 */
@@ -573,16 +573,6 @@ export class BoardRepository {
       ) AS r
       WHERE c.id = r.id;
     `;
-  }
-
-  /** 讀取目前的 boardRevision（不遞增），用於沿用既有類別時回傳。 */
-  async getBoardRevision(projectId: string, tx?: Prisma.TransactionClient) {
-    const db = tx ?? this.prismaService;
-    const project = await db.project.findUniqueOrThrow({
-      where: { id: projectId },
-      select: { boardRevision: true },
-    });
-    return project.boardRevision;
   }
 
   /**

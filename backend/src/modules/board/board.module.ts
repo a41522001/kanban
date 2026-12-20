@@ -5,7 +5,6 @@ import { BoardColumnService } from './column/boardColumn.service';
 import { CardService } from './card/card.service';
 import { CardCategoryService } from './category/cardCategory.service';
 import { PrismaModule } from '@/infrastructure/prisma/prisma.module';
-import { ProjectModule } from '@/modules/project/project.module';
 import { SessionModule } from '@/modules/session/session.module';
 import { BoardRepository } from './board.repository';
 import { SocketModule } from '@/modules/socket/socket.module';
@@ -19,6 +18,6 @@ import { SocketModule } from '@/modules/socket/socket.module';
     CardCategoryService,
     BoardRepository,
   ],
-  imports: [PrismaModule, ProjectModule, SessionModule, SocketModule],
+  imports: [PrismaModule, SessionModule, SocketModule],
 })
 export class BoardModule {}
