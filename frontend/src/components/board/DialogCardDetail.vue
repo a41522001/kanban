@@ -2,7 +2,9 @@
   <Dialog :open="open" @update:open="handleOpenChange">
     <DialogContent class="card-dialog card-dialog--detail" :show-close-button="false">
       <DialogHeader class="card-dialog__header">
-        <p class="card-dialog__eyebrow">卡片 · 位於「{{ columnTitle }}」</p>
+        <p class="card-dialog__eyebrow">
+          {{ card ? '卡片 · 位於「' + columnTitle + '」' : '卡片 · 未儲存的草稿' }}
+        </p>
         <DialogTitle class="card-dialog__title">卡片詳情</DialogTitle>
         <DialogDescription class="sr-only">查看或修改卡片內容。</DialogDescription>
       </DialogHeader>
@@ -11,9 +13,9 @@
         <X :size="18" aria-hidden="true" />
       </DialogClose>
 
-      <template v-if="card">
+      <template v-if="card || canEdit">
         <!-- VIEWER: plain text, no inputs, save or archive. -->
-        <div v-if="!canEdit" class="card-dialog__read-only" data-testid="read-only">
+        <div v-if="!canEdit && card" class="card-dialog__read-only" data-testid="read-only">
           <span class="card-dialog__viewer-badge">
             <Eye :size="16" aria-hidden="true" />
             檢視者 · 只能查看
@@ -42,7 +44,10 @@
         </div>
 
         <form v-else class="card-dialog__form" novalidate @submit.prevent="handleSave">
-          <div v-if="hasConflict" class="card-dialog__conflict" role="alert">
+          <p v-if="!card" class="rounded-control bg-flow-review-soft p-3 text-sm" role="alert">
+            {{ archivedMessage }}無法儲存變更，請先複製需要保留的內容。
+          </p>
+          <div v-else-if="hasConflict" class="card-dialog__conflict" role="alert">
             <CircleAlert :size="20" aria-hidden="true" class="card-dialog__conflict-icon" />
             <div class="card-dialog__conflict-text">
               <p class="card-dialog__conflict-title">這張卡片已被其他成員修改</p>
@@ -61,7 +66,7 @@
           </div>
 
           <!-- Board spec §6.1: dragging must not be the only way to move a card. -->
-          <div class="card-dialog__move-row">
+          <div v-if="card" class="card-dialog__move-row">
             <p class="card-dialog__meta">目前位於「{{ columnTitle }}」</p>
             <DropdownMenu>
               <DropdownMenuTrigger as-child>
@@ -105,6 +110,7 @@
               <Input
                 id="card-detail-title"
                 v-model="title"
+                :readonly="!card"
                 :maxlength="TITLE_MAX_LENGTH"
                 :invalid="invalid"
                 :aria-describedby="describedBy"
@@ -117,10 +123,11 @@
 
           <FormField input-id="card-category" label="類別" hint="選填">
             <CategorySelect
+              :key="card ? 'active' : 'archived'"
               v-model="categoryId"
               :project-id="projectId"
               :categories="categories"
-              :disabled="isBusy"
+              :disabled="isBusy || !card"
               @created="emit('categoryCreated', $event)"
             />
           </FormField>
@@ -129,6 +136,7 @@
             <textarea
               id="card-detail-description"
               v-model="description"
+              :readonly="!card"
               class="card-dialog__textarea card-dialog__textarea--tall"
               :maxlength="DESCRIPTION_MAX_LENGTH"
               placeholder="補充背景、驗收條件或相關連結"
@@ -143,6 +151,7 @@
 
           <DialogFooter class="card-dialog__footer">
             <Button
+              v-if="card"
               type="button"
               variant="ghost"
               class="card-dialog__archive-button"
@@ -160,7 +169,11 @@
             >
               取消
             </Button>
-            <Button type="submit" :loading="isSaving" :disabled="hasConflict || isArchiving">
+            <Button
+              type="submit"
+              :loading="isSaving"
+              :disabled="!card || hasConflict || isArchiving"
+            >
               儲存
             </Button>
           </DialogFooter>
@@ -189,7 +202,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Archive, ArrowRight, CircleAlert, Eye, X } from 'lucide-vue-next';
 import { toast } from 'vue-sonner';
 import { ApiCode } from '@kanban/contracts/api';
@@ -270,6 +283,10 @@ const isSaving = ref(false);
 const isArchiving = ref(false);
 const isArchiveConfirmOpen = ref(false);
 const isBusy = computed(() => isSaving.value || isArchiving.value);
+let disposed = false;
+onBeforeUnmount(() => {
+  disposed = true;
+});
 
 const dateFormatter = new Intl.DateTimeFormat('zh-TW', {
   year: 'numeric',
@@ -326,12 +343,33 @@ watch([open, () => props.canEdit], ([isOpen, editable]) => {
   }
 });
 
-// Opening the dialog or switching to another card always fills the form. Separate sources are
-// compared one by one, so a new card object with the same id (a move or an update) does not refill.
+// 卡片可能先移動再被封存，最後所在欄位與草稿的起始版本分開記錄。
+const lastColumnId = ref(props.card?.columnId);
+watch(
+  () => props.card?.columnId,
+  (id) => {
+    if (id) lastColumnId.value = id;
+  },
+);
+const archivedMessage = computed(() =>
+  props.columns.some((column) => column.id === lastColumnId.value)
+    ? '這張卡片已封存。'
+    : '這張卡片所在的欄位已封存。',
+);
+
+// 送出期間先等 HTTP 結果，避免自己的封存廣播先到時誤報。草稿留在原表單供複製。
+watch([() => props.card, isBusy], ([card, busy]) => {
+  if (!open.value || card || busy) return;
+  isArchiveConfirmOpen.value = false;
+  if (props.canEdit && !formMatches(baseCard)) return;
+  toast.info(archivedMessage.value);
+  open.value = false;
+});
+
 watch(
   [open, () => props.card?.id],
-  ([isOpen]) => {
-    if (isOpen) fillForm();
+  ([isOpen, id], [wasOpen]) => {
+    if (isOpen && id && (!wasOpen || id !== baseCard?.id)) fillForm();
   },
   { immediate: true },
 );
@@ -341,7 +379,7 @@ watch(
 watch(
   () => props.card?.version,
   () => {
-    if (!open.value || !props.card) return;
+    if (!open.value || !props.card || props.card.version === baseCard?.version) return;
     // Unedited form, our own save arriving as an event first, or the user asked for the latest.
     if (isReloadRequested || formMatches(baseCard) || formMatches(props.card)) {
       fillForm();
@@ -395,9 +433,10 @@ const buildChanges = (
 };
 
 const handleStale = () => {
-  toast.error('這張卡片已不存在，或你沒有編輯權限。看板已重新載入。');
   isArchiveConfirmOpen.value = false;
-  open.value = false;
+  if (!props.card) return;
+  toast.error('無法操作卡片，正在重新確認卡片與專案權限。');
+  if (formMatches(baseCard)) open.value = false;
   emit('stale');
 };
 
@@ -405,7 +444,7 @@ const handleSave = async () => {
   const card = props.card;
   hasTriedSubmit.value = true;
   serverTitleError.value = undefined;
-  if (!card || hasConflict.value || titleError.value) return;
+  if (!props.canEdit || !card || isBusy.value || hasConflict.value || titleError.value) return;
 
   const changes = buildChanges(card);
   if (Object.keys(changes).length === 0) {
@@ -420,10 +459,12 @@ const handleSave = async () => {
       expectedVersion: card.version,
       ...changes,
     });
-    if (response.data) emit('updated', response.data);
+    if (disposed || !response.data) return;
+    emit('updated', response.data);
     isSaving.value = false;
     handleOpenChange(false);
   } catch (error) {
+    if (disposed || !props.card) return;
     const apiError = getApiErrorResponse(error);
     if (apiError?.code === ApiCode.CardVersionConflict) {
       hasConflict.value = true;
@@ -442,16 +483,18 @@ const handleSave = async () => {
 
 const handleArchive = async () => {
   const card = props.card;
-  if (!card) return;
+  if (!props.canEdit || !card || isBusy.value) return;
 
   isArchiving.value = true;
   try {
     const response = await archiveCardApi({ cardId: card.id, expectedVersion: card.version });
+    if (disposed || !response.data) return;
     isArchiving.value = false;
     isArchiveConfirmOpen.value = false;
     open.value = false;
-    if (response.data) emit('archived', response.data);
+    emit('archived', response.data);
   } catch (error) {
+    if (disposed || !props.card) return;
     const apiError = getApiErrorResponse(error);
     isArchiving.value = false;
     if (apiError?.code === ApiCode.CardVersionConflict) {

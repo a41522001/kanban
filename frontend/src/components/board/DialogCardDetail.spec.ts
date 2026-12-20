@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { AxiosError, AxiosHeaders } from 'axios';
+import { toast } from 'vue-sonner';
 import type { ApiResponse } from '@kanban/contracts/api';
 import { ApiCode } from '@kanban/contracts/api';
 import type {
@@ -19,7 +20,10 @@ vi.mock('@/services/board', () => ({
   archiveCardApi: vi.fn<(data: ArchiveCardRequest) => Promise<ApiResponse<ArchiveCardResult>>>(),
 }));
 vi.mock('vue-sonner', () => ({
-  toast: { success: vi.fn<(message: string) => void>(), error: vi.fn<(message: string) => void>() },
+  toast: {
+    info: vi.fn<(message: string) => void>(),
+    error: vi.fn<(message: string) => void>(),
+  },
 }));
 
 const card: BoardCardSnapshot = {
@@ -34,7 +38,7 @@ const card: BoardCardSnapshot = {
   updatedAt: '2026-11-03T03:05:00.000Z',
 };
 
-const success = <T,>(data: T): ApiResponse<T> => ({
+const success = <T>(data: T): ApiResponse<T> => ({
   code: ApiCode.Success,
   data,
   message: 'ok',
@@ -100,7 +104,8 @@ const mountDialog = (
         DialogClose: passthroughStub,
         AlertDialog: {
           props: ['open'],
-          template: '<div data-testid="archive-confirm" :data-open="String(Boolean(open))"><slot /></div>',
+          template:
+            '<div data-testid="archive-confirm" :data-open="String(Boolean(open))"><slot /></div>',
         },
         AlertDialogContent: passthroughStub,
         AlertDialogHeader: passthroughStub,
@@ -123,6 +128,7 @@ const titleValue = (wrapper: ReturnType<typeof mountDialog>) =>
 
 describe('DialogCardDetail', () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     vi.mocked(updateCardApi).mockReset();
     vi.mocked(archiveCardApi).mockReset();
     vi.mocked(updateCardApi).mockResolvedValue(
@@ -304,6 +310,68 @@ describe('DialogCardDetail', () => {
     });
   });
 
+  it.each([true, false])('未修改的卡片被封存時提示並關閉，編輯權限 %s', async (canEdit) => {
+    const wrapper = mountDialog(canEdit);
+    await wrapper.setProps({ card: null });
+    expect(wrapper.emitted('update:open')).toEqual([[false]]);
+    expect(toast.info).toHaveBeenCalledWith('這張卡片已封存。');
+  });
+
+  it('移動後所在欄位被封存，關閉二次確認，保留文字且不能再寫入', async () => {
+    const wrapper = mountDialog();
+    await wrapper.get('#card-detail-title').setValue('草稿');
+    await wrapper.get('#card-detail-description').setValue('備註');
+    await wrapper.setProps({ card: { ...card, columnId: 'column-2' } });
+    await findButton(wrapper, '封存卡片').trigger('click');
+    expect(wrapper.get('[data-testid=archive-confirm]').attributes('data-open')).toBe('true');
+    await wrapper.setProps({ card: null, columns: columns.slice(0, 1) });
+    expect(wrapper.get('[data-testid=archive-confirm]').attributes('data-open')).toBe('false');
+    expect(wrapper.get('[role=alert]').text()).toContain('所在的欄位已封存');
+    expect(titleValue(wrapper)).toBe('草稿');
+    expect(wrapper.get<HTMLInputElement>('#card-detail-title').element.readOnly).toBe(true);
+    expect(wrapper.get<HTMLTextAreaElement>('#card-detail-description').element.value).toBe('備註');
+    expect(wrapper.find('[data-testid=move-target]').exists()).toBe(false);
+    expect(findButton(wrapper, '儲存').attributes('disabled')).toBeDefined();
+    await wrapper.get('form').trigger('submit');
+    expect(updateCardApi).not.toHaveBeenCalled();
+    expect(wrapper.emitted('update:open')).toBeUndefined();
+  });
+
+  it('只改類別也保留草稿，儲存先回 404 後重載發現卡片已封存', async () => {
+    const wrapper = mountDialog();
+    await wrapper.get('#card-category').trigger('click');
+    await wrapper
+      .findAll('[role="option"]')
+      .find((option) => option.text() === '前端')!
+      .trigger('click');
+    vi.mocked(updateCardApi).mockRejectedValueOnce(apiError(404, ApiCode.ResourceNotFound, 'gone'));
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(wrapper.emitted('stale')).toHaveLength(1);
+    await wrapper.setProps({ card: null });
+    expect(wrapper.get('[role=alert]').text()).toContain('這張卡片已封存');
+    expect(wrapper.get('#card-category').text()).toContain('前端');
+    expect(wrapper.get('#card-category').attributes('disabled')).toBeDefined();
+    expect(wrapper.emitted('update:open')).toBeUndefined();
+  });
+
+  it('自己的卡片封存事件先到時等待 HTTP，不重複關閉或提示', async () => {
+    const wrapper = mountDialog();
+    let finish!: (result: ApiResponse<ArchiveCardResult>) => void;
+    vi.mocked(archiveCardApi).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await findButton(wrapper, '封存').trigger('click');
+    await wrapper.setProps({ card: null });
+    expect(wrapper.emitted('update:open')).toBeUndefined();
+    finish(success({ cardId: card.id, columnId: card.columnId, boardRevision: '9' }));
+    await flushPromises();
+    expect(wrapper.emitted('update:open')).toEqual([[false]]);
+    expect(toast.info).not.toHaveBeenCalled();
+  });
+
   it('確認封存後以 expectedVersion 封存並 emit archived', async () => {
     const wrapper = mountDialog();
 
@@ -355,7 +423,10 @@ describe('DialogCardDetail', () => {
     const wrapper = mountDialog();
 
     await wrapper.get('#card-category').trigger('click');
-    await wrapper.findAll('[role="option"]').find((option) => option.text() === '前端')!.trigger('click');
+    await wrapper
+      .findAll('[role="option"]')
+      .find((option) => option.text() === '前端')!
+      .trigger('click');
     await wrapper.get('form').trigger('submit');
     await flushPromises();
 

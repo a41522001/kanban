@@ -321,6 +321,29 @@ describe('createBoardSync', () => {
     result: { cardId: 'x', columnId: 'todo', boardRevision: revision },
   });
 
+  it('拖曳中收到整欄封存，等移動結果與快照載入完畢才按版本套用一次', () => {
+    const { sync, apply, state, reload } = setup();
+    const board = createState();
+    apply.mockImplementation((change) => applyBoardChange(board, change));
+    const archive: BoardChange = {
+      kind: 'columnArchived',
+      result: { columnId: 'todo', changed: true, boardRevision: '12' },
+    };
+    sync.pause('dragging');
+    sync.receive('p1', archive);
+    sync.pause('loading');
+    sync.receive('p1', moved(card('a', 'done', 2048), '11'));
+    sync.resume('dragging');
+    expect(apply).not.toHaveBeenCalled();
+    sync.resume('loading');
+    sync.receive('p1', archive);
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(state.revision).toBe('12');
+    expect(board.columns.map((item) => item.id)).toEqual(['done']);
+    expect(cardIds(board, 'done')).toEqual(['c', 'a']);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
   it('next：套用並更新 revision', () => {
     const { sync, state, apply } = setup();
 

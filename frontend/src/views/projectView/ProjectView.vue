@@ -201,13 +201,14 @@
     <DialogArchiveColumn
       v-if="canEdit && columnDialog?.mode === 'archive'"
       :column="columnDialog.column"
+      :archived="!dialogColumn"
       @close="columnDialog = null"
       @archived="handleColumnArchived"
       @stale="closeColumnDialogAndReload"
     />
     <DialogColumnForm
       v-else-if="columnDialog && canEdit"
-      :column="editingColumn"
+      :column="dialogColumn"
       :project-id="projectId"
       @close="columnDialog = null"
       @created="handleColumnCreated"
@@ -216,15 +217,18 @@
       @stale="closeColumnDialogAndReload"
     />
     <DialogAddCard
+      v-if="isAddCardOpen && canEdit"
       v-model:open="isAddCardOpen"
-      :column="addCardColumn"
+      :initial-column-id="addCardColumnId"
+      :columns="boardColumns"
       :project-id="projectId"
       :categories="categories"
       @category-created="handleCategoryCreated"
       @created="handleCardCreated"
-      @stale="reloadBoard"
+      @stale="loadBoard({ silent: true })"
     />
     <DialogCardDetail
+      v-if="isCardOpen"
       v-model:open="isCardOpen"
       :card="selectedCard?.card ?? null"
       :column-title="selectedCard?.column.title ?? ''"
@@ -236,8 +240,8 @@
       @move="handleMoveFromDialog"
       @updated="handleCardUpdated"
       @archived="handleCardArchived"
-      @reload="reloadBoard"
-      @stale="reloadBoard"
+      @reload="loadBoard({ silent: true })"
+      @stale="loadBoard({ silent: true })"
     />
   </main>
 </template>
@@ -319,8 +323,6 @@ import {
   type BoardEventHandlers,
   type CardDragEventHandlers,
 } from '@/services/socket';
-const isAddCardOpen = ref<boolean>(false);
-const addCardColumn = ref<BoardColumnSnapshot | null>(null);
 const { t } = useI18n();
 const userStore = useUserStore();
 const projectStore = useProjectStore();
@@ -457,10 +459,11 @@ const boardEventHandlers: BoardEventHandlers = {
 type ColumnDialog =
   { mode: 'add' } | { mode: 'edit'; id: string } | { mode: 'archive'; column: BoardColumnSnapshot };
 const columnDialog = ref<ColumnDialog | null>(null);
-const editingColumn = computed(() => {
+const dialogColumn = computed(() => {
   const dialog = columnDialog.value;
-  if (dialog?.mode !== 'edit') return undefined;
-  return boardColumns.value.find((column) => column.id === dialog.id);
+  if (!dialog || dialog.mode === 'add') return undefined;
+  const id = dialog.mode === 'edit' ? dialog.id : dialog.column.id;
+  return boardColumns.value.find((column) => column.id === id);
 });
 const pendingColumnId = ref<string | null>(null);
 const columnElements = useTemplateRef<HTMLElement[]>('columnElements');
@@ -527,21 +530,33 @@ const handleColumnArchived = (result: ArchiveColumnResult) => {
   toast.success('已封存欄位');
 };
 
-watch([projectId, canEdit], () => {
+const isAddCardOpen = ref(false);
+const addCardColumnId = ref('');
+const isCardOpen = ref(false);
+const selectedCardId = ref<string | null>(null);
+
+// 封存由各表單依草稿狀態處理。切換專案或失去寫入權限時，則結束原本的編輯。
+watch([projectId, canEdit], ([id, editable], [previousId]) => {
   columnDialog.value = null;
   pendingColumnId.value = null;
+  if (id !== previousId || !editable) {
+    isAddCardOpen.value = false;
+    isCardOpen.value = false;
+    selectedCardId.value = null;
+  }
 });
 
 // 版本衝突後若快照暫時無法載入，保留編輯草稿，讓使用者可重試。
 watch(loadError, (failed) => {
   if (!failed) return;
-  if (editingColumn.value) toast.error('無法取得最新欄位，請稍後再試。');
-  else columnDialog.value = null;
+  if (columnDialog.value?.mode === 'edit' || isAddCardOpen.value || isCardOpen.value) {
+    toast.error('無法取得最新看板，請稍後再試。');
+  } else columnDialog.value = null;
   pendingColumnId.value = null;
 });
 
 const openAddCard = (column: BoardColumnSnapshot) => {
-  addCardColumn.value = column;
+  addCardColumnId.value = column.id;
   isAddCardOpen.value = true;
 };
 
@@ -550,8 +565,6 @@ const handleCardCreated = (result: CardMutationResult) => {
   receiveChange({ kind: 'cardCreated', result });
 };
 
-const isCardOpen = ref<boolean>(false);
-const selectedCardId = ref<string | null>(null);
 // Derived from boardColumns, so a reload automatically hands the dialog the latest card.
 const selectedCard = computed(() => {
   for (const column of boardColumns.value) {
@@ -741,14 +754,6 @@ const handleMoveFromDialog = (toColumnId: string) => {
   void saveCardMove(cardId);
 };
 
-// After a reload the opened card may have been archived by someone else.
-watch(selectedCard, (value) => {
-  if (isCardOpen.value && !value && !isLoading.value) {
-    isCardOpen.value = false;
-    toast.info('這張卡片已被封存，或已不在看板上。');
-  }
-});
-
 let hasExitedCurrentProject = false;
 
 const handleProjectAccessLost = (reason: ProjectMemberRemovedPayload['reason']) => {
@@ -793,7 +798,6 @@ const handleProjectRoleChanged = ({
   projectStore.updateProjectCurrentUserRole(eventProjectId, role);
 
   if (role === 'VIEWER') {
-    isAddCardOpen.value = false;
     dragLock = null;
     toast.info(t('workspace.projectMembers.roleChangedToViewerNotice'));
     // 先停止編輯，再用最新快照取代降權前可能仍在傳輸中的看板。

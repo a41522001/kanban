@@ -8,7 +8,9 @@ import { archiveColumnApi } from '@/services/board';
 import DialogArchiveColumn from './DialogArchiveColumn.vue';
 
 vi.mock('@/services/board', () => ({ archiveColumnApi: vi.fn<typeof archiveColumnApi>() }));
-vi.mock('vue-sonner', () => ({ toast: { error: vi.fn<(message: string) => void>() } }));
+vi.mock('vue-sonner', () => ({
+  toast: { error: vi.fn<(message: string) => void>(), info: vi.fn<(message: string) => void>() },
+}));
 
 enableAutoUnmount(afterEach);
 
@@ -52,6 +54,14 @@ describe('DialogArchiveColumn', () => {
     vi.mocked(archiveColumnApi).mockResolvedValue(success);
   });
 
+  it('確認前欄位已被其他人封存，提示並關閉，不再送出', async () => {
+    const { wrapper } = await mountDialog();
+    await wrapper.setProps({ archived: true });
+    expect(toast.info).toHaveBeenCalledTimes(1);
+    expect(wrapper.emitted('close')).toHaveLength(1);
+    expect(archiveColumnApi).not.toHaveBeenCalled();
+  });
+
   it('確認空欄時可取消，不送出請求', async () => {
     const { dialog, wrapper } = await mountDialog();
     expect(dialog.text()).toContain('0 張卡片');
@@ -89,6 +99,9 @@ describe('DialogArchiveColumn', () => {
     const { dialog, submit, wrapper } = await mountDialog();
     await submit.trigger('click');
     await submit.trigger('click');
+    await wrapper.setProps({ archived: true });
+    expect(wrapper.emitted('close')).toBeUndefined();
+    expect(toast.info).not.toHaveBeenCalled();
     expect(dialog.findAll('button:disabled')).toHaveLength(3);
     expect(archiveColumnApi).toHaveBeenCalledTimes(1);
     expect(archiveColumnApi).toHaveBeenCalledWith({

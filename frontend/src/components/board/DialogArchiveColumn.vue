@@ -65,7 +65,7 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue';
+import { onBeforeUnmount, ref, watch } from 'vue';
 import { isAxiosError } from 'axios';
 import { Archive, Captions, X } from 'lucide-vue-next';
 import { toast } from 'vue-sonner';
@@ -81,7 +81,7 @@ import { boardColumnColorMap } from '@/constants/boardColumnColors';
 import { archiveColumnApi } from '@/services/board';
 import { getApiErrorResponse } from '@/services/http';
 
-const props = defineProps<{ column: BoardColumnSnapshot }>();
+const props = defineProps<{ column: BoardColumnSnapshot; archived?: boolean }>();
 const emit = defineEmits<{
   close: [];
   archived: [result: ArchiveColumnResult];
@@ -96,6 +96,18 @@ const request: ArchiveBoardColumnRequest = {
   expectedActiveCardIds: cards.map((card) => card.id),
 };
 const isSaving = ref(false);
+// 自己的 Socket 也可能先抵達。已送出時由 HTTP 回應判斷是否首次封存。
+const closeArchived = () => {
+  toast.info('這個欄位已封存。');
+  emit('close');
+};
+watch(
+  () => props.archived,
+  (archived) => {
+    if (archived && !isSaving.value) closeArchived();
+  },
+);
+
 let disposed = false;
 onBeforeUnmount(() => {
   disposed = true;
@@ -106,7 +118,7 @@ const handleOpenChange = (open: boolean) => {
 };
 
 const handleArchive = async () => {
-  if (isSaving.value) return;
+  if (isSaving.value || props.archived) return;
   isSaving.value = true;
   const failureMessage = '封存欄位失敗，請稍後再試。';
   try {
@@ -116,6 +128,7 @@ const handleArchive = async () => {
     else toast.error(failureMessage);
   } catch (error) {
     if (disposed) return;
+    if (props.archived) return closeArchived();
     const apiError = getApiErrorResponse(error);
     if (apiError?.code === ApiCode.ColumnVersionConflict) {
       toast.error('欄位名稱或顏色已變更，請重新確認後再封存。');
