@@ -6,6 +6,7 @@ import {
   addCategoryApi,
   addColumnApi,
   archiveCardApi,
+  archiveColumnApi,
   getBoardSnapshotApi,
   moveCardApi,
   moveColumnApi,
@@ -57,6 +58,16 @@ describe('board service', () => {
     } as const;
     await updateColumnApi(data);
     expect(mockedApi).toHaveBeenCalledWith({ url: '/board/updateColumn', method: 'patch', data });
+  });
+
+  it('封存欄位送出確認時的版本和未封存卡片 ID', async () => {
+    const data = {
+      columnId: 'column-1',
+      expectedVersion: 3,
+      expectedActiveCardIds: ['card-1', 'card-2'],
+    };
+    await archiveColumnApi(data);
+    expect(mockedApi).toHaveBeenCalledWith({ url: '/board/archiveColumn', method: 'patch', data });
   });
 
   it('新增卡片', async () => {

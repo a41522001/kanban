@@ -5,8 +5,10 @@ import type {
   AddColumnResult,
   AddCategoryRequest,
   AddCategoryResult,
+  ArchiveBoardColumnRequest,
   ArchiveCardRequest,
   ArchiveCardResult,
+  ArchiveColumnResult,
   BoardSnapshot,
   CardMutationResult,
   MoveBoardColumnRequest,
@@ -47,6 +49,18 @@ export const updateColumnApi = async (
 ): Promise<ApiResponse<UpdateColumnResult>> => {
   const response = await api<ApiResponse<UpdateColumnResult>, UpdateBoardColumnRequest>({
     url: '/board/updateColumn',
+    method: 'patch',
+    data: payload,
+  });
+
+  return response.data;
+};
+
+export const archiveColumnApi = async (
+  payload: ArchiveBoardColumnRequest,
+): Promise<ApiResponse<ArchiveColumnResult>> => {
+  const response = await api<ApiResponse<ArchiveColumnResult>, ArchiveBoardColumnRequest>({
+    url: '/board/archiveColumn',
     method: 'patch',
     data: payload,
   });

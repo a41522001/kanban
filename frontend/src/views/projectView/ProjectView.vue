@@ -31,9 +31,9 @@
       <Button variant="outline" @click="reloadBoard">重新載入</Button>
     </div>
 
-    <div v-else-if="boardColumns.length === 0" class="board__state" role="status">
+    <div v-else-if="boardColumns.length === 0" ref="emptyBoard" class="board__state" role="status">
       <p>目前沒有可顯示的欄位。</p>
-      <Button v-if="canEdit" @click="columnDialog = 'add'">
+      <Button v-if="canEdit" @click="columnDialog = { mode: 'add' }">
         <Plus aria-hidden="true" />
         新增欄位
       </Button>
@@ -98,10 +98,17 @@
               >
                 <DropdownMenuItem
                   class="min-h-11 cursor-pointer"
-                  @select="columnDialog = { editId: column.id }"
+                  @select="columnDialog = { mode: 'edit', id: column.id }"
                 >
                   <Pencil aria-hidden="true" />
                   編輯欄位
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  class="min-h-11 cursor-pointer text-feedback-danger"
+                  @select="columnDialog = { mode: 'archive', column }"
+                >
+                  <Archive class="text-feedback-danger" aria-hidden="true" />
+                  封存欄位
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -183,7 +190,7 @@
           v-if="canEdit"
           variant="outline"
           class="h-12 w-48 self-start border-dashed border-border-strong bg-auth-page text-content-secondary hover:border-action-primary hover:text-action-primary-hover"
-          @click="columnDialog = 'add'"
+          @click="columnDialog = { mode: 'add' }"
         >
           <Plus aria-hidden="true" />
           新增欄位
@@ -191,15 +198,22 @@
       </VueDraggable>
     </template>
 
+    <DialogArchiveColumn
+      v-if="canEdit && columnDialog?.mode === 'archive'"
+      :column="columnDialog.column"
+      @close="columnDialog = null"
+      @archived="handleColumnArchived"
+      @stale="closeColumnDialogAndReload"
+    />
     <DialogColumnForm
-      v-if="columnDialog && canEdit"
+      v-else-if="columnDialog && canEdit"
       :column="editingColumn"
       :project-id="projectId"
       @close="columnDialog = null"
       @created="handleColumnCreated"
       @updated="handleColumnUpdated"
       @reload="loadBoard({ silent: true })"
-      @stale="handleColumnAccessError"
+      @stale="closeColumnDialogAndReload"
     />
     <DialogAddCard
       v-model:open="isAddCardOpen"
@@ -231,6 +245,7 @@
 <script setup lang="ts">
 import Logo from '@/components/shared/Logo/Logo.vue';
 import BoardCard from '@/components/board/BoardCard.vue';
+import DialogArchiveColumn from '@/components/board/DialogArchiveColumn.vue';
 import DialogColumnForm from '@/components/board/DialogColumnForm.vue';
 import DialogAddCard from '@/components/board/DialogAddCard.vue';
 import DialogCardDetail from '@/components/board/DialogCardDetail.vue';
@@ -249,6 +264,7 @@ import type {
   AddCategoryResult,
   AddColumnResult,
   ArchiveCardResult,
+  ArchiveColumnResult,
   BoardCardSnapshot,
   BoardColumnSnapshot,
   CardCategorySnapshot,
@@ -263,7 +279,16 @@ import { ApiCode } from '@kanban/contracts/api';
 import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch, watchPostEffect } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { toast } from 'vue-sonner';
-import { ArrowLeft, Ellipsis, GripVertical, Move, Pencil, Plus, WifiOff } from 'lucide-vue-next';
+import {
+  Archive,
+  ArrowLeft,
+  Ellipsis,
+  GripVertical,
+  Move,
+  Pencil,
+  Plus,
+  WifiOff,
+} from 'lucide-vue-next';
 import { VueDraggable, type MoveEvent, type SortableEvent } from 'vue-draggable-plus';
 import { findCardLocation, getAfterCardId, moveCardToColumnEnd } from './cardMove';
 import { getAfterColumnId } from './columnMove';
@@ -429,24 +454,30 @@ const boardEventHandlers: BoardEventHandlers = {
     sync.receive(eventProjectId, { kind: 'columnMoved', result }),
 };
 
-const columnDialog = ref<'add' | { editId: string } | null>(null);
+type ColumnDialog =
+  { mode: 'add' } | { mode: 'edit'; id: string } | { mode: 'archive'; column: BoardColumnSnapshot };
+const columnDialog = ref<ColumnDialog | null>(null);
 const editingColumn = computed(() => {
   const dialog = columnDialog.value;
-  if (!dialog || dialog === 'add') return;
-  return boardColumns.value.find((column) => column.id === dialog.editId);
+  if (dialog?.mode !== 'edit') return undefined;
+  return boardColumns.value.find((column) => column.id === dialog.id);
 });
 const pendingColumnId = ref<string | null>(null);
 const columnElements = useTemplateRef<HTMLElement[]>('columnElements');
+const emptyBoard = useTemplateRef<HTMLElement>('emptyBoard');
 
-// 選單項目已隨選單卸載，編輯結束時將鍵盤焦點還給原欄位的按鈕。
+// 原欄已封存時將焦點交給其他欄位，空看板則聚焦「新增欄位」。
 watch(
   columnDialog,
   (current, previous) => {
-    if (current || !previous || previous === 'add') return;
-    const target = columnElements.value?.find(
-      (element) => element.dataset.boardColumnId === previous.editId,
-    );
-    target?.querySelector<HTMLButtonElement>('.board__column-menu')?.focus({ preventScroll: true });
+    if (current || !previous || previous.mode === 'add') return;
+    const id = previous.mode === 'edit' ? previous.id : previous.column.id;
+    const target = columnElements.value?.find((element) => element.dataset.boardColumnId === id);
+    const button =
+      (target ?? columnElements.value?.[0])?.querySelector<HTMLButtonElement>(
+        '.board__column-menu',
+      ) ?? emptyBoard.value?.querySelector('button');
+    button?.focus({ preventScroll: true });
   },
   { flush: 'post' },
 );
@@ -479,9 +510,21 @@ watchPostEffect(() => {
   });
 });
 
-const handleColumnAccessError = () => {
+const closeColumnDialogAndReload = () => {
   columnDialog.value = null;
   void loadBoard({ silent: true });
+};
+
+const handleColumnArchived = (result: ArchiveColumnResult) => {
+  if (!result.changed) {
+    // 已封存的回應沒有新事件，不能用它的 revision 跳過其他異動。
+    toast.info('這個欄位已封存。');
+    closeColumnDialogAndReload();
+    return;
+  }
+  columnDialog.value = null;
+  receiveChange({ kind: 'columnArchived', result: { ...result, changed: true } });
+  toast.success('已封存欄位');
 };
 
 watch([projectId, canEdit], () => {
