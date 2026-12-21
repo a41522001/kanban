@@ -1,5 +1,13 @@
 import type { PublicNotification } from './notification.js';
-import type { AddCategoryResult, AddColumnResult, ArchiveCardResult, CardMutationResult, MoveColumnResult } from './board.js';
+import type {
+  AddCategoryResult,
+  AddColumnResult,
+  ArchiveCardResult,
+  ArchiveColumnResult,
+  CardMutationResult,
+  MoveColumnResult,
+  UpdateColumnResult,
+} from './board.js';
 import type { ProjectRole } from './project.js';
 
 /** WebSocket echo 事件的資料。 */
@@ -67,6 +75,8 @@ export type BoardEvent<T> = T & { projectId: string };
 /** 每個 Board 事件的 payload；新增事件時先加在這裡 */
 export interface BoardEventPayloads {
   'board:columnCreated': BoardEvent<AddColumnResult>;
+  'board:columnUpdated': BoardEvent<UpdateColumnResult>;
+  'board:columnArchived': BoardEvent<ArchiveColumnResult & { changed: true }>;
   'board:cardCreated': BoardEvent<CardMutationResult>;
   'board:cardUpdated': BoardEvent<CardMutationResult>;
   'board:cardMoved': BoardEvent<CardMutationResult>;
@@ -84,6 +94,8 @@ export interface ServerToClientEvents {
   'project:roleChanged': (payload: ProjectRoleChangedPayload) => void;
   'project:memberChanged': (payload: ProjectMemberChangedPayload) => void;
   'board:columnCreated': (payload: BoardEventPayloads['board:columnCreated']) => void;
+  'board:columnUpdated': (payload: BoardEventPayloads['board:columnUpdated']) => void;
+  'board:columnArchived': (payload: BoardEventPayloads['board:columnArchived']) => void;
   'board:cardCreated': (payload: BoardEventPayloads['board:cardCreated']) => void;
   'board:cardUpdated': (payload: BoardEventPayloads['board:cardUpdated']) => void;
   'board:cardMoved': (payload: BoardEventPayloads['board:cardMoved']) => void;

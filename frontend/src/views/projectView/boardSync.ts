@@ -2,11 +2,13 @@ import type {
   AddCategoryResult,
   AddColumnResult,
   ArchiveCardResult,
+  ArchiveColumnResult,
   BoardCardSnapshot,
   BoardColumnSnapshot,
   CardCategorySnapshot,
   CardMutationResult,
   MoveColumnResult,
+  UpdateColumnResult,
 } from '@kanban/contracts/board';
 
 /**
@@ -15,6 +17,8 @@ import type {
  */
 export type BoardChange =
   | { kind: 'columnCreated'; result: AddColumnResult }
+  | { kind: 'columnUpdated'; result: UpdateColumnResult }
+  | { kind: 'columnArchived'; result: ArchiveColumnResult & { changed: true } }
   | { kind: 'cardCreated' | 'cardUpdated' | 'cardMoved'; result: CardMutationResult }
   | { kind: 'cardArchived'; result: ArchiveCardResult }
   | { kind: 'categoryCreated'; result: AddCategoryResult }
@@ -75,6 +79,21 @@ export const applyBoardChange = (state: BoardState, change: BoardChange): boolea
       if (state.columns.some((item) => item.id === column.id)) return true;
       state.columns.push(column);
       state.columns.sort(byPosition);
+      return true;
+    }
+    case 'columnUpdated': {
+      const { column } = change.result;
+      const target = state.columns.find((item) => item.id === column.id);
+      if (!target) return false;
+      target.title = column.title;
+      target.colorKey = column.colorKey;
+      target.version = column.version;
+      return true;
+    }
+    case 'columnArchived': {
+      const index = state.columns.findIndex((item) => item.id === change.result.columnId);
+      if (index === -1) return false;
+      state.columns.splice(index, 1);
       return true;
     }
     case 'cardCreated':

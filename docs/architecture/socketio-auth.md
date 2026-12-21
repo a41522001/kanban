@@ -67,13 +67,13 @@ type SocketAck<T> =
 
 ### 4.1 欄位管理與封存還原（規劃）
 
-沿用 [Board §7](../features/board.md) 的同步流程。修改走 [HTTP](../reference/http-api.md#board-欄位管理與封存還原規劃)，成功提交交易後才向 `project:{projectId}` 廣播，包含發起分頁。每次實際異動只發一個事件，共同帶 `projectId` 和字串 `boardRevision`。交易失敗或回 `changed: false` 時不廣播。
+沿用 [Board §7](../features/board.md) 的同步流程。修改走 [HTTP](../reference/http-api.md#board-欄位管理與封存還原規劃)，成功提交交易後才向 `project:{projectId}` 廣播，包含發起分頁。每次實際異動只發一個事件，共同帶 `projectId` 和字串 `boardRevision`。交易失敗或沒有實際異動時不廣播。編輯欄位的 `changed` 只供後端判斷是否廣播，HTTP 回應和事件都不帶這個欄位。
 
 | 事件 | 交付 | 看板套用方式 |
 | --- | --- | --- |
 | `board:columnCreated` | 沿用，F-1 已補欄位版本 | 追加新欄。僅發起 HTTP 的分頁捲到新欄，不能用使用者 ID 判斷。 |
-| `board:columnUpdated` | F 新增 | 依 ID 合併名稱、色票和版本，保留原位置與卡片。 |
-| `board:columnArchived` | G 新增 | 依 `columnId` 移除整欄，不逐張發卡片封存事件。 |
+| `board:columnUpdated` | F-4 已接上 | 依 ID 合併名稱、色票和版本，保留原位置與卡片。找不到該欄時背景重載。 |
+| `board:columnArchived` | G-3 已接上廣播與接收 | 帶 `projectId`、`columnId`、`changed: true` 和字串 `boardRevision`。依 ID 移除整欄，不傳卡片清單，也不逐張發卡片封存事件。 |
 | `board:cardArchived` | 沿用 | 依 `cardId`、`columnId` 移除單卡。 |
 | `board:columnRestored` | H 新增 | 使用含版本和可見卡片的完整欄位，追加到最右側。 |
 | `board:cardRestored` | H 新增 | 將完整卡片放回原欄最下方。 |

@@ -10,6 +10,7 @@ import {
   moveCardApi,
   moveColumnApi,
   updateCardApi,
+  updateColumnApi,
 } from '@/services/board';
 
 vi.mock('@/services/http', () => ({
@@ -45,6 +46,17 @@ describe('board service', () => {
     const data = { projectId: 'project-1', title: '等待部署', colorKey: 'mint' } as const;
     await addColumnApi(data);
     expect(mockedApi).toHaveBeenCalledWith({ url: '/board/addColumn', method: 'post', data });
+  });
+
+  it('編輯欄位帶入原始版本，只送欄位 ID、名稱、色票與版本', async () => {
+    const data = {
+      columnId: 'column-1',
+      title: '待驗收',
+      colorKey: 'amber',
+      expectedVersion: 3,
+    } as const;
+    await updateColumnApi(data);
+    expect(mockedApi).toHaveBeenCalledWith({ url: '/board/updateColumn', method: 'patch', data });
   });
 
   it('新增卡片', async () => {

@@ -22,8 +22,8 @@ describe('CardCategoryService', () => {
   let findCategoryByNormalizedName: jest.MockedFunction<
     BoardRepository['findCategoryByNormalizedName']
   >;
-  let getBoardRevision: jest.MockedFunction<
-    BoardRepository['getBoardRevision']
+  let lockEditableProject: jest.MockedFunction<
+    BoardRepository['lockEditableProject']
   >;
   let countCategories: jest.MockedFunction<BoardRepository['countCategories']>;
   let createCategoryRecord: jest.MockedFunction<
@@ -38,7 +38,7 @@ describe('CardCategoryService', () => {
     incrementBoardRevision = jest.fn().mockResolvedValue(13n);
     findEditableProject = jest.fn().mockResolvedValue({ id: projectId });
     findCategoryByNormalizedName = jest.fn().mockResolvedValue(null);
-    getBoardRevision = jest.fn().mockResolvedValue(12n);
+    lockEditableProject = jest.fn().mockResolvedValue(12n);
     countCategories = jest.fn().mockResolvedValue(3);
     createCategoryRecord = jest.fn().mockResolvedValue({
       id: 'category-1',
@@ -59,7 +59,7 @@ describe('CardCategoryService', () => {
             incrementBoardRevision,
             findEditableProject,
             findCategoryByNormalizedName,
-            getBoardRevision,
+            lockEditableProject,
             countCategories,
             createCategory: createCategoryRecord,
           },
@@ -105,9 +105,13 @@ describe('CardCategoryService', () => {
       });
     });
 
-    it('先遞增 revision（鎖住 Project）再數類別數量', async () => {
+    it('取得專案鎖並重驗後才查同名類別、遞增 revision 與檢查上限', async () => {
       await service.addCategory(dto, userId);
 
+      expect(lockEditableProject).toHaveBeenCalledWith(projectId, userId, tx);
+      expect(lockEditableProject.mock.invocationCallOrder[0]).toBeLessThan(
+        findCategoryByNormalizedName.mock.invocationCallOrder[0],
+      );
       expect(incrementBoardRevision.mock.invocationCallOrder[0]).toBeLessThan(
         countCategories.mock.invocationCallOrder[0],
       );
@@ -126,7 +130,7 @@ describe('CardCategoryService', () => {
         category: { id: 'category-9', name: 'backend', colorKey: 'teal' },
         boardRevision: '12',
       });
-      expect(getBoardRevision).toHaveBeenCalledWith(projectId, tx);
+      expect(lockEditableProject).toHaveBeenCalledWith(projectId, userId, tx);
       expect(incrementBoardRevision).not.toHaveBeenCalled();
       expect(countCategories).not.toHaveBeenCalled();
       expect(createCategoryRecord).not.toHaveBeenCalled();

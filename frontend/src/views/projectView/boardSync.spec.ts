@@ -133,6 +133,32 @@ describe('applyBoardChange', () => {
     expect(applyBoardChange(state, moved(card('a', 'missing', 1024)))).toBe(false);
   });
 
+  it('封存整欄時保留其他欄與卡片，最後一欄也可移除', () => {
+    const state = createState();
+    const remaining = state.columns[1];
+    const archive = (columnId: string, boardRevision: string) =>
+      applyBoardChange(state, {
+        kind: 'columnArchived',
+        result: { columnId, changed: true, boardRevision },
+      });
+
+    expect(archive('todo', '11')).toBe(true);
+    expect(state.columns).toEqual([remaining]);
+    expect(cardIds(state, 'done')).toEqual(['c']);
+    expect(archive('done', '12')).toBe(true);
+    expect(state.columns).toEqual([]);
+  });
+
+  it('封存事件找不到對應欄位時要求重載，不移除其他欄位', () => {
+    const state = createState();
+    const applied = applyBoardChange(state, {
+      kind: 'columnArchived',
+      result: { columnId: 'missing', changed: true, boardRevision: '11' },
+    });
+    expect(applied).toBe(false);
+    expect(state).toEqual(createState());
+  });
+
   it('封存卡片：從所在欄位移除', () => {
     const state = createState();
 
@@ -155,6 +181,34 @@ describe('applyBoardChange', () => {
     applyBoardChange(state, change);
 
     expect(state.columns.map((item) => item.id)).toEqual(['todo', 'doing', 'done']);
+  });
+
+  it('編輯欄位只更新名稱、色票和版本，保留原位置與卡片', () => {
+    const state = createState();
+    const cards = state.columns[0]?.cards;
+    const updated = { id: 'todo', title: '待驗收', colorKey: 'mint', version: 2 } as const;
+
+    const applied = applyBoardChange(state, {
+      kind: 'columnUpdated',
+      result: { column: updated, boardRevision: '11' },
+    });
+
+    expect(applied).toBe(true);
+    expect(state.columns[0]).toEqual({ ...updated, position: 1024, cards });
+    expect(state.columns[0]?.cards).toBe(cards);
+    expect(cardIds(state, 'todo')).toEqual(['a', 'b']);
+  });
+
+  it('編輯事件找不到對應欄位時要求重載', () => {
+    const applied = applyBoardChange(createState(), {
+      kind: 'columnUpdated',
+      result: {
+        column: { id: 'missing', title: '待驗收', colorKey: 'mint', version: 2 },
+        boardRevision: '11',
+      },
+    });
+
+    expect(applied).toBe(false);
   });
 
   it('新增類別依名稱排序（不分大小寫），重複收到不會重複加入', () => {

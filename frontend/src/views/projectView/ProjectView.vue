@@ -33,7 +33,7 @@
 
     <div v-else-if="boardColumns.length === 0" class="board__state" role="status">
       <p>目前沒有可顯示的欄位。</p>
-      <Button v-if="canEdit" @click="isAddColumnOpen = true">
+      <Button v-if="canEdit" @click="columnDialog = 'add'">
         <Plus aria-hidden="true" />
         新增欄位
       </Button>
@@ -80,6 +80,31 @@
               :class="boardColumnColorMap[column.colorKey].accentClass"
             ></span>
             <span class="board__column-title">{{ column.title }}</span>
+            <DropdownMenu v-if="canEdit">
+              <DropdownMenuTrigger as-child>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  class="board__column-menu -my-2.5 -mr-2.5 ml-auto text-content-secondary"
+                  :aria-label="`欄位「${column.title}」選單`"
+                >
+                  <Ellipsis class="size-5" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                @close-auto-focus="columnDialog && $event.preventDefault()"
+              >
+                <DropdownMenuItem
+                  class="min-h-11 cursor-pointer"
+                  @select="columnDialog = { editId: column.id }"
+                >
+                  <Pencil aria-hidden="true" />
+                  編輯欄位
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
           <div class="board__cards-area">
             <!-- Board spec §6: only the handle drags; mobile needs a 220ms long press. -->
@@ -158,7 +183,7 @@
           v-if="canEdit"
           variant="outline"
           class="h-12 w-48 self-start border-dashed border-border-strong bg-auth-page text-content-secondary hover:border-action-primary hover:text-action-primary-hover"
-          @click="isAddColumnOpen = true"
+          @click="columnDialog = 'add'"
         >
           <Plus aria-hidden="true" />
           新增欄位
@@ -166,11 +191,14 @@
       </VueDraggable>
     </template>
 
-    <DialogAddColumn
-      v-if="isAddColumnOpen && canEdit"
+    <DialogColumnForm
+      v-if="columnDialog && canEdit"
+      :column="editingColumn"
       :project-id="projectId"
-      @close="isAddColumnOpen = false"
+      @close="columnDialog = null"
       @created="handleColumnCreated"
+      @updated="handleColumnUpdated"
+      @reload="loadBoard({ silent: true })"
       @stale="handleColumnAccessError"
     />
     <DialogAddCard
@@ -203,11 +231,17 @@
 <script setup lang="ts">
 import Logo from '@/components/shared/Logo/Logo.vue';
 import BoardCard from '@/components/board/BoardCard.vue';
-import DialogAddColumn from '@/components/board/DialogAddColumn.vue';
+import DialogColumnForm from '@/components/board/DialogColumnForm.vue';
 import DialogAddCard from '@/components/board/DialogAddCard.vue';
 import DialogCardDetail from '@/components/board/DialogCardDetail.vue';
 import UserMenu from '@/components/account/UserMenu/UserMenu.vue';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { useUserStore } from '@/stores/user';
 import { useProjectStore } from '@/stores/project';
 import { useI18n } from 'vue-i18n';
@@ -219,6 +253,7 @@ import type {
   BoardColumnSnapshot,
   CardCategorySnapshot,
   CardMutationResult,
+  UpdateColumnResult,
 } from '@kanban/contracts/board';
 import type { ProjectRole } from '@kanban/contracts/project';
 import { boardColumnColorMap } from '@/constants/boardColumnColors';
@@ -228,7 +263,7 @@ import { ApiCode } from '@kanban/contracts/api';
 import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch, watchPostEffect } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { toast } from 'vue-sonner';
-import { ArrowLeft, GripVertical, Move, Plus, WifiOff } from 'lucide-vue-next';
+import { ArrowLeft, Ellipsis, GripVertical, Move, Pencil, Plus, WifiOff } from 'lucide-vue-next';
 import { VueDraggable, type MoveEvent, type SortableEvent } from 'vue-draggable-plus';
 import { findCardLocation, getAfterCardId, moveCardToColumnEnd } from './cardMove';
 import { getAfterColumnId } from './columnMove';
@@ -376,6 +411,10 @@ const receiveChange = (change: BoardChange) => {
 const boardEventHandlers: BoardEventHandlers = {
   'board:columnCreated': ({ projectId: eventProjectId, ...result }) =>
     sync.receive(eventProjectId, { kind: 'columnCreated', result }),
+  'board:columnUpdated': ({ projectId: eventProjectId, ...result }) =>
+    sync.receive(eventProjectId, { kind: 'columnUpdated', result }),
+  'board:columnArchived': ({ projectId: eventProjectId, ...result }) =>
+    sync.receive(eventProjectId, { kind: 'columnArchived', result }),
   'board:cardCreated': ({ projectId: eventProjectId, ...result }) =>
     sync.receive(eventProjectId, { kind: 'cardCreated', result }),
   'board:cardUpdated': ({ projectId: eventProjectId, ...result }) =>
@@ -390,15 +429,39 @@ const boardEventHandlers: BoardEventHandlers = {
     sync.receive(eventProjectId, { kind: 'columnMoved', result }),
 };
 
-const isAddColumnOpen = ref(false);
+const columnDialog = ref<'add' | { editId: string } | null>(null);
+const editingColumn = computed(() => {
+  const dialog = columnDialog.value;
+  if (!dialog || dialog === 'add') return;
+  return boardColumns.value.find((column) => column.id === dialog.editId);
+});
 const pendingColumnId = ref<string | null>(null);
 const columnElements = useTemplateRef<HTMLElement[]>('columnElements');
 
+// 選單項目已隨選單卸載，編輯結束時將鍵盤焦點還給原欄位的按鈕。
+watch(
+  columnDialog,
+  (current, previous) => {
+    if (current || !previous || previous === 'add') return;
+    const target = columnElements.value?.find(
+      (element) => element.dataset.boardColumnId === previous.editId,
+    );
+    target?.querySelector<HTMLButtonElement>('.board__column-menu')?.focus({ preventScroll: true });
+  },
+  { flush: 'post' },
+);
+
 const handleColumnCreated = (result: AddColumnResult) => {
-  isAddColumnOpen.value = false;
+  columnDialog.value = null;
   receiveChange({ kind: 'columnCreated', result });
   pendingColumnId.value = result.column.id;
   toast.success('已新增欄位');
+};
+
+const handleColumnUpdated = (result: UpdateColumnResult) => {
+  columnDialog.value = null;
+  receiveChange({ kind: 'columnUpdated', result });
+  toast.success('已更新欄位');
 };
 
 // 只有本分頁的 HTTP 成功才設定目標。Socket 可能先抵達，也可能正在等快照重新載入。
@@ -417,12 +480,20 @@ watchPostEffect(() => {
 });
 
 const handleColumnAccessError = () => {
-  isAddColumnOpen.value = false;
+  columnDialog.value = null;
   void loadBoard({ silent: true });
 };
 
-watch([projectId, canEdit, loadError], () => {
-  isAddColumnOpen.value = false;
+watch([projectId, canEdit], () => {
+  columnDialog.value = null;
+  pendingColumnId.value = null;
+});
+
+// 版本衝突後若快照暫時無法載入，保留編輯草稿，讓使用者可重試。
+watch(loadError, (failed) => {
+  if (!failed) return;
+  if (editingColumn.value) toast.error('無法取得最新欄位，請稍後再試。');
+  else columnDialog.value = null;
   pendingColumnId.value = null;
 });
 
@@ -641,7 +712,7 @@ const handleProjectAccessLost = (reason: ProjectMemberRemovedPayload['reason']) 
   if (hasExitedCurrentProject) return;
   hasExitedCurrentProject = true;
   const lostProjectId = projectId.value;
-  isAddColumnOpen.value = false;
+  columnDialog.value = null;
   pendingColumnId.value = null;
   isAddCardOpen.value = false;
   isCardOpen.value = false;
@@ -682,6 +753,8 @@ const handleProjectRoleChanged = ({
     isAddCardOpen.value = false;
     dragLock = null;
     toast.info(t('workspace.projectMembers.roleChangedToViewerNotice'));
+    // 先停止編輯，再用最新快照取代降權前可能仍在傳輸中的看板。
+    void loadBoard({ silent: true });
     return;
   }
   toast.info(

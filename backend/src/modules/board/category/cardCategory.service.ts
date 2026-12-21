@@ -8,6 +8,13 @@ import type { AddCategoryResult } from '@kanban/contracts/board';
 import { AddCategoryDto } from '../dto/addCategory.dto';
 import { toCategorySnapshot } from '../board.mappers';
 
+const projectNotFound = () =>
+  new AppException({
+    status: HttpStatus.NOT_FOUND,
+    message: '找不到專案或你沒有存取權限',
+    code: ApiCode.ResourceNotFound,
+  });
+
 /** 卡片類別：建立，以及給卡片使用的同專案檢查（Board 規格 §4.5）。 */
 @Injectable()
 export class CardCategoryService {
@@ -28,18 +35,19 @@ export class CardCategoryService {
       data.projectId,
       userId,
     );
-    if (projectAuth === null) {
-      throw new AppException({
-        status: HttpStatus.NOT_FOUND,
-        message: '找不到專案或你沒有存取權限',
-        code: ApiCode.ResourceNotFound,
-      });
-    }
+    if (!projectAuth) throw projectNotFound();
 
     const normalizedName = data.name.toLowerCase();
 
     const { created, ...categoryResult } =
       await this.prismaService.$transaction(async (tx) => {
+        const currentRevision = await this.boardRepository.lockEditableProject(
+          data.projectId,
+          userId,
+          tx,
+        );
+        if (currentRevision === null) throw projectNotFound();
+
         const existing =
           await this.boardRepository.findCategoryByNormalizedName(
             data.projectId,
@@ -47,10 +55,6 @@ export class CardCategoryService {
             tx,
           );
         if (existing) {
-          const currentRevision = await this.boardRepository.getBoardRevision(
-            data.projectId,
-            tx,
-          );
           return {
             created: false,
             category: toCategorySnapshot(existing),

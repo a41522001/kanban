@@ -57,6 +57,29 @@ describe('socket service', () => {
     );
   });
 
+  it('看板事件註冊與移除使用同一組 handlers，包含編輯與封存欄位', async () => {
+    const socket = await loadModule();
+    const handlers = {
+      'board:columnCreated': vi.fn(),
+      'board:columnUpdated': vi.fn(),
+      'board:columnArchived': vi.fn(),
+      'board:columnMoved': vi.fn(),
+      'board:cardCreated': vi.fn(),
+      'board:cardUpdated': vi.fn(),
+      'board:cardMoved': vi.fn(),
+      'board:cardArchived': vi.fn(),
+      'board:categoryCreated': vi.fn(),
+    };
+
+    socket.onBoardEvents(handlers);
+    socket.offBoardEvents(handlers);
+
+    for (const [event, handler] of Object.entries(handlers)) {
+      expect(fakeSocket.on).toHaveBeenCalledWith(event, handler);
+      expect(fakeSocket.off).toHaveBeenCalledWith(event, handler);
+    }
+  });
+
   it('重連時重新加入目前的 Workspace room', async () => {
     const socket = await loadModule();
     socket.emitWorkspaceInto('workspace-1');

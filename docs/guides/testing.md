@@ -197,6 +197,10 @@ REDIS_URL=redis://localhost:6379/1
 
 目前 E2E 包含 `auth.e2e.spec.ts`、`workspaceInvitation.e2e.spec.ts`、`markReadInvitation.e2e.spec.ts`、`project.e2e.spec.ts` 與 `socket.e2e.spec.ts`。Socket suite（2026-11-09）以 `app.listen(0)` 後呼叫 `SocketService.initialize()`，用真實 `socket.io-client`（backend devDependency）帶 Session Cookie 連線；使用者走 signup／verify／login，Workspace、Project、欄位與卡片直接以 Prisma 建立；`project:into` 沒有 ack，測試輪詢伺服器的 room 狀態。2026-11-09 五個 suites／27 tests 通過；另以兩個暫時的故意改壞（登出不斷線、project room 不檢查權限）確認對應 3 個測試會失敗。注意：config namespace 遷移後環境變數於啟動時驗證，`.env.e2e` 需包含 `.env.e2e.example` 的所有 key（含 `EMAIL_TRANSPORT`、`MAIL_FROM`、`SMTP_*`），否則 Nest 無法啟動。Auth suite 使用同一個 Supertest agent 驗證 signup → login → `GET /user/userInfo` → logout → `GET /user/userInfo` 401 的 HttpOnly Cookie flow；邀請 suite 使用邀請人／受邀人兩個 agent 驗證接受／拒絕；已讀 suite 覆蓋單筆與全部已讀。Project suite 使用四個 agent 串起 Workspace 邀請、建立 Project、候選人、addMember、通知 detail 與重複加入 409。2026-09-21 四個 suites／九個 tests 在隔離 PostgreSQL／Redis 通過，13 個 migrations 可從空資料庫套用；runner 最後清除 containers、network 與 volumes。Project suite 尚未直接查詢預設 BoardColumns，四個 `it` 也仍共享前面案例建立的 `projectId`／candidate；pin route 尚未加入此 suite。
 
+**編輯欄位**。`boardColumn.e2e.spec.ts` 以真實 Session 和 PostgreSQL 驗證同版本併發、等鎖期間降權、拖曳後編輯與交易回滾。回滾案例刻意讓 `boardRevision` 超出 PostgreSQL 的 bigint 上限，預期會記錄一次 `500`。測試會比對失敗前後的欄位和序號，並確認沒有觸發廣播。實際收件範圍由 `socket.e2e.spec.ts` 驗證。
+
+若整套 E2E 在建立測試帳號時反覆收到 `429`，請先比對本機 `backend/.env.e2e` 和 [CI 測試範本](../../backend/.env.e2e.example) 的 `RATE_LIMIT_SIGNUP_IP_MAX` 與 `RATE_LIMIT_LOGIN_*`。多組測試共用本機來源 IP。專門測限流的案例會自行設定較低門檻。
+
 ## 5. Test Data Factory
 
 建立集中 factory，避免每個 test 重複 User object：

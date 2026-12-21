@@ -12,7 +12,9 @@ import type {
   MoveBoardColumnRequest,
   MoveCardRequest,
   MoveColumnResult,
+  UpdateBoardColumnRequest,
   UpdateCardRequest,
+  UpdateColumnResult,
 } from '@kanban/contracts/board';
 import api from './http';
 
@@ -34,6 +36,18 @@ export const addColumnApi = async (
   const response = await api<ApiResponse<AddColumnResult>, AddBoardColumnRequest>({
     url: '/board/addColumn',
     method: 'post',
+    data: payload,
+  });
+
+  return response.data;
+};
+
+export const updateColumnApi = async (
+  payload: UpdateBoardColumnRequest,
+): Promise<ApiResponse<UpdateColumnResult>> => {
+  const response = await api<ApiResponse<UpdateColumnResult>, UpdateBoardColumnRequest>({
+    url: '/board/updateColumn',
+    method: 'patch',
     data: payload,
   });
 

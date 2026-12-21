@@ -5,9 +5,9 @@ import { AppException } from '@/common/exceptions/app.exception';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import { SocketService } from '@/modules/socket/socket.service';
 import { BoardRepository } from '../board.repository';
-import { ProjectService } from '@/modules/project/project.service';
 import { BoardColumnService } from './boardColumn.service';
 import type { MoveBoardColumnDto } from '../dto/moveBoardColumn.dto';
+import type { UpdateBoardColumnDto } from '../dto/updateBoardColumn.dto';
 
 const projectId = 'project-1';
 const userId = 'user-1';
@@ -16,6 +16,15 @@ describe('BoardColumnService', () => {
   let service: BoardColumnService;
   let findEditableColumn: jest.MockedFunction<
     BoardRepository['findEditableColumn']
+  >;
+  let lockBoardRevision: jest.MockedFunction<
+    BoardRepository['lockBoardRevision']
+  >;
+  let findEditableColumnContent: jest.MockedFunction<
+    BoardRepository['findEditableColumnContent']
+  >;
+  let updateColumnContent: jest.MockedFunction<
+    BoardRepository['updateColumnContent']
   >;
   let incrementBoardRevision: jest.MockedFunction<
     BoardRepository['incrementBoardRevision']
@@ -35,7 +44,6 @@ describe('BoardColumnService', () => {
   >;
   let transaction: jest.Mock;
   let emitToProject: jest.Mock;
-  let findMembership: jest.Mock;
   let getBoardMaxPosition: jest.Mock;
   let createBoardColumnRecord: jest.Mock;
   // Stand-in for the Prisma transaction client passed to the callback.
@@ -45,6 +53,9 @@ describe('BoardColumnService', () => {
     findEditableColumn = jest
       .fn()
       .mockResolvedValue({ id: 'column-1', projectId });
+    lockBoardRevision = jest.fn().mockResolvedValue(12n);
+    findEditableColumnContent = jest.fn();
+    updateColumnContent = jest.fn();
     incrementBoardRevision = jest.fn().mockResolvedValue(13n);
     findColumnPositionInProject = jest.fn().mockResolvedValue(1024);
     findNextColumnPosition = jest.fn().mockResolvedValue(null);
@@ -54,11 +65,6 @@ describe('BoardColumnService', () => {
       { id: 'column-2', position: 1024 },
       { id: 'column-1', position: 2048 },
     ]);
-    findMembership = jest.fn().mockResolvedValue({
-      role: 'EDITOR',
-      projectArchivedAt: null,
-      workspaceArchivedAt: null,
-    });
     getBoardMaxPosition = jest.fn().mockResolvedValue(2048);
     createBoardColumnRecord = jest.fn().mockResolvedValue({
       id: 'column-9',
@@ -79,11 +85,23 @@ describe('BoardColumnService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         BoardColumnService,
-        { provide: ProjectService, useValue: { findMembership } },
         {
           provide: BoardRepository,
           useValue: {
+            findColumnForArchive: jest.fn().mockResolvedValue({
+              id: 'column-1',
+              projectId,
+              version: 1,
+              archivedAt: null,
+            }),
+            findActiveCardIds: jest.fn().mockResolvedValue([]),
+            archiveColumn: jest.fn().mockResolvedValue(1),
+            findEditableProject: jest.fn().mockResolvedValue({ id: projectId }),
+            lockEditableProject: jest.fn().mockResolvedValue(12n),
             findEditableColumn,
+            lockBoardRevision,
+            findEditableColumnContent,
+            updateColumnContent,
             incrementBoardRevision,
             findColumnPositionInProject,
             findNextColumnPosition,
@@ -100,6 +118,190 @@ describe('BoardColumnService', () => {
     }).compile();
 
     service = module.get(BoardColumnService);
+  });
+
+  it('封存已寫入但交易提交失敗時，不廣播欄位封存事件', async () => {
+    // Arrange
+    const commitError = new Error('commit failed');
+    transaction.mockImplementationOnce(
+      async (run: (client: typeof tx) => Promise<unknown>) => {
+        await run(tx);
+        throw commitError;
+      },
+    );
+
+    // Act
+    const result = service.archiveBoardColumn(
+      { columnId: 'column-1', expectedVersion: 1, expectedActiveCardIds: [] },
+      userId,
+    );
+
+    // Assert
+    await expect(result).rejects.toBe(commitError);
+    expect(incrementBoardRevision).toHaveBeenCalledTimes(1);
+    expect(emitToProject).not.toHaveBeenCalled();
+  });
+
+  describe('updateBoardColumn', () => {
+    const current = {
+      id: 'column-1',
+      title: '待辦',
+      colorKey: 'coral',
+      version: 3,
+    } as const;
+    const dto: UpdateBoardColumnDto = {
+      columnId: current.id,
+      title: '開發中',
+      colorKey: 'mint',
+      expectedVersion: 3,
+    };
+
+    beforeEach(() => {
+      findEditableColumnContent.mockResolvedValue(current);
+    });
+
+    it('在同一交易先鎖專案、重驗權限、更新內容，最後才增加 revision', async () => {
+      // Arrange
+      const column = {
+        id: current.id,
+        title: dto.title,
+        colorKey: dto.colorKey,
+        version: 4,
+      };
+      updateColumnContent.mockResolvedValue(column);
+
+      // Act
+      const result = await service.updateBoardColumn(dto, userId);
+
+      // Assert
+      expect(lockBoardRevision).toHaveBeenCalledWith(projectId, tx);
+      expect(findEditableColumnContent).toHaveBeenCalledWith(
+        current.id,
+        projectId,
+        userId,
+        tx,
+      );
+      expect(updateColumnContent).toHaveBeenCalledWith(dto, projectId, tx);
+      expect(incrementBoardRevision).toHaveBeenCalledWith(projectId, tx);
+      expect(incrementBoardRevision).toHaveBeenCalledTimes(1);
+      const order = [
+        lockBoardRevision,
+        findEditableColumnContent,
+        updateColumnContent,
+        incrementBoardRevision,
+      ].map((fn) => fn.mock.invocationCallOrder[0]);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      expect(result).toEqual({ column, boardRevision: '13' });
+      expect(emitToProject).toHaveBeenCalledTimes(1);
+      expect(emitToProject).toHaveBeenCalledWith('board:columnUpdated', {
+        projectId,
+        ...result,
+      });
+    });
+
+    it('交易內已完成更新但 commit 失敗時不廣播', async () => {
+      // Arrange
+      updateColumnContent.mockResolvedValue({
+        ...current,
+        title: dto.title,
+        colorKey: dto.colorKey,
+        version: 4,
+      });
+      const commitError = new Error('commit failed');
+      transaction.mockImplementationOnce(
+        async (run: (client: typeof tx) => Promise<unknown>) => {
+          await run(tx);
+          throw commitError;
+        },
+      );
+
+      // Act
+      const result = service.updateBoardColumn(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toBe(commitError);
+      expect(incrementBoardRevision).toHaveBeenCalledTimes(1);
+      expect(emitToProject).not.toHaveBeenCalled();
+    });
+
+    it('名稱和色票皆未變更時保留原版本，revision 可以是 0', async () => {
+      // Arrange
+      lockBoardRevision.mockResolvedValue(0n);
+
+      // Act
+      const result = await service.updateBoardColumn(
+        { ...dto, title: current.title, colorKey: current.colorKey },
+        userId,
+      );
+
+      // Assert
+      expect(result).toEqual({ column: current, boardRevision: '0' });
+      expect(updateColumnContent).not.toHaveBeenCalled();
+      expect(incrementBoardRevision).not.toHaveBeenCalled();
+      expect(emitToProject).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['沒有編輯權限', () => findEditableColumn.mockResolvedValue(null)],
+      ['鎖定前專案已封存', () => lockBoardRevision.mockResolvedValue(null)],
+      [
+        '等待鎖期間欄位失效或成員降權',
+        () => findEditableColumnContent.mockResolvedValue(null),
+      ],
+    ] as const)('%s 時回 404，不寫入', async (_, arrange) => {
+      // Arrange
+      arrange();
+
+      // Act
+      const result = service.updateBoardColumn(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toMatchObject({
+        status: HttpStatus.NOT_FOUND,
+        code: ApiCode.ResourceNotFound,
+      });
+      expect(updateColumnContent).not.toHaveBeenCalled();
+      expect(incrementBoardRevision).not.toHaveBeenCalled();
+      expect(emitToProject).not.toHaveBeenCalled();
+    });
+
+    it('舊版本即使送出相同內容也回 409', async () => {
+      // Arrange
+      findEditableColumnContent.mockResolvedValue({
+        id: current.id,
+        title: dto.title,
+        colorKey: dto.colorKey,
+        version: 4,
+      });
+
+      // Act
+      const result = service.updateBoardColumn(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toMatchObject({
+        status: HttpStatus.CONFLICT,
+        code: ApiCode.ColumnVersionConflict,
+      });
+      expect(updateColumnContent).not.toHaveBeenCalled();
+      expect(incrementBoardRevision).not.toHaveBeenCalled();
+      expect(emitToProject).not.toHaveBeenCalled();
+    });
+
+    it('條件更新沒有寫入任何列時回 409，不增加 revision', async () => {
+      // Arrange
+      updateColumnContent.mockResolvedValue(null);
+
+      // Act
+      const result = service.updateBoardColumn(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toMatchObject({
+        status: HttpStatus.CONFLICT,
+        code: ApiCode.ColumnVersionConflict,
+      });
+      expect(incrementBoardRevision).not.toHaveBeenCalled();
+      expect(emitToProject).not.toHaveBeenCalled();
+    });
   });
 
   describe('moveBoardColumn（D-1，Board 規格 §8.3）', () => {
@@ -137,9 +339,15 @@ describe('BoardColumnService', () => {
       expect(transaction).not.toHaveBeenCalled();
     });
 
-    it('先遞增 revision（鎖住 Project），再查 afterColumnId 的位置', async () => {
+    it('取得專案鎖並重驗後遞增 revision，再查 afterColumnId 的位置', async () => {
       await service.moveBoardColumn(dto, userId);
 
+      expect(lockBoardRevision).toHaveBeenCalledWith(projectId, tx);
+      expect(findEditableColumn).toHaveBeenLastCalledWith(
+        dto.columnId,
+        userId,
+        tx,
+      );
       expect(incrementBoardRevision).toHaveBeenCalledWith(projectId, tx);
       expect(findColumnPositionInProject).toHaveBeenCalledWith(
         'column-2',
