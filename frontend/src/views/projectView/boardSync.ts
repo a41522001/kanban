@@ -23,7 +23,7 @@ export type BoardChange =
   | { kind: 'columnArchived'; result: ArchiveColumnResult & { changed: true } }
   | { kind: 'columnRestored'; result: Extract<RestoreColumnResult, { changed: true }> }
   | { kind: 'cardCreated' | 'cardUpdated' | 'cardMoved'; result: CardMutationResult }
-  | { kind: 'cardArchived'; result: ArchiveCardResult }
+  | { kind: 'cardArchived'; result: ArchiveCardResult & { changed: true } }
   | { kind: 'cardRestored'; result: Extract<RestoreCardResult, { changed: true }> }
   | { kind: 'categoryCreated'; result: AddCategoryResult }
   | { kind: 'columnMoved'; result: MoveColumnResult };

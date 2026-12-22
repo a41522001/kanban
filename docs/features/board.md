@@ -25,7 +25,7 @@
 | F | 編輯欄位（2026-12-14 完成 F-1 欄位版本與共用契約，2026-12-19 完成 F-2 DTO 與 Controller、F-3 權限檢查與樂觀鎖寫入、F-4 事件廣播與接收、F-5 後端測試、F-6 編輯表單與 API 串接、F-7 多人同步與草稿保護驗收） | 名稱與色票可修改並同步 |
 | G | 封存欄位（2026-12-20 本機完成 G-1～G-5，與 H 一起上線） | 確認後隱藏整欄，保留各卡片狀態 |
 | H | 封存管理與還原（2026-12-22 本機完成 H-1～H-5） | 已完成清單與還原 API、交易、廣播和看板接收。已完成封存管理 Sheet、清單查詢及兩種還原操作，與 G 一起上線 |
-| I | 協作與整合驗收 | 驗證併發、斷線、權限和草稿處理 |
+| I | 協作與整合驗收（2026-12-22 本機完成） | 驗證併發、斷線、權限和草稿處理，補齊單卡重複封存行為 |
 | 之後 | Checklist、到期日、成員、活動紀錄 | — |
 
 ## 3. 權限（Q7）
@@ -134,7 +134,7 @@
 | --- | --- | --- | --- |
 | 新增 | `POST /board/addCard` | `{ columnId, title, description? }` | 完整卡片、`boardRevision` |
 | 編輯 | `PATCH /board/updateCard` | `{ cardId, title?, description?, expectedVersion }` | 完整卡片、`boardRevision` |
-| 封存 | `PATCH /board/archiveCard` | `{ cardId, expectedVersion }` | `cardId`、`columnId`、`boardRevision` |
+| 封存 | `PATCH /board/archiveCard` | `{ cardId, expectedVersion }` | `cardId`、`columnId`、`changed`、`boardRevision` |
 | 移動（B） | `PATCH /board/moveCard` | `{ cardId, toColumnId, afterCardId }` | 完整卡片、`boardRevision` |
 
 - 對已封存的欄位新增卡片：404。
@@ -206,7 +206,7 @@ Socket 事件遺失、亂序或斷線都不會讓資料出錯。因此 C 不需�
 | `moveColumn` | `board:columnMoved` | 全部可見欄位的 ID、位置和 `boardRevision`（§8.3） |
 | `addCard` | `board:cardCreated` | 完整卡片、`boardRevision` |
 | `updateCard` | `board:cardUpdated` | 完整卡片、`boardRevision` |
-| `archiveCard` | `board:cardArchived` | `cardId`、`columnId`、`boardRevision` |
+| `archiveCard` | `board:cardArchived` | `cardId`、`columnId`、`changed: true`、`boardRevision`。重複封存不發事件。 |
 | `moveCard` | `board:cardMoved` | 完整卡片、`boardRevision` |
 | `addCategory`（新名稱） | `board:categoryCreated` | 類別、`boardRevision`；沿用既有名稱時 revision 不變，不發事件 |
 
@@ -432,7 +432,9 @@ G-5 的草稿保留在目前開啟的表單中。收到封存事件、斷線重�
 
 欄位和卡片的編輯、封存、還原在實際變更時各增加目標 `version` 一次。拖曳只改位置。一次異動在同一交易增加一次 `boardRevision`，提交後廣播一次。重複封存或還原若已是目標狀態，回 `200` 與 `changed: false`，不增加版本或廣播。細節見 [HTTP 契約](../reference/http-api.md#board-欄位管理與封存還原規劃)、[Socket.IO 同步](../architecture/socketio-auth.md#41-欄位管理與封存還原規劃) 和[資料庫規則](../reference/database-schema.md#111-欄位管理與封存還原規劃)。
 
-每階段都要連同同步行為與對應測試交付，I 再整合驗收。以下為待驗證項目。
+2026-12-22 階段 I 本機驗收完成。[單卡封存與還原](../../backend/src/modules/board/card/card.service.ts) 取得專案鎖並重驗權限後，依卡片本身的封存狀態辨認重試。已單獨封存的卡片重送封存時回 200 與 `changed: false`，取代 A-5 的 404。若卡片僅隨整欄隱藏，仍拒絕單獨封存並回 404。
+
+[Playwright 回歸測試](../../frontend/e2e/board.spec.ts) 模擬 HTTP 與 Socket。另以兩個獨立登入的瀏覽器環境連到本機 NestJS、PostgreSQL 和 Redis，實測拖曳中目標欄封存、草稿保留、斷線重連、同時還原、降權與移出專案。手機版使用 Chromium 窄視窗。
 
 | 層級 | 必驗情境 |
 | --- | --- |

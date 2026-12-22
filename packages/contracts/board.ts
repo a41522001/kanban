@@ -216,6 +216,7 @@ export interface ArchiveCardRequest {
 
 /** 封存卡片的回傳：前端用 cardId、columnId 把卡片從畫面上移除。 */
 export interface ArchiveCardResult {
+  changed: boolean;
   cardId: string;
   columnId: string;
   boardRevision: string;

@@ -1,5 +1,6 @@
 import type { Page, WebSocketRoute } from '@playwright/test';
 import { ApiCode } from '@kanban/contracts/api';
+import type { BoardEventPayloads } from '@kanban/contracts/socket';
 import type {
   BoardCardSnapshot,
   BoardColumnSnapshot,
@@ -65,6 +66,7 @@ test('檢視者能開啟卡片詳情且只顯示唯讀內容', async ({ page, ap
   await dialog.getByRole('button', { name: '關閉', exact: true }).click();
   await expect(page.getByRole('button', { name: '新增卡片' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '新增欄位' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '封存管理' })).toHaveCount(0);
 });
 
 const column: BoardColumnSnapshot = {
@@ -552,4 +554,194 @@ test('編輯欄位時被移出專案會關閉表單並回到工作區', async ({
   );
   await expect(page).toHaveURL(/\/workspace$/);
   await expect(dialog).toBeHidden();
+});
+
+const confirmCardArchive = async (page: Page) => {
+  await page.getByRole('button', { name: card.title, exact: true }).click();
+  await page.getByRole('button', { name: '封存卡片' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('之後可從「封存管理」的「卡片」分頁還原');
+  await dialog.getByRole('button', { name: '封存', exact: true }).click();
+};
+
+test('重複封存卡片時重讀看板，保留其他人在此期間的更新', async ({ page, api }) => {
+  const board = createBoard('EDITOR', [card]);
+  api.on('GET', `/board/${project.id}`, () => reply(board));
+  api.on('PATCH', '/board/archiveCard', () => {
+    board.columns = [{ ...column, id: columnId, version: 2 }];
+    board.boardRevision = '2';
+    return reply({ cardId: card.id, columnId, boardRevision: '2', changed: false });
+  });
+
+  await page.goto(`/projects/${project.id}`);
+  await confirmCardArchive(page);
+  await expect(page.getByText('這張卡片已封存。')).toBeVisible();
+  await expect(page.getByText(column.title, { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: card.title, exact: true })).toHaveCount(0);
+});
+
+test('桌面封存最後一欄，手機分頁先還原整欄，再還原單獨封存的卡片', async ({
+  page,
+  context,
+  api,
+}) => {
+  const kept = { ...card, id: 'b0000000-0000-4000-8000-000000000010', title: '整理回饋' };
+  const board = createBoard('EDITOR', [kept, { ...card, position: 2048 }]);
+  const parent = board.columns[0]!;
+  const peers = new Set<WebSocketRoute>();
+  const broadcast = <K extends keyof BoardEventPayloads>(
+    event: K,
+    result: Omit<BoardEventPayloads[K], 'projectId'>,
+  ) => {
+    board.boardRevision = result.boardRevision;
+    for (const socket of peers) {
+      socket.send('42' + JSON.stringify([event, { projectId: project.id, ...result }]));
+    }
+    return reply(result);
+  };
+
+  api.on('GET', `/board/${project.id}`, () => reply(board));
+  api.on('GET', '/board/archivedColumns', () =>
+    reply({
+      items: board.columns.length
+        ? []
+        : [{ ...parent, archivedAt: time, version: 2, activeCardCount: 1 }],
+      nextCursor: null,
+    }),
+  );
+  api.on('GET', '/board/archivedCards', () =>
+    reply({
+      items: parent.cards.some((item) => item.id === card.id)
+        ? []
+        : [
+            {
+              id: card.id,
+              title: card.title,
+              archivedAt: time,
+              version: 2,
+              column: {
+                id: columnId,
+                title: parent.title,
+                colorKey: parent.colorKey,
+                archived: !board.columns.length,
+              },
+            },
+          ],
+      nextCursor: null,
+    }),
+  );
+  api.on('PATCH', '/board/archiveCard', (request) => {
+    expect(request.postDataJSON()).toEqual({ cardId: card.id, expectedVersion: 1 });
+    parent.cards = [kept];
+    return broadcast('board:cardArchived', {
+      cardId: card.id,
+      columnId,
+      changed: true,
+      boardRevision: '1',
+    });
+  });
+  api.on('PATCH', '/board/archiveColumn', (request) => {
+    expect(request.postDataJSON()).toEqual({
+      columnId,
+      expectedVersion: 1,
+      expectedActiveCardIds: [kept.id],
+    });
+    board.columns = [];
+    return broadcast('board:columnArchived', { columnId, changed: true, boardRevision: '2' });
+  });
+  api.on('PATCH', '/board/restoreColumn', (request) => {
+    expect(request.postDataJSON()).toEqual({ columnId, expectedVersion: 2 });
+    parent.version = 3;
+    board.columns = [parent];
+    return broadcast('board:columnRestored', { column: parent, changed: true, boardRevision: '3' });
+  });
+  api.on('PATCH', '/board/restoreCard', (request) => {
+    expect(request.postDataJSON()).toEqual({ cardId: card.id, expectedVersion: 2 });
+    const restored = { ...card, version: 3, position: 2048 };
+    parent.cards.push(restored);
+    return broadcast('board:cardRestored', { card: restored, changed: true, boardRevision: '4' });
+  });
+
+  const mobile = await context.newPage();
+  await mobile.setViewportSize({ width: 390, height: 844 });
+  for (const tab of [page, mobile]) {
+    await tab.routeWebSocket('**/socket.io/**', (socket) => joinBoard(socket, peers));
+    await tab.goto(`/projects/${project.id}`);
+  }
+  await expect.poll(() => peers.size).toBe(2);
+  await mobile.getByRole('button', { name: '看板選單' }).click();
+  await mobile.getByRole('menuitem', { name: '封存管理' }).click();
+  const sheet = mobile.getByRole('dialog', { name: '封存管理' });
+  await expect(sheet.getByText('目前沒有封存的欄位。')).toBeVisible();
+
+  await confirmCardArchive(page);
+  const titles = page.locator('.board__card-button');
+  await expect(titles).toHaveCount(1);
+  await page.getByRole('button', { name: '欄位「準備開始」選單' }).click();
+  await page.getByRole('menuitem', { name: '封存欄位' }).click();
+  await page
+    .getByRole('dialog', { name: '封存這個欄位？' })
+    .getByRole('button', { name: '封存欄位', exact: true })
+    .click();
+  await expect(page.getByText('目前沒有可顯示的欄位。')).toBeVisible();
+  await expect(sheet.getByText('1 張卡片')).toBeVisible();
+  const cards = sheet.getByRole('tab', { name: '卡片' });
+  const restore = sheet.getByRole('button', { name: `還原卡片「${card.title}」` });
+  await cards.click();
+  await expect(restore).toBeDisabled();
+  await sheet.getByRole('tab', { name: '欄位' }).click();
+  await sheet.getByRole('button', { name: '還原欄位「準備開始」' }).click();
+  await expect(titles).toContainText([kept.title]);
+  await expect(titles).toHaveCount(1);
+  await cards.click();
+  await restore.click();
+  await expect(sheet.getByText('目前沒有單獨封存的卡片。')).toBeVisible();
+  await expect(titles).toHaveCount(2);
+  await expect(titles).toContainText([kept.title, card.title]);
+  await sheet.getByRole('button', { name: '關閉封存管理' }).click();
+  await expect(mobile.locator('.board__card-button')).toHaveCount(2);
+});
+
+test('重連後更新已開啟的封存清單，降為檢視者時關閉並移除入口', async ({ page, api }) => {
+  const board = createBoard('EDITOR');
+  const peers = new Set<WebSocketRoute>();
+  api.on('GET', `/board/${project.id}`, () => reply(board));
+  api.on('GET', '/board/archivedColumns', () =>
+    reply({
+      items: board.columns.length
+        ? []
+        : [
+            {
+              id: columnId,
+              title: '準備開始',
+              colorKey: 'coral',
+              version: 2,
+              activeCardCount: 0,
+              archivedAt: time,
+            },
+          ],
+      nextCursor: null,
+    }),
+  );
+  await page.routeWebSocket('**/socket.io/**', (socket) => joinBoard(socket, peers));
+  await page.goto(`/projects/${project.id}`);
+  await expect.poll(() => peers.size).toBe(1);
+  const open = page.getByRole('button', { name: '封存管理', exact: true });
+  await open.click();
+  const sheet = page.getByRole('dialog', { name: '封存管理' });
+  await expect(sheet.getByText('目前沒有封存的欄位。')).toBeVisible();
+
+  await [...peers][0]!.close();
+  board.columns = [];
+  board.boardRevision = '1';
+  await expect.poll(() => peers.size).toBe(2);
+  await expect(sheet.getByRole('button', { name: '還原欄位「準備開始」' })).toBeEnabled();
+
+  board.currentUserRole = 'VIEWER';
+  [...peers][1]!.send(
+    '42' + JSON.stringify(['project:roleChanged', { projectId: project.id, role: 'VIEWER' }]),
+  );
+  await expect(sheet).toBeHidden();
+  await expect(page.getByText('目前沒有可顯示的欄位。')).toBeVisible();
+  await expect(open).toHaveCount(0);
 });

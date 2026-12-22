@@ -187,7 +187,7 @@
       <AlertDialogHeader class="text-left">
         <AlertDialogTitle class="card-dialog__confirm-title">封存這張卡片？</AlertDialogTitle>
         <AlertDialogDescription class="card-dialog__confirm-description">
-          「{{ card?.title }}」會從看板上移除。<br />目前無法還原封存的卡片。
+          「{{ card?.title }}」會從看板上隱藏。<br />之後可從「封存管理」的「卡片」分頁還原。
         </AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter class="gap-3">

@@ -164,7 +164,7 @@ describe('applyBoardChange', () => {
 
     applyBoardChange(state, {
       kind: 'cardArchived',
-      result: { cardId: 'b', columnId: 'todo', boardRevision: '11' },
+      result: { changed: true, cardId: 'b', columnId: 'todo', boardRevision: '11' },
     });
 
     expect(cardIds(state, 'todo')).toEqual(['a']);
@@ -318,7 +318,7 @@ describe('createBoardSync', () => {
 
   const archived = (revision: string): BoardChange => ({
     kind: 'cardArchived',
-    result: { cardId: 'x', columnId: 'todo', boardRevision: revision },
+    result: { changed: true, cardId: 'x', columnId: 'todo', boardRevision: revision },
   });
 
   it('拖曳中收到整欄封存，等移動結果與快照載入完畢才按版本套用一次', () => {

@@ -715,7 +715,13 @@ const handleCardUpdated = (result: CardMutationResult) => {
 };
 
 const handleCardArchived = (result: ArchiveCardResult) => {
-  receiveChange({ kind: 'cardArchived', result });
+  if (result.changed === false) {
+    // 重試回傳的是目前的 revision，期間可能還有其他異動。
+    toast.info('這張卡片已封存。');
+    void loadBoard({ silent: true });
+    return;
+  }
+  receiveChange({ kind: 'cardArchived', result: { ...result, changed: true } });
 };
 
 // ---- Moving cards (Board spec B-2, §6) ----

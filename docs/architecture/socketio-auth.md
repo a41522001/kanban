@@ -74,7 +74,7 @@ type SocketAck<T> =
 | `board:columnCreated` | 沿用，F-1 已補欄位版本 | 追加新欄。僅發起 HTTP 的分頁捲到新欄，不能用使用者 ID 判斷。 |
 | `board:columnUpdated` | F-4 已接上 | 依 ID 合併名稱、色票和版本，保留原位置與卡片。找不到該欄時背景重載。 |
 | `board:columnArchived` | G-3 已接上廣播與接收 | 帶 `projectId`、`columnId`、`changed: true` 和字串 `boardRevision`。依 ID 移除整欄，不傳卡片清單，也不逐張發卡片封存事件。 |
-| `board:cardArchived` | 沿用 | 依 `cardId`、`columnId` 移除單卡。 |
+| `board:cardArchived` | I 已驗收 | 帶 `projectId`、`cardId`、`columnId`、`changed: true` 和字串 `boardRevision`。重複封存不廣播。 |
 | `board:columnRestored` | H-3 已接上廣播與接收 | 帶 `projectId`、`changed: true`、`boardRevision` 和完整 `column`，含版本與可見卡片。追加到最右側，不逐張廣播卡片。 |
 | `board:cardRestored` | H-3 已接上廣播與接收 | 帶 `projectId`、`changed: true`、`boardRevision` 和完整 `card`。依 `columnId`、`position` 放回原欄最下方，找不到原欄時背景重載。 |
 

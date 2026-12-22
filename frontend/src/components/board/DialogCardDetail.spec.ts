@@ -135,7 +135,7 @@ describe('DialogCardDetail', () => {
       success({ card: { ...card, title: '新標題', version: 4 }, boardRevision: '8' }),
     );
     vi.mocked(archiveCardApi).mockResolvedValue(
-      success({ cardId: 'card-1', columnId: 'column-1', boardRevision: '9' }),
+      success({ changed: true, cardId: 'card-1', columnId: 'column-1', boardRevision: '9' }),
     );
   });
 
@@ -366,7 +366,9 @@ describe('DialogCardDetail', () => {
     await findButton(wrapper, '封存').trigger('click');
     await wrapper.setProps({ card: null });
     expect(wrapper.emitted('update:open')).toBeUndefined();
-    finish(success({ cardId: card.id, columnId: card.columnId, boardRevision: '9' }));
+    finish(
+      success({ changed: true, cardId: card.id, columnId: card.columnId, boardRevision: '9' }),
+    );
     await flushPromises();
     expect(wrapper.emitted('update:open')).toEqual([[false]]);
     expect(toast.info).not.toHaveBeenCalled();
@@ -380,7 +382,7 @@ describe('DialogCardDetail', () => {
 
     expect(archiveCardApi).toHaveBeenCalledWith({ cardId: 'card-1', expectedVersion: 3 });
     expect(wrapper.emitted('archived')).toEqual([
-      [{ cardId: 'card-1', columnId: 'column-1', boardRevision: '9' }],
+      [{ changed: true, cardId: 'card-1', columnId: 'column-1', boardRevision: '9' }],
     ]);
   });
 

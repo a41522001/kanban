@@ -1,5 +1,6 @@
 import { ApiCode, type ApiResponse } from '@kanban/contracts/api';
 import type {
+  ArchiveCardResult,
   ArchivedCardItem,
   ArchivedColumnItem,
   BoardArchivePage,
@@ -680,6 +681,41 @@ describe('BoardColumn (e2e)', () => {
       expect(emitToProject).not.toHaveBeenCalled();
     });
 
+    it('兩人同時封存同一卡片，只寫入與廣播一次，舊版本重試也能辨識已封存', async () => {
+      // Arrange
+      const { owner, columnId, cardId, writes } = await prepareWrite();
+      const data = { cardId, columnId, boardRevision: '1' };
+
+      // Act
+      const responses = await Promise.all([
+        writes.archiveCard(),
+        owner.agent
+          .patch('/v1/api/board/archiveCard')
+          .send({ cardId, expectedVersion: 1 }),
+      ]);
+
+      // Assert
+      expect(responses.map((response) => response.status)).toEqual([200, 200]);
+      const results = responses.map(
+        ({ body }) => (body as ApiResponse<ArchiveCardResult>).data,
+      );
+      expect(results).toEqual(
+        expect.arrayContaining([
+          { ...data, changed: true },
+          { ...data, changed: false },
+        ]),
+      );
+      const saved = await readColumn(columnId);
+      expect(saved.cards[0].version).toBe(2);
+      expect(saved.cards[0].archivedAt).toBeInstanceOf(Date);
+      expect(saved.project.boardRevision).toBe(1n);
+      expect(emitToProject).toHaveBeenCalledTimes(1);
+      const retry = await writes.archiveCard().expect(200);
+      expect(retry.body).toMatchObject({ data: { ...data, changed: false } });
+      expect(await readColumn(columnId)).toEqual(saved);
+      expect(emitToProject).toHaveBeenCalledTimes(1);
+    });
+
     it('封存卡片等鎖時被移到其他可見欄位，回應與廣播使用目前的欄位', async () => {
       // Arrange
       const { projectId, cardId, targetId, writes } = await prepareWrite();
@@ -701,7 +737,12 @@ describe('BoardColumn (e2e)', () => {
       );
 
       // Assert
-      const data = { cardId, columnId: targetId, boardRevision: '2' };
+      const data = {
+        cardId,
+        columnId: targetId,
+        changed: true,
+        boardRevision: '2',
+      };
       expect(response.status).toBe(200);
       expect(response.body).toMatchObject({ data });
       expect(emitToProject).toHaveBeenCalledTimes(1);

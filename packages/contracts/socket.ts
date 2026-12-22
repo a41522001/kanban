@@ -83,7 +83,7 @@ export interface BoardEventPayloads {
   'board:cardCreated': BoardEvent<CardMutationResult>;
   'board:cardUpdated': BoardEvent<CardMutationResult>;
   'board:cardMoved': BoardEvent<CardMutationResult>;
-  'board:cardArchived': BoardEvent<ArchiveCardResult>;
+  'board:cardArchived': BoardEvent<ArchiveCardResult & { changed: true }>;
   'board:cardRestored': BoardEvent<Extract<RestoreCardResult, { changed: true }>>;
   'board:categoryCreated': BoardEvent<AddCategoryResult>;
   'board:columnMoved': BoardEvent<MoveColumnResult>;

@@ -168,46 +168,88 @@ export class CardService {
     return result;
   }
 
-  /** 封存卡片；版本不符時回 409 */
+  /** 封存與還原共用同一把專案鎖。等鎖期間，權限、卡片位置或封存狀態都可能改變。 */
+  private async lockArchiveTarget(
+    cardId: string,
+    projectId: string,
+    userId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const revision = await this.boardRepository.lockBoardRevision(
+      projectId,
+      tx,
+    );
+    if (revision === null) throw cardNotFound();
+    const current = await this.boardRepository.findCardForArchiveChange(
+      cardId,
+      userId,
+      tx,
+    );
+    if (current?.column.projectId !== projectId) throw cardNotFound();
+    return { current, revision };
+  }
+
+  private async getArchiveTarget(id: string, userId: string) {
+    const target = await this.boardRepository.findCardForArchiveChange(
+      id,
+      userId,
+    );
+    if (!target) throw cardNotFound();
+    return { cardId: target.id, projectId: target.column.projectId };
+  }
+
   async archiveCard(
     dto: ArchiveCardDto,
     userId: string,
   ): Promise<ArchiveCardResult> {
-    const projectId = await this.getCardProjectId(dto.cardId, userId);
-
+    const { cardId, projectId } = await this.getArchiveTarget(
+      dto.cardId,
+      userId,
+    );
     const result = await this.prismaService.$transaction(async (tx) => {
-      const current = await this.lockAndRecheckCard(
-        dto.cardId,
+      const { current, revision } = await this.lockArchiveTarget(
+        cardId,
         projectId,
         userId,
         tx,
       );
+      const { columnId } = current;
+      if (current.archivedAt !== null) {
+        return {
+          changed: false,
+          cardId,
+          columnId,
+          boardRevision: revision.toString(),
+        };
+      }
+      // 隨整欄隱藏的卡片仍未單獨封存，不可在背景改變它的狀態。
+      if (current.column.archivedAt !== null) throw cardNotFound();
 
-      const revision = await this.boardRepository.incrementBoardRevision(
-        projectId,
-        tx,
-      );
       const count = await this.boardRepository.archiveCard(
-        dto.cardId,
+        cardId,
         dto.expectedVersion,
         tx,
       );
-      // 丟錯會讓 transaction rollback，上面遞增的 boardRevision 也一起復原。
       if (count === 0) throw cardVersionConflict();
-
-      // 卡片已封存，前端只需要 cardId、columnId 把它從畫面上移除。
+      const nextRevision = await this.boardRepository.incrementBoardRevision(
+        projectId,
+        tx,
+      );
       return {
-        cardId: dto.cardId,
-        columnId: current.columnId,
-        boardRevision: revision.toString(),
+        changed: true,
+        cardId,
+        columnId,
+        boardRevision: nextRevision.toString(),
       };
     });
 
-    const payload = {
-      ...result,
-      projectId,
-    };
-    this.socketService.emitToProject('board:cardArchived', payload);
+    if (result.changed) {
+      this.socketService.emitToProject('board:cardArchived', {
+        ...result,
+        changed: true,
+        projectId,
+      });
+    }
     return result;
   }
 
@@ -215,29 +257,18 @@ export class CardService {
     dto: RestoreCardDto,
     userId: string,
   ): Promise<RestoreCardResult> {
-    const target = await this.boardRepository.findCardForRestore(
+    const { cardId, projectId } = await this.getArchiveTarget(
       dto.cardId,
       userId,
     );
-    if (!target) throw cardNotFound();
-    const {
-      id: cardId,
-      column: { projectId },
-    } = target;
-
     const result = await this.prismaService.$transaction(
       async (tx): Promise<RestoreCardResult> => {
-        const revision = await this.boardRepository.lockBoardRevision(
-          projectId,
-          tx,
-        );
-        if (revision === null) throw cardNotFound();
-        const current = await this.boardRepository.findCardForRestore(
+        const { current, revision } = await this.lockArchiveTarget(
           cardId,
+          projectId,
           userId,
           tx,
         );
-        if (current?.column.projectId !== projectId) throw cardNotFound();
         if (current.archivedAt === null) {
           return { changed: false, cardId, boardRevision: revision.toString() };
         }

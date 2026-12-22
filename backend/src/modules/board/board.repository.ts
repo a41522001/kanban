@@ -348,8 +348,8 @@ export class BoardRepository {
     });
   }
 
-  /** 還原需查到已封存的卡片和原欄，並能辨認已成功的重試。 */
-  findCardForRestore(
+  /** 封存與還原都需要檢查目前的卡片與原欄狀態，包含已成功的重試。 */
+  findCardForArchiveChange(
     cardId: string,
     userId: string,
     tx?: Prisma.TransactionClient,
