@@ -247,6 +247,8 @@
       :refresh-key="archiveRefreshKey"
       @close="closeArchive"
       @access-lost="handleArchiveAccessLost"
+      @restored="handleRestored"
+      @reload="loadBoard({ silent: true })"
     />
     <DialogArchiveColumn
       v-if="canEdit && columnDialog?.mode === 'archive'"
@@ -324,6 +326,8 @@ import type {
   BoardColumnSnapshot,
   CardCategorySnapshot,
   CardMutationResult,
+  RestoreCardResult,
+  RestoreColumnResult,
   UpdateColumnResult,
 } from '@kanban/contracts/board';
 import type { ProjectRole } from '@kanban/contracts/project';
@@ -539,6 +543,22 @@ const sync = createBoardSync({
  */
 const receiveChange = (change: BoardChange) => {
   sync.receive(projectId.value, change);
+};
+
+const handleRestored = (result: RestoreColumnResult | RestoreCardResult) => {
+  if (!result.changed) {
+    // 重複還原沒有事件快照，不能直接推進本地 revision。
+    toast.info('columnId' in result ? '這個欄位已還原。' : '這張卡片已還原。');
+    void loadBoard({ silent: true });
+    return;
+  }
+  if ('column' in result) {
+    receiveChange({ kind: 'columnRestored', result });
+    toast.success('已還原欄位');
+  } else {
+    receiveChange({ kind: 'cardRestored', result });
+    toast.success('已還原卡片');
+  }
 };
 
 const boardEventHandlers: BoardEventHandlers = {

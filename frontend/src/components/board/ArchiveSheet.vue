@@ -1,5 +1,5 @@
 <template>
-  <DialogRoot :open="true" @update:open="!$event && emit('close')">
+  <DialogRoot :open="true" @update:open="!$event && !restoringId && emit('close')">
     <DialogPortal>
       <DialogOverlay />
       <DialogContent
@@ -9,7 +9,13 @@
           <DialogTitle class="text-xl font-bold">封存管理</DialogTitle>
           <DialogDescription class="sr-only">搜尋已封存的欄位或單獨封存的卡片。</DialogDescription>
           <DialogClose as-child>
-            <Button variant="ghost" size="icon" class="bg-surface-subtle" aria-label="關閉封存管理">
+            <Button
+              variant="ghost"
+              size="icon"
+              class="bg-surface-subtle"
+              aria-label="關閉封存管理"
+              :disabled="!!restoringId"
+            >
               <X class="size-5" aria-hidden="true" />
             </Button>
           </DialogClose>
@@ -97,9 +103,11 @@
                     variant="outline"
                     class="w-21 border-border-strong disabled:bg-surface-subtle sm:w-23"
                     :aria-label="`還原${'column' in item ? '卡片' : '欄位'}「${item.title}」`"
-                    disabled
+                    :loading="restoringId === item.id"
+                    :disabled="!!restoringId || ('column' in item && item.column.archived)"
+                    @click="restore(item)"
                   >
-                    <RotateCcw aria-hidden="true" />
+                    <RotateCcw v-if="restoringId !== item.id" aria-hidden="true" />
                     還原
                   </Button>
                   <p
@@ -142,7 +150,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
+import { toast } from 'vue-sonner';
+import { isAxiosError } from 'axios';
+import { ApiCode } from '@kanban/contracts/api';
+import type { RestoreCardResult, RestoreColumnResult } from '@kanban/contracts/board';
+import { restoreCardApi, restoreColumnApi } from '@/services/board';
+import { getApiErrorResponse } from '@/services/http';
 import { Columns2, CreditCard, Info, RotateCcw, Search, X } from 'lucide-vue-next';
 import {
   DialogClose,
@@ -159,17 +173,66 @@ import {
 import { Button } from '@/components/ui/button';
 import { DialogOverlay } from '@/components/ui/dialog';
 import { boardColumnColorMap } from '@/constants/boardColumnColors';
-import { useArchiveList } from './useArchiveList';
+import { type ArchiveItem, useArchiveList } from './useArchiveList';
 
 const props = defineProps<{ projectId: string; refreshKey: number }>();
 const emit = defineEmits<{
   close: [];
   accessLost: [];
+  restored: [result: RestoreColumnResult | RestoreCardResult];
+  reload: [];
 }>();
-const { tab, search, keyword, items, nextCursor, loading, failed, load } = useArchiveList(
-  props,
-  () => emit('accessLost'),
-);
+const { tab, search, keyword, items, nextCursor, loading, failed, load, removeRestored } =
+  useArchiveList(props, () => emit('accessLost'));
+const restoringId = ref<string | null>(null);
+let disposed = false;
+onBeforeUnmount(() => {
+  disposed = true;
+});
+
+const restore = async (item: ArchiveItem) => {
+  const isCard = 'column' in item;
+  if (restoringId.value || (isCard && item.column.archived)) return;
+  const projectId = props.projectId;
+  const { id, version: expectedVersion } = item;
+  restoringId.value = id;
+  const failure = isCard ? '還原卡片失敗，請稍後再試。' : '還原欄位失敗，請稍後再試。';
+  try {
+    const { data } = isCard
+      ? await restoreCardApi({ cardId: id, expectedVersion })
+      : await restoreColumnApi({ columnId: id, expectedVersion });
+    if (disposed || projectId !== props.projectId) return;
+    if (!data) {
+      toast.error(failure);
+      return;
+    }
+    removeRestored(item);
+    emit('restored', data);
+  } catch (error) {
+    if (disposed || projectId !== props.projectId) return;
+    const code = getApiErrorResponse(error)?.code;
+    if (
+      code === ApiCode.ResourceNotFound ||
+      (isAxiosError(error) && error.response?.status === 403)
+    ) {
+      toast.error('無法還原，正在重新確認專案權限。');
+      emit('accessLost');
+      return;
+    }
+    if (code === ApiCode.CardRestoreColumnArchived) {
+      toast.info('原欄位已封存，請先到「欄位」還原。');
+    } else if (code === ApiCode.ColumnVersionConflict || code === ApiCode.CardVersionConflict) {
+      toast.info('封存資料已變更，更新清單後請重新確認。');
+    } else {
+      toast.error(failure);
+      return;
+    }
+    emit('reload');
+  } finally {
+    restoringId.value = null;
+  }
+};
+
 const tabs = [
   { value: 'columns', label: '欄位', icon: Columns2 },
   { value: 'cards', label: '卡片', icon: CreditCard },

@@ -305,4 +305,4 @@ Swagger 位於 `/api/docs`（僅於 `NODE_ENV=development` 啟用）。既有 Au
 
 Auth 手寫 error schema 已改為 object，但 additionalProperties 仍描述成字串陣列，實際應是 `{ value, messages }` 的 FieldError。可重用 typed response decorators 尚未完成，因此目前以本文件、contracts 和執行程式共同核對 API，不把 Swagger 視為完整唯一真相。
 
-尚未實作的功能包括：Google OAuth、忘記／重設密碼、修改帳號 Email、寄信狀態查詢、通知 query DTO、邀請取消、Workspace／Project 成員角色調整與移除、Project detail／編輯／封存、Board 欄位編輯／封存、封存清單與還原。分批優先順序與 SVG 設計邊界見[進度與已知缺口](../progress.md)。
+尚未實作的功能包括：Google OAuth、忘記／重設密碼、修改帳號 Email、寄信狀態查詢、通知 query DTO、邀請取消、Workspace／Project 成員角色調整與移除、Project detail／編輯／封存。分批優先順序與 SVG 設計邊界見[進度與已知缺口](../progress.md)。

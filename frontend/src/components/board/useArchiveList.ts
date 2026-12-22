@@ -4,7 +4,7 @@ import type { ArchivedCardItem, ArchivedColumnItem } from '@kanban/contracts/boa
 import { getArchivedCardsApi, getArchivedColumnsApi } from '@/services/board';
 import { getApiErrorResponse } from '@/services/http';
 
-type ArchiveItem = ArchivedColumnItem | ArchivedCardItem;
+export type ArchiveItem = ArchivedColumnItem | ArchivedCardItem;
 type LoadMode = 'initial' | 'more' | 'refresh';
 
 export const useArchiveList = (
@@ -22,7 +22,16 @@ export const useArchiveList = (
   let generation = 0;
   let refreshPending = false;
 
+  // 還原時可能已有清單請求在途。略過舊版回應中的該列，但保留之後重新封存的新版。
+  const restoredVersions = new Map<string, number>();
+  const removeRestored = (item: ArchiveItem) => {
+    if (tab.value !== ('column' in item ? 'cards' : 'columns')) return;
+    if (loading.value) restoredVersions.set(item.id, item.version);
+    items.value = items.value.filter((row) => row.id !== item.id || row.version > item.version);
+  };
+
   const load = async (mode: LoadMode) => {
+    restoredVersions.clear();
     const current = generation;
     const query = { projectId: props.projectId, keyword: keyword.value || undefined };
     const fetchPage = tab.value === 'columns' ? getArchivedColumnsApi : getArchivedCardsApi;
@@ -43,7 +52,7 @@ export const useArchiveList = (
         cursor = data.nextCursor;
         if (!cursor) break;
       }
-      items.value = rows;
+      items.value = rows.filter((row) => row.version > (restoredVersions.get(row.id) ?? -1));
       nextCursor.value = cursor;
       pageCount = loaded;
     } catch (error) {
@@ -94,5 +103,5 @@ export const useArchiveList = (
   );
   onBeforeUnmount(() => generation++);
 
-  return { tab, search, keyword, items, nextCursor, loading, failed, load };
+  return { tab, search, keyword, items, nextCursor, loading, failed, load, removeRestored };
 };

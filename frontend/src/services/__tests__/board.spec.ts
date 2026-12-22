@@ -12,6 +12,8 @@ import {
   getBoardSnapshotApi,
   moveCardApi,
   moveColumnApi,
+  restoreCardApi,
+  restoreColumnApi,
   updateCardApi,
   updateColumnApi,
 } from '@/services/board';
@@ -55,6 +57,23 @@ describe('board service', () => {
     expect(mockedApi).toHaveBeenCalledWith({
       url: '/board/archivedCards?projectId=project-1&keyword=a%26b%2B%25&cursor=12%3A00%7Cid',
       method: 'get',
+    });
+  });
+
+  it('還原欄位與卡片各自帶入封存項目的 ID 和版本', async () => {
+    const column = { columnId: 'column-1', expectedVersion: 4 };
+    const card = { cardId: 'card-1', expectedVersion: 7 };
+    await restoreColumnApi(column);
+    expect(mockedApi).toHaveBeenCalledWith({
+      url: '/board/restoreColumn',
+      method: 'patch',
+      data: column,
+    });
+    await restoreCardApi(card);
+    expect(mockedApi).toHaveBeenCalledWith({
+      url: '/board/restoreCard',
+      method: 'patch',
+      data: card,
     });
   });
 

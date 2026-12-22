@@ -1,12 +1,24 @@
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiCode } from '@kanban/contracts/api';
-import { getArchivedCardsApi, getArchivedColumnsApi } from '@/services/board';
+import { toast } from 'vue-sonner';
+import {
+  getArchivedCardsApi,
+  getArchivedColumnsApi,
+  restoreColumnApi,
+  restoreCardApi,
+} from '@/services/board';
 import ArchiveSheet from './ArchiveSheet.vue';
 
 vi.mock('@/services/board', () => ({
   getArchivedCardsApi: vi.fn<typeof getArchivedCardsApi>(),
   getArchivedColumnsApi: vi.fn<typeof getArchivedColumnsApi>(),
+  restoreCardApi: vi.fn<typeof restoreCardApi>(),
+  restoreColumnApi: vi.fn<typeof restoreColumnApi>(),
+}));
+
+vi.mock('vue-sonner', () => ({
+  toast: { info: vi.fn<(message: string) => void>(), error: vi.fn<(message: string) => void>() },
 }));
 
 enableAutoUnmount(afterEach);
@@ -44,6 +56,11 @@ const pendingResponse = <T>() => {
   return { promise, resolve };
 };
 const pendingColumns = () => pendingResponse<Awaited<ReturnType<typeof getArchivedColumnsApi>>>();
+const restoredColumn = {
+  changed: true as const,
+  boardRevision: '4',
+  column: { ...column, cards: [], version: 3, position: 2048 },
+};
 const apiError = (code: ApiCode) => ({
   isAxiosError: true,
   response: {
@@ -65,6 +82,8 @@ const mountSheet = async () => {
 describe('ArchiveSheet', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(restoreColumnApi).mockReset();
+    vi.mocked(restoreCardApi).mockReset();
     columns.mockReset().mockResolvedValue(page([column]));
     cards.mockReset().mockResolvedValue(page([]));
   });
@@ -87,6 +106,7 @@ describe('ArchiveSheet', () => {
     expect(dialog.text()).toContain('準備文件');
     expect(dialog.text()).toContain('原欄位已封存');
     expect(dialog.get<HTMLButtonElement>('li button').element.disabled).toBe(true);
+    expect(restoreCardApi).not.toHaveBeenCalled();
     expect(dialog.text()).toContain(column.title);
     expect(dialog.text()).not.toContain('3 張卡片');
   });
@@ -165,5 +185,127 @@ describe('ArchiveSheet', () => {
     columns.mockRejectedValueOnce(apiError(ApiCode.ResourceNotFound));
     const { wrapper } = await mountSheet();
     expect(wrapper.emitted('accessLost')).toHaveLength(1);
+  });
+
+  it('還原使用點擊當下的版本，送出期間不可關閉或重送，成功只移除目標列', async () => {
+    columns.mockResolvedValueOnce(page([column, { ...column, id: 'other' }]));
+    const pending = pendingResponse<Awaited<ReturnType<typeof restoreColumnApi>>>();
+    vi.mocked(restoreColumnApi).mockReturnValueOnce(pending.promise);
+    const { wrapper, dialog } = await mountSheet();
+    const restore = dialog.get('li button');
+    await restore.trigger('click');
+    await restore.trigger('click');
+    expect(restoreColumnApi).toHaveBeenCalledTimes(1);
+    expect(restoreColumnApi).toHaveBeenCalledWith({ columnId: column.id, expectedVersion: 2 });
+    expect(dialog.get<HTMLButtonElement>('[aria-label="關閉封存管理"]').element.disabled).toBe(
+      true,
+    );
+    expect(dialog.findAll('li')).toHaveLength(2);
+    pending.resolve(success(restoredColumn));
+    await flushPromises();
+    expect(wrapper.emitted('restored')).toEqual([[restoredColumn]]);
+    expect(wrapper.emitted('close')).toBeUndefined();
+    expect(dialog.findAll('li')).toHaveLength(1);
+  });
+
+  it('還原卡片使用卡片版本，失敗可重試，重複還原交給看板重載', async () => {
+    const result = { changed: false as const, cardId: card.id, boardRevision: '9' };
+    cards.mockResolvedValueOnce(page([card]));
+    vi.mocked(restoreCardApi)
+      .mockRejectedValueOnce(new Error())
+      .mockResolvedValueOnce(success(result));
+    const { wrapper, dialog } = await mountSheet();
+    await dialog.get('[role="tab"][aria-selected="false"]').trigger('mousedown', { button: 0 });
+    await flushPromises();
+    await dialog.get('li button').trigger('click');
+    await flushPromises();
+    expect(restoreCardApi).toHaveBeenCalledWith({ cardId: card.id, expectedVersion: card.version });
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(wrapper.emitted('restored')).toBeUndefined();
+    await dialog.get('li button').trigger('click');
+    await flushPromises();
+    expect(wrapper.emitted('restored')).toEqual([[result]]);
+    expect(dialog.findAll('li')).toHaveLength(0);
+  });
+
+  it.each([
+    ApiCode.ColumnVersionConflict,
+    ApiCode.CardVersionConflict,
+    ApiCode.CardRestoreColumnArchived,
+  ])('遇到衝突 %i 時提示並要求重載，不自動重送', async (code) => {
+    cards.mockResolvedValueOnce(page([card]));
+    vi.mocked(restoreColumnApi).mockRejectedValueOnce(apiError(code));
+    vi.mocked(restoreCardApi).mockRejectedValueOnce(apiError(code));
+    const { wrapper, dialog } = await mountSheet();
+    if (code !== ApiCode.ColumnVersionConflict) {
+      await dialog.get('[role="tab"][aria-selected="false"]').trigger('mousedown', { button: 0 });
+      await flushPromises();
+    }
+    await dialog.get('li button').trigger('click');
+    await flushPromises();
+    expect(toast.info).toHaveBeenCalledWith(
+      expect.stringContaining(
+        code === ApiCode.CardRestoreColumnArchived ? '原欄位已封存' : '封存資料已變更',
+      ),
+    );
+    expect(wrapper.emitted('reload')).toHaveLength(1);
+    expect(wrapper.emitted('restored')).toBeUndefined();
+    expect(
+      vi.mocked(restoreColumnApi).mock.calls.length + vi.mocked(restoreCardApi).mock.calls.length,
+    ).toBe(1);
+  });
+
+  it('還原回 404 時重驗權限', async () => {
+    vi.mocked(restoreColumnApi).mockRejectedValueOnce(apiError(ApiCode.ResourceNotFound));
+    const { wrapper, dialog } = await mountSheet();
+    await dialog.get('li button').trigger('click');
+    await flushPromises();
+    expect(wrapper.emitted('accessLost')).toHaveLength(1);
+    expect(wrapper.emitted('restored')).toBeUndefined();
+  });
+
+  it('晚到的清單不能放回已還原的舊版，重新封存的新版仍可見', async () => {
+    const pending = pendingColumns();
+    const newer = { ...column, version: 4 };
+    columns
+      .mockResolvedValueOnce(page([column]))
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(page([newer]));
+    vi.mocked(restoreColumnApi).mockResolvedValueOnce(success(restoredColumn));
+    const { wrapper, dialog } = await mountSheet();
+    await wrapper.setProps({ refreshKey: 1 });
+    await dialog.get('li button').trigger('click');
+    await flushPromises();
+    pending.resolve(page([column]));
+    await flushPromises();
+    expect(dialog.findAll('li')).toHaveLength(0);
+    await wrapper.setProps({ refreshKey: 2 });
+    await flushPromises();
+    expect(dialog.findAll('li')).toHaveLength(1);
+  });
+
+  it('Socket 先更新清單後，較晚回來的還原結果不能移除已再次封存的新版', async () => {
+    const pending = pendingResponse<Awaited<ReturnType<typeof restoreColumnApi>>>();
+    vi.mocked(restoreColumnApi).mockReturnValueOnce(pending.promise);
+    const { wrapper, dialog } = await mountSheet();
+    await dialog.get('li button').trigger('click');
+    columns.mockResolvedValueOnce(page([{ ...column, version: 4, title: '重新封存' }]));
+    await wrapper.setProps({ refreshKey: 1 });
+    await flushPromises();
+    pending.resolve(success(restoredColumn));
+    await flushPromises();
+    expect(dialog.text()).toContain('重新封存');
+    expect(wrapper.emitted('restored')).toEqual([[restoredColumn]]);
+  });
+
+  it('降權卸載後忽略晚到的還原回應', async () => {
+    const pending = pendingResponse<Awaited<ReturnType<typeof restoreColumnApi>>>();
+    vi.mocked(restoreColumnApi).mockReturnValueOnce(pending.promise);
+    const { wrapper, dialog } = await mountSheet();
+    await dialog.get('li button').trigger('click');
+    wrapper.unmount();
+    pending.resolve(success(restoredColumn));
+    await flushPromises();
+    expect(wrapper.emitted('restored')).toBeUndefined();
   });
 });

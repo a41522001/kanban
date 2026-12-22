@@ -18,6 +18,10 @@ import type {
   MoveBoardColumnRequest,
   MoveCardRequest,
   MoveColumnResult,
+  RestoreBoardColumnRequest,
+  RestoreCardRequest,
+  RestoreCardResult,
+  RestoreColumnResult,
   UpdateBoardColumnRequest,
   UpdateCardRequest,
   UpdateColumnResult,
@@ -55,6 +59,24 @@ export const getArchivedCardsApi = async (query: BoardArchiveQuery) => {
   const response = await api<ApiResponse<BoardArchivePage<ArchivedCardItem>>>({
     url: `/board/archivedCards?${archiveQuery(query)}`,
     method: 'get',
+  });
+  return response.data;
+};
+
+export const restoreColumnApi = async (payload: RestoreBoardColumnRequest) => {
+  const response = await api<ApiResponse<RestoreColumnResult>, RestoreBoardColumnRequest>({
+    url: '/board/restoreColumn',
+    method: 'patch',
+    data: payload,
+  });
+  return response.data;
+};
+
+export const restoreCardApi = async (payload: RestoreCardRequest) => {
+  const response = await api<ApiResponse<RestoreCardResult>, RestoreCardRequest>({
+    url: '/board/restoreCard',
+    method: 'patch',
+    data: payload,
   });
   return response.data;
 };
