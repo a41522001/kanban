@@ -17,7 +17,7 @@
 }
 
 .board__header-divider {
-  @apply h-5 w-px shrink-0 bg-content-on-dark/20 max-[22rem]:hidden;
+  @apply h-5 w-px shrink-0 bg-content-on-dark/20 max-[26rem]:hidden;
 }
 
 .board__back-link {

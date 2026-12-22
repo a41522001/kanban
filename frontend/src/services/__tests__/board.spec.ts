@@ -7,6 +7,8 @@ import {
   addColumnApi,
   archiveCardApi,
   archiveColumnApi,
+  getArchivedCardsApi,
+  getArchivedColumnsApi,
   getBoardSnapshotApi,
   moveCardApi,
   moveColumnApi,
@@ -39,6 +41,19 @@ describe('board service', () => {
 
     expect(mockedApi).toHaveBeenCalledWith({
       url: '/board/project-1',
+      method: 'get',
+    });
+  });
+
+  it('封存清單首批省略選填參數，搜尋與游標正確編碼', async () => {
+    await getArchivedColumnsApi({ projectId: 'project-1' });
+    expect(mockedApi).toHaveBeenCalledWith({
+      url: '/board/archivedColumns?projectId=project-1',
+      method: 'get',
+    });
+    await getArchivedCardsApi({ projectId: 'project-1', keyword: 'a&b+%', cursor: '12:00|id' });
+    expect(mockedApi).toHaveBeenCalledWith({
+      url: '/board/archivedCards?projectId=project-1&keyword=a%26b%2B%25&cursor=12%3A00%7Cid',
       method: 'get',
     });
   });

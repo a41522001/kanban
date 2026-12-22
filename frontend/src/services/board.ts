@@ -9,6 +9,10 @@ import type {
   ArchiveCardRequest,
   ArchiveCardResult,
   ArchiveColumnResult,
+  ArchivedCardItem,
+  ArchivedColumnItem,
+  BoardArchivePage,
+  BoardArchiveQuery,
   BoardSnapshot,
   CardMutationResult,
   MoveBoardColumnRequest,
@@ -29,6 +33,29 @@ export const getBoardSnapshotApi = async (
     method: 'get',
   });
 
+  return response.data;
+};
+
+const archiveQuery = ({ projectId, keyword, cursor }: BoardArchiveQuery) => {
+  const params = new URLSearchParams({ projectId });
+  if (keyword) params.set('keyword', keyword);
+  if (cursor) params.set('cursor', cursor);
+  return params.toString();
+};
+
+export const getArchivedColumnsApi = async (query: BoardArchiveQuery) => {
+  const response = await api<ApiResponse<BoardArchivePage<ArchivedColumnItem>>>({
+    url: `/board/archivedColumns?${archiveQuery(query)}`,
+    method: 'get',
+  });
+  return response.data;
+};
+
+export const getArchivedCardsApi = async (query: BoardArchiveQuery) => {
+  const response = await api<ApiResponse<BoardArchivePage<ArchivedCardItem>>>({
+    url: `/board/archivedCards?${archiveQuery(query)}`,
+    method: 'get',
+  });
   return response.data;
 };
 

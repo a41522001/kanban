@@ -4,15 +4,49 @@
       <div class="board__header-content">
         <div class="board__header-left">
           <RouterLink class="board__logo" :to="{ name: 'workspace' }">
-            <Logo />
+            <Logo class="max-[23rem]:[&>h1]:sr-only max-[26rem]:[&>h1]:text-xl" />
           </RouterLink>
           <span class="board__header-divider" aria-hidden="true" />
           <RouterLink class="board__back-link" :to="{ name: 'workspace' }">
             <ArrowLeft :size="16" aria-hidden="true" />
-            <span class="max-[26rem]:sr-only">{{ t('board.backToWorkspace') }}</span>
+            <span class="max-[32rem]:sr-only">{{ t('board.backToWorkspace') }}</span>
           </RouterLink>
         </div>
-        <UserMenu v-if="userStore.user" :user="userStore.user" />
+        <div ref="boardActions" class="flex shrink-0 items-center gap-2 sm:gap-4">
+          <template v-if="canEdit && !isLoading && !loadError">
+            <Button
+              variant="ghost"
+              size="sm"
+              class="hidden text-content-on-dark hover:bg-content-on-dark/10 sm:inline-flex"
+              aria-haspopup="dialog"
+              @click="openArchive($event.currentTarget)"
+            >
+              <Archive aria-hidden="true" />
+              封存管理
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger as-child>
+                <button
+                  type="button"
+                  class="grid size-11 place-items-center rounded-control text-content-on-dark hover:bg-content-on-dark/10 sm:hidden"
+                  aria-label="看板選單"
+                >
+                  <Ellipsis aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                @close-auto-focus="isArchiveOpen && $event.preventDefault()"
+              >
+                <DropdownMenuItem class="min-h-11" @select="openArchive(null)">
+                  <Archive aria-hidden="true" />
+                  封存管理
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </template>
+          <UserMenu v-if="userStore.user" :user="userStore.user" />
+        </div>
       </div>
     </header>
 
@@ -36,6 +70,15 @@
       <Button v-if="canEdit" @click="columnDialog = { mode: 'add' }">
         <Plus aria-hidden="true" />
         新增欄位
+      </Button>
+      <Button
+        v-if="canEdit"
+        variant="outline"
+        aria-haspopup="dialog"
+        @click="openArchive($event.currentTarget)"
+      >
+        <Archive aria-hidden="true" />
+        封存管理
       </Button>
     </div>
 
@@ -198,6 +241,13 @@
       </VueDraggable>
     </template>
 
+    <ArchiveSheet
+      v-if="isArchiveOpen && canEdit"
+      :project-id="projectId"
+      :refresh-key="archiveRefreshKey"
+      @close="closeArchive"
+      @access-lost="handleArchiveAccessLost"
+    />
     <DialogArchiveColumn
       v-if="canEdit && columnDialog?.mode === 'archive'"
       :column="columnDialog.column"
@@ -248,6 +298,7 @@
 
 <script setup lang="ts">
 import Logo from '@/components/shared/Logo/Logo.vue';
+import ArchiveSheet from '@/components/board/ArchiveSheet.vue';
 import BoardCard from '@/components/board/BoardCard.vue';
 import DialogArchiveColumn from '@/components/board/DialogArchiveColumn.vue';
 import DialogColumnForm from '@/components/board/DialogColumnForm.vue';
@@ -280,7 +331,16 @@ import { boardColumnColorMap } from '@/constants/boardColumnColors';
 import { getBoardSnapshotApi, moveCardApi, moveColumnApi } from '@/services/board';
 import { getApiErrorResponse } from '@/services/http';
 import { ApiCode } from '@kanban/contracts/api';
-import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch, watchPostEffect } from 'vue';
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  useTemplateRef,
+  watch,
+  watchPostEffect,
+} from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { toast } from 'vue-sonner';
 import {
@@ -353,6 +413,34 @@ const canEdit = computed<boolean>(
 const isLoading = ref<boolean>(true);
 const loadError = ref<boolean>(false);
 let loadSequence = 0;
+const boardActions = useTemplateRef<HTMLElement>('boardActions');
+const isArchiveOpen = ref(false);
+const archiveRefreshKey = ref(0);
+let archiveTrigger: HTMLElement | null = null;
+
+const openArchive = (trigger: EventTarget | null) => {
+  archiveTrigger = trigger instanceof HTMLElement ? trigger : null;
+  isArchiveOpen.value = true;
+};
+
+const closeArchive = async () => {
+  isArchiveOpen.value = false;
+  await nextTick();
+  // 手機選項會隨選單卸載，空看板入口也可能因其他人還原欄位而消失。
+  const trigger = archiveTrigger?.offsetWidth
+    ? archiveTrigger
+    : Array.from(boardActions.value?.querySelectorAll('button') ?? []).find(
+        (button) => button.offsetWidth,
+      );
+  trigger?.focus({ preventScroll: true });
+  archiveTrigger = null;
+};
+
+const handleArchiveAccessLost = () => {
+  isArchiveOpen.value = false;
+  currentUserRole.value = null;
+  void loadBoard({ silent: true });
+};
 
 const projectId = computed<string>(() => {
   const value = route.params.projectId;
@@ -391,6 +479,7 @@ const loadBoard = async ({ silent = false }: { silent?: boolean } = {}) => {
     boardRevision.value = response.data?.boardRevision ?? null;
     currentUserRole.value = response.data?.currentUserRole ?? null;
     categories.value = response.data?.categories ?? [];
+    if (isArchiveOpen.value) archiveRefreshKey.value++;
   } catch (error) {
     if (requestId === loadSequence) {
       if (getApiErrorResponse(error)?.code === ApiCode.ResourceNotFound) {
@@ -414,14 +503,31 @@ const reloadBoard = () => {
   void loadBoard();
 };
 
+// 已封存的卡片也會顯示原欄位目前的名稱和顏色。
+const archiveChanges = new Set<BoardChange['kind']>([
+  'columnArchived',
+  'columnRestored',
+  'cardArchived',
+  'cardRestored',
+  'columnUpdated',
+]);
+
 const sync = createBoardSync({
   getProjectId: () => projectId.value,
   getRevision: () => boardRevision.value,
   setRevision: (revision) => {
     boardRevision.value = revision;
   },
-  apply: (change) =>
-    applyBoardChange({ columns: boardColumns.value, categories: categories.value }, change),
+  apply: (change) => {
+    const applied = applyBoardChange(
+      { columns: boardColumns.value, categories: categories.value },
+      change,
+    );
+    if (applied && isArchiveOpen.value && archiveChanges.has(change.kind)) {
+      archiveRefreshKey.value++;
+    }
+    return applied;
+  },
   reload: () => {
     void loadBoard({ silent: true });
   },
@@ -544,6 +650,7 @@ watch([projectId, canEdit], ([id, editable], [previousId]) => {
   columnDialog.value = null;
   pendingColumnId.value = null;
   if (id !== previousId || !editable) {
+    isArchiveOpen.value = false;
     isAddCardOpen.value = false;
     isCardOpen.value = false;
     selectedCardId.value = null;
@@ -764,6 +871,7 @@ const handleProjectAccessLost = (reason: ProjectMemberRemovedPayload['reason']) 
   if (hasExitedCurrentProject) return;
   hasExitedCurrentProject = true;
   const lostProjectId = projectId.value;
+  isArchiveOpen.value = false;
   columnDialog.value = null;
   pendingColumnId.value = null;
   isAddCardOpen.value = false;
