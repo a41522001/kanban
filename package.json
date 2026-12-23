@@ -18,6 +18,9 @@
     "test:backend:debug": "pnpm --filter backend test:debug",
     "test:backend:e2e": "node scripts/runBackend.e2e.mjs",
     "test:frontend:e2e": "pnpm --filter frontend test:e2e --project=chromium --workers=1",
+    "test:board:e2e": "node scripts/runBoard.e2e.mjs",
+    "test:frontend": "pnpm --filter frontend test:unit --run",
+    "test:frontend:watch": "pnpm --filter frontend test:unit",
     "prisma:generate": "pnpm --filter backend prisma:generate",
     "prisma:deploy": "pnpm --filter backend prisma:deploy"
   },

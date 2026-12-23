@@ -255,13 +255,13 @@ Project list 的存取錯誤如下：
 | Method / path | Request | 現況 response | 完成程度 |
 | --- | --- | --- | --- |
 | GET `/board/:projectId` | UUID path param | 200 / `BoardSnapshot` | 只允許未封存 Project／Workspace 的 ProjectMember（含 VIEWER），否則 404 / ResourceNotFound (3001) |
-| POST `/board/addColumn` | `{ projectId, title, colorKey }` | 201 / `AddColumnResult`：`{ column: BoardColumnSnapshot（cards 為空陣列）, boardRevision: string }`（2026-11-07 起不再回傳 version、archivedAt 等內部欄位） | 已檢查有效 Project OWNER／EDITOR，transaction 新增 Column 並遞增 revision |
+| POST `/board/addColumn` | `{ projectId, title, colorKey }` | 201 / `AddColumnResult`：`{ column: BoardColumnSnapshot（cards 為空陣列）, boardRevision: string }`（F-1 起含 `version`，不公開 `archivedAt`） | 已檢查有效 Project OWNER／EDITOR，transaction 新增 Column 並遞增 revision |
 | POST `/board/addCard` | `{ columnId, title, description?, categoryId? }`；title trim 後 1–200 字，description 最多 5000 字 | 201 / `CardMutationResult`：`{ card, boardRevision }` | 只允許欄位所屬 Project 的 OWNER／EDITOR，且欄位、Project、Workspace 皆未封存；否則（含 VIEWER）404 / ResourceNotFound (3001)。卡片放在欄位最下面，`boardRevision` +1，只有空白的描述存成 null |
 | PATCH `/board/updateCard` | `{ cardId, title?, description?, categoryId?, expectedVersion }`，title、description、categoryId 至少送一個 | 200 / `CardMutationResult` | 權限同 addCard（含 VIEWER 回 404）。description 不送＝不改、空字串或只有空白＝清空（null）。版本不符 409 / CardVersionConflict (7001)；都沒送 400 / ValidationError (1000)。成功時卡片 `version` 與 `boardRevision` 各 +1 |
-| PATCH `/board/archiveCard` | `{ cardId, expectedVersion }` | 200 / `ArchiveCardResult`：`{ cardId, columnId, boardRevision }` | 權限同 addCard（含 VIEWER 回 404），已封存的卡片也回 404。版本不符 409 / CardVersionConflict (7001)。只能封存，不能刪除，目前沒有還原 |
+| PATCH `/board/archiveCard` | `{ cardId, expectedVersion }` | 200 / `ArchiveCardResult`，含 `{ cardId, columnId, changed, boardRevision }` | 權限同 addCard（含 VIEWER 回 404）。已單獨封存的卡片回 `changed: false`，僅隨整欄隱藏的卡片回 404。仍需封存時若版本不符回 409 / CardVersionConflict (7001)。封存後可透過下方 `PATCH /board/restoreCard` 還原 |
 | PATCH `/board/moveColumn` | `{ columnId, afterColumnId }`；`afterColumnId: null` 代表放在最前面，必須明確送出 | 200 / `MoveColumnResult`：`{ columns: [{ id, position }], boardRevision }`，專案內所有未封存欄位的最新 position | 2026-11-12（Board D-1）完成。權限同 addCard（OWNER／EDITOR，VIEWER 與非成員 404）；`afterColumnId === columnId` 400；`afterColumnId` 不存在、封存或屬於別的專案 409 / ColumnMoveConflict (7004)；不檢查 boardRevision；`boardRevision` +1 並廣播 `board:columnMoved`。見 [Board 規格](../features/board.md) §8.3 |
 
-`GET /board/:projectId` 回傳 `BoardSnapshot`（`packages/contracts/board.ts`）：`{ boardRevision: string, currentUserRole: ProjectRole, categories: CardCategorySnapshot[], columns: [{ id, title, colorKey, position, cards: [{ id, columnId, title, description, categoryId, position, version, createdAt, updatedAt }] }] }`。只含未封存的欄位與卡片；欄位依 position ASC、updatedAt DESC 排序，卡片依 position ASC、updatedAt DESC。`boardRevision` 是 BigInt，以字串傳輸；日期為 ISO 8601。`currentUserRole` 是目前使用者在此專案的角色，前端用來決定 VIEWER 唯讀。成員但所有欄位都已封存時 `columns` 為空陣列；非成員、Project 或 Workspace 已封存、Project 不存在一律 404 / ResourceNotFound (3001)，不透露 Project 是否存在。`addColumn` 回傳的欄位沿用同一個 `BoardColumnSnapshot`。
+`GET /board/:projectId` 回傳 `BoardSnapshot`（`packages/contracts/board.ts`）：`{ boardRevision: string, currentUserRole: ProjectRole, categories: CardCategorySnapshot[], columns: [{ id, title, colorKey, position, version, cards: [{ id, columnId, title, description, categoryId, position, version, createdAt, updatedAt }] }] }`。只含未封存的欄位與卡片；欄位依 position ASC、updatedAt DESC 排序，卡片依 position ASC、updatedAt DESC。`boardRevision` 是 BigInt，以字串傳輸；日期為 ISO 8601。`currentUserRole` 是目前使用者在此專案的角色，前端用來決定 VIEWER 唯讀。成員但所有欄位都已封存時 `columns` 為空陣列；非成員、Project 或 Workspace 已封存、Project 不存在一律 404 / ResourceNotFound (3001)，不透露 Project 是否存在。`addColumn` 回傳的欄位沿用同一個 `BoardColumnSnapshot`。
 
 新增 Column 的 projectId 必須 UUID v4；title trim、非空且最多 80 字元；colorKey 限 coral／mint／amber／violet。position 設為未封存欄位的最大值加 1024（空集合從 1024 開始）。無 membership、VIEWER、Project 或 Workspace 已封存回 403 / RequestError；DTO 錯誤回 400 / ValidationError。
 
@@ -271,30 +271,33 @@ Project 成員清單補充：`GET /project/:projectId/members` 無 membership �
 
 ## Board 欄位管理與封存還原（規劃）
 
-2026-12-13 定案，以下六條路徑尚未實作。詳見 [Board §10](../features/board.md#10-欄位管理與封存還原)。每次查詢與寫入都要驗證 Session、有效的 Project／Workspace 和目前的 OWNER／EDITOR 權限。VIEWER 不可讀取封存清單。兩條固定 GET 路徑要在 `GET /board/:projectId` 之前註冊，避免被當作專案 ID。
+2026-12-13 定案，F-3 已完成 `PATCH /board/updateColumn` 的權限檢查與交易寫入。F-4 在欄位內容實際變更且交易提交後廣播 `board:columnUpdated`。G-1 已完成封存欄位的契約、DTO 與交易。G-3 已接上 `PATCH /board/archiveColumn` 與交易提交後的廣播。H-1 已完成兩條封存清單 GET 路由。H-2 已完成兩項還原交易。H-3 已接上兩條還原 PATCH 路由與提交後的 Socket 廣播。G 與 H 一起上線。下表列出完成後的契約。詳見 [Board §10](../features/board.md#10-欄位管理與封存還原)。每次查詢與寫入都要驗證 Session、有效的 Project／Workspace 和目前的 OWNER／EDITOR 權限。VIEWER 不可讀取封存清單。兩條固定 GET 路徑要在 `GET /board/:projectId` 之前註冊，避免被當作專案 ID。
 
 | 階段 | Method / path | Body 或 query | 成功時的資料 |
 | --- | --- | --- | --- |
-| F | PATCH `/board/updateColumn` | `{ columnId, title, colorKey, expectedVersion }` | 更新後的欄位基本資料含版本、`boardRevision`，前端保留原有卡片 |
-| G | PATCH `/board/archiveColumn` | `{ columnId, expectedVersion, expectedActiveCardIds: string[] }` | `columnId`、`changed`、`boardRevision` |
-| H | PATCH `/board/restoreColumn` | `{ columnId, expectedVersion }` | 實際還原時帶完整欄位與可見卡片、`changed`、`boardRevision` |
-| H | PATCH `/board/restoreCard` | `{ cardId, expectedVersion }` | 實際還原時帶完整卡片、`changed`、`boardRevision` |
+| F | PATCH `/board/updateColumn` | `{ columnId, title, colorKey, expectedVersion }` | `UpdateColumnResult` 回傳 `{ column: { id, title, colorKey, version }, boardRevision }`，前端保留位置與卡片 |
+| G | PATCH `/board/archiveColumn` | `{ columnId, expectedVersion, expectedActiveCardIds: string[] }` | `ArchiveColumnResult` 回傳 `{ columnId, changed, boardRevision }`，重試已封存欄位時 `changed: false` |
+| H | PATCH `/board/restoreColumn` | `{ columnId, expectedVersion }` | `RestoreColumnResult`，實際還原時帶完整 `column` 與可見卡片、`changed: true`、`boardRevision` |
+| H | PATCH `/board/restoreCard` | `{ cardId, expectedVersion }` | `RestoreCardResult`，實際還原時帶完整 `card`、`changed: true`、`boardRevision` |
 | H | GET `/board/archivedColumns` | `{ projectId, keyword?, cursor? }` | `{ items, nextCursor }`，僅已封存的欄位 |
 | H | GET `/board/archivedCards` | `{ projectId, keyword?, cursor? }` | 同上，僅單獨封存的卡片，含原欄已封存者 |
 
 ### 寫入與衝突
 
-- F 起 `BoardColumnSnapshot` 補 `version`，同步更新看板 GET、新增欄位的 201 回應與 `board:columnCreated`。編輯沿用新增的名稱和色票驗證，名稱可重複。還原使用清單項目的版本。
-- 封存欄位時傳入開啟確認框當下的未封存卡片 ID 集合，空欄送 `[]`。交易內按集合比較，忽略順序。假設確認時有 A、B，送出時變成 A、C，仍回 409。前端重載並請使用者再次確認。版本不符同樣回 409，編輯時保留草稿。
+- F-1 已讓看板 GET、新增欄位的 201 回應與 `board:columnCreated` 共用含 `version` 的 `BoardColumnSnapshot`。編輯沿用新增的名稱和色票驗證，名稱可重複。還原使用清單項目的版本。
+- 編輯時帶入開啟表單當下的 `expectedVersion`。取得專案鎖後重驗權限和欄位歸屬。無編輯權限、欄位不存在或已封存回 404 / `ResourceNotFound`。版本不符即使內容相同也回 409 / `ColumnVersionConflict` (7005)。版本相符且名稱、色票都沒有變更時回 200，保留目前的 `version` 與 `boardRevision`。
+- 封存欄位時傳入開啟確認框當下的未封存卡片 ID 集合，空欄送 `[]`。缺少陣列、ID 非 UUID v4 或忽略大小寫後重複均回 400。無權限或欄位不存在回 404。
+- 封存交易先比對欄位版本，不符回 409 / `ColumnVersionConflict` (7005)。再比對卡片 ID 集合，忽略順序。若確認時有 A、B，送出時變成 A、C，回 409 / `ColumnCardsConflict` (7006)。兩種衝突都要重載並請使用者再次確認。
 - 封存或還原先檢查權限，再判斷是否已達目標狀態，仍需變更時才比對版本與確認集合。重複操作回 HTTP 200，`data` 帶 `changed: false`、目標 `columnId` 或 `cardId` 和目前 `boardRevision`。不寫入、不廣播。前端提示已完成並同步最新資料，不能只把本地 revision 調高。
-- 實際封存或還原回 HTTP 200 與 `changed: true`。既有 `PATCH /board/archiveCard` 同步擴充 `changed`，取代上表「已封存回 404」的行為。卡片還原前必須確認原欄可用，原欄已封存時拒絕操作並提示先還原欄位。
+- 實際封存或還原回 HTTP 200 與 `changed: true`。階段 I 已將 `PATCH /board/archiveCard` 納入相同規則，卡片封存與還原在取得專案鎖後都會重驗權限和歸屬。
+- 還原時若目標仍封存且版本已過期，欄位回 409 / `ColumnVersionConflict` (7005)，卡片回 409 / `CardVersionConflict` (7001)。單卡版本相符但原欄仍封存時回 409 / `CardRestoreColumnArchived` (7007)，提示先還原欄位。整欄還原只帶回未單獨封存的卡片。
 - 每次實際異動只增加一次 `boardRevision`，以字串回傳。詳見[交易規則](database-schema.md#111-欄位管理與封存還原規劃)與[事件對照](../architecture/socketio-auth.md#41-欄位管理與封存還原規劃)。
 
 ### 封存清單
 
-- 伺服器以 `keyword` 部分比對欄位名稱或卡片標題，依 `archivedAt DESC, id DESC` 排序，每頁 20 筆。首次省略 `cursor`，`nextCursor` 為字串，末頁回 `null`。切換分頁或關鍵字後從第一頁查起。
-- 游標保存上一頁末筆的時間與 ID。下一頁取時間更早、或時間相同且 ID 更小的資料。即使末筆已被還原，仍可用游標值接續查詢，無須找到該筆資料。
-- 每列含 ID、版本、標題與封存時間。欄位另含色票與未單獨封存的卡片數。卡片另含原欄位 ID、名稱、色票與封存狀態。兩種清單都不需要封存者。
+- 伺服器將 `keyword` 去除前後空白後，對欄位名稱或卡片標題做不分大小寫的部分比對。空字串不篩選，最長 200 字元，`%`、`_` 和反斜線按字面搜尋。依 `archivedAt DESC, id DESC` 排序，每頁 20 筆。首次省略 `cursor`，`nextCursor` 為字串，末頁回 `null`。切換分頁或關鍵字後從第一頁查起。
+- 前端原樣傳回 `nextCursor`，格式錯誤回 400。游標保存上一頁末筆的 UTC 時間（毫秒精度）與 UUID v4。下一頁取時間更早、或時間相同且 ID 更小的資料。即使末筆已被還原，仍可用游標值接續查詢，無須找到該筆資料。
+- 兩種清單每列均含 `id`、`version`、`title` 與 `archivedAt`。欄位另含 `colorKey` 與 `activeCardCount`（還原整欄會出現的卡片數）。單獨封存的卡片另含 `column: { id, title, colorKey, archived }`。若 `column.archived` 為真，需先還原原欄位。
 
 ## Swagger 與待辦
 
@@ -302,4 +305,4 @@ Swagger 位於 `/api/docs`（僅於 `NODE_ENV=development` 啟用）。既有 Au
 
 Auth 手寫 error schema 已改為 object，但 additionalProperties 仍描述成字串陣列，實際應是 `{ value, messages }` 的 FieldError。可重用 typed response decorators 尚未完成，因此目前以本文件、contracts 和執行程式共同核對 API，不把 Swagger 視為完整唯一真相。
 
-尚未實作的功能包括：Google OAuth、忘記／重設密碼、修改帳號 Email、寄信狀態查詢、通知 query DTO、邀請取消、Workspace／Project 成員角色調整與移除、Project detail／編輯／封存、Board 欄位編輯／封存、封存清單與還原。分批優先順序與 SVG 設計邊界見[進度與已知缺口](../progress.md)。
+尚未實作的功能包括：Google OAuth、忘記／重設密碼、修改帳號 Email、寄信狀態查詢、通知 query DTO、邀請取消、Workspace／Project 成員角色調整與移除、Project detail／編輯／封存。分批優先順序與 SVG 設計邊界見[進度與已知缺口](../progress.md)。

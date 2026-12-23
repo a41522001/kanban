@@ -2,7 +2,7 @@
 
 日期：2026-10-30。狀態：**階段 A、A+（類別）、B、C 完成**（C：2026-11-09）；D 完成（D-3、D-4：2026-11-16）（§8，2026-11-11 grill Q1–Q14，Q15–Q17 於 11-12～11-13 補充）。
 
-2026-12-13 確認[欄位管理與封存還原](#10-欄位管理與封存還原)（階段 E～I）。§1～9 保留 A～D 的實作紀錄，後續調整以 §10 為準。交付狀態見[進度](../progress.md)。
+2026-12-13 確認[欄位管理與封存還原](#10-欄位管理與封存還原)（階段 E～I）。§1～9 保留 A～D 的實作紀錄，後續調整以 §10 為準。2026-12-14 完成階段 E 新增欄位前端，交付狀態見[進度](../progress.md)。
 
 本文取代 2026-09 撰寫、彼此衝突的四份舊規格（Board API 與 WebSocket、看板拖曳與滑動、Project 拖曳與 Redis Lock、Kanban Domain）。規則由使用者以 grill 逐項確認（Q1–Q19）。舊規格仍有用的內容已併入本文（§4.5、§6.1、§8），2026-10-30 刪除，需要時可從 git 歷史查看。
 
@@ -21,11 +21,11 @@
 | **B** | 拖曳卡片（同欄、跨欄）並存檔 | 重新整理後順序保留 |
 | C | 多人即時同步 | 看到別人的修改 |
 | D | 欄位拖曳存檔與同步；卡片拖曳鎖與「有人正在移動」提示（§8） | 協作時不亂 |
-| E | 新增欄位前端 | 空看板和既有看板都可新增 |
-| F | 編輯欄位 | 名稱與色票可修改並同步 |
-| G | 封存欄位 | 確認後隱藏整欄，保留各卡片狀態 |
-| H | 封存管理 | 可查詢及還原欄位、卡片，與 G 一起上線 |
-| I | 協作與整合驗收 | 驗證併發、斷線、權限和草稿處理 |
+| E | [新增欄位前端](../../frontend/src/components/board/DialogColumnForm.vue)（2026-12-14 完成） | 空看板和既有看板都可新增，只有送出表單的分頁捲到新欄位 |
+| F | 編輯欄位（2026-12-14 完成 F-1 欄位版本與共用契約，2026-12-19 完成 F-2 DTO 與 Controller、F-3 權限檢查與樂觀鎖寫入、F-4 事件廣播與接收、F-5 後端測試、F-6 編輯表單與 API 串接、F-7 多人同步與草稿保護驗收） | 名稱與色票可修改並同步 |
+| G | 封存欄位（2026-12-20 本機完成 G-1～G-5，與 H 一起上線） | 確認後隱藏整欄，保留各卡片狀態 |
+| H | 封存管理與還原（2026-12-22 本機完成 H-1～H-5） | 已完成清單與還原 API、交易、廣播和看板接收。已完成封存管理 Sheet、清單查詢及兩種還原操作，與 G 一起上線 |
+| I | 協作與整合驗收（2026-12-22 本機完成） | 驗證併發、斷線、權限和草稿處理，補齊單卡重複封存行為 |
 | 之後 | Checklist、到期日、成員、活動紀錄 | — |
 
 ## 3. 權限（Q7）
@@ -117,7 +117,7 @@
 {
   boardRevision: string; // BigInt 以字串傳輸
   columns: Array<{
-    id; title; colorKey; position;
+    id; title; colorKey; position; version;
     cards: Array<{ id; columnId; title; description; position; version; createdAt; updatedAt }>;
   }>;
 }
@@ -134,7 +134,7 @@
 | --- | --- | --- | --- |
 | 新增 | `POST /board/addCard` | `{ columnId, title, description? }` | 完整卡片、`boardRevision` |
 | 編輯 | `PATCH /board/updateCard` | `{ cardId, title?, description?, expectedVersion }` | 完整卡片、`boardRevision` |
-| 封存 | `PATCH /board/archiveCard` | `{ cardId, expectedVersion }` | `cardId`、`columnId`、`boardRevision` |
+| 封存 | `PATCH /board/archiveCard` | `{ cardId, expectedVersion }` | `cardId`、`columnId`、`changed`、`boardRevision` |
 | 移動（B） | `PATCH /board/moveCard` | `{ cardId, toColumnId, afterCardId }` | 完整卡片、`boardRevision` |
 
 - 對已封存的欄位新增卡片：404。
@@ -196,18 +196,21 @@ Socket 事件遺失、亂序或斷線都不會讓資料出錯。因此 C 不需�
 
 - （Q2）修改一律走 HTTP；`BoardService` 在 `$transaction` 成功回傳**之後**才廣播到 `project:{projectId}`，HTTP 回應不變。不採用 Socket 指令＋ack。
 - （Q1）事件帶完整資料，格式與 HTTP 回應相同，前端沿用套用 API 回應的函式；只有漏號或重連時重新載入整個看板。
-- （Q3）**`boardRevision` +1 就一定要發事件**，否則其他人會誤判漏號。階段 C 共 6 種：
+- （Q3）**`boardRevision` +1 就一定要發事件**，否則其他人會誤判漏號。下表列出已接上的事件。
 
 | 修改 | 事件 | payload |
 | --- | --- | --- |
 | `addColumn` | `board:columnCreated` | 新欄位、`boardRevision` |
+| `updateColumn` | `board:columnUpdated` | 欄位 ID、名稱、色票、版本和 `boardRevision`。內容未變或交易失敗時不發事件。 |
+| `archiveColumn` | `board:columnArchived` | `columnId`、`changed: true`、`boardRevision`。重複封存不發事件。 |
+| `moveColumn` | `board:columnMoved` | 全部可見欄位的 ID、位置和 `boardRevision`（§8.3） |
 | `addCard` | `board:cardCreated` | 完整卡片、`boardRevision` |
 | `updateCard` | `board:cardUpdated` | 完整卡片、`boardRevision` |
-| `archiveCard` | `board:cardArchived` | `cardId`、`columnId`、`boardRevision` |
+| `archiveCard` | `board:cardArchived` | `cardId`、`columnId`、`changed: true`、`boardRevision`。重複封存不發事件。 |
 | `moveCard` | `board:cardMoved` | 完整卡片、`boardRevision` |
 | `addCategory`（新名稱） | `board:categoryCreated` | 類別、`boardRevision`；沿用既有名稱時 revision 不變，不發事件 |
 
-之後新增會讓 revision +1 的修改時，同時新增事件。`moveColumn` → `board:columnMoved`（階段 D，§8.3）。階段 F～H 的四個新事件見 [Socket.IO §4.1](../architecture/socketio-auth.md#41-欄位管理與封存還原規劃)。
+上表事件都會在 HTTP 回應資料之外加上 `projectId`。階段 F～H 的事件細節見 [Socket.IO §4.1](../architecture/socketio-auth.md#41-欄位管理與封存還原規劃)。
 
 - （Q4）廣播給 room 內所有人（含發送者）。發送者會同時收到 HTTP 回應與事件，先到的套用，後到的因 `boardRevision` 小於或等於目前值而忽略。不在請求中傳 socket id；同一個人的其他分頁自然收到更新。
 
@@ -356,12 +359,12 @@ D 不改變資料正確性的做法：正確性仍由 PostgreSQL（`boardRevisio
 
 ### 10.1 新增與編輯欄位
 
-- **新增**。OWNER／EDITOR 可在最後一欄右側點虛線「新增欄位」，手機可橫向捲到末端。沒有任何可見欄位時，空狀態提供「新增欄位」和「封存管理」。允許同名，不另設欄位數上限。
+- **新增**。OWNER／EDITOR 可在最後一欄右側點虛線「新增欄位」，手機可橫向捲到末端。沒有任何可見欄位時，空狀態提供「新增欄位」與「封存管理」。允許同名，不另設欄位數上限。
 - **表單**。開啟後聚焦名稱，去除頭尾空白後須為 1～80 字。空白時停用送出，過長或欄位驗證失敗時在欄位下方提示。桌面 Dialog 寬 520px，手機左右各留 16px。
 - **色票**。依序使用 `coral`、`mint`、`amber`、`violet`，新增預選 `coral`。桌面一列四個，手機兩列各兩個。只顯示顏色，選取時加勾號和外框，保留無障礙名稱。
 - **送出**。送出中顯示 loading，鎖定表單和關閉操作，避免重複提交。伺服器失敗顯示 Toast 並保留輸入。手動關閉新增表單後清空名稱，重開時恢復預設色。
 - **新增成功**。沿用 `POST /board/addColumn` 與 `board:columnCreated`。關閉表單、顯示成功 Toast，在最右側顯示新欄位。只有發出請求的分頁捲到新欄位，同帳號的其他分頁也維持原位置。即使 Socket 先抵達，發起分頁仍只執行一次成功提示與捲動。
-- **編輯**。欄首 `⋯` 提供「編輯欄位」和「封存欄位」。編輯沿用同一表單，帶入原名稱、色票及版本。成功後原地更新欄首，保留卡片和位置。遇到版本衝突提示取得最新內容，保留草稿，不自動覆寫。
+- **編輯**。OWNER／EDITOR 可從欄首 `⋯` 選擇「編輯欄位」或「封存欄位」。編輯沿用同一表單，帶入原名稱、色票及版本。名稱去除頭尾空白後和原值一致且色票未變時，停用「儲存變更」。成功後原地更新欄首，保留卡片和位置。多人編輯時依 §10.4 處理草稿。
 
 設計依據見[表單規範](../../design/README.md#新增欄位)、[桌面 SVG](../../design/board-add-column-dialog.svg)、[手機 SVG](../../design/board-add-column-dialog-mobile.svg) 和 [Figma Generator v19](../../figma-plugin/README.md#v19-新增欄位)。
 
@@ -374,11 +377,25 @@ D 不改變資料正確性的做法：正確性仍由 PostgreSQL（`boardRevisio
 | 單獨封存卡片 | 沿用既有封存操作。卡片進入「卡片」分頁，之後封存原欄位仍可查到。 |
 | 還原卡片 | 追加到原欄位最下方。若原欄位已封存，顯示「原欄位已封存」，停用還原並引導先還原欄位。後端也要檢查，不能自動還原父欄或改放其他欄。 |
 
+H-2 已完成[欄位還原](../../backend/src/modules/board/column/boardColumn.service.ts)和[卡片還原](../../backend/src/modules/board/card/card.service.ts)的後端交易。取得專案鎖後重新確認編輯權限與歸屬。若已還原，回傳 `changed: false` 和目前看板序號。仍需還原時才比對版本並計算末端位置。原欄仍封存時，單卡還原回 409 / `CardRestoreColumnArchived`（7007）。
+
+H-3 已在 [BoardController](../../backend/src/modules/board/board.controller.ts) 接上兩條還原 PATCH 路由。交易提交且 `changed: true` 時，向專案廣播一次 `board:columnRestored` 或 `board:cardRestored`。整欄還原包含可見卡片，不逐張廣播。看板透過 [boardSync](../../frontend/src/views/projectView/boardSync.ts) 依序套用事件，缺少原欄時重新載入。
+
 **封存欄位要二次確認**。對話框顯示欄位名稱、目前未封存的卡片數量，說明整欄會隱藏且可從封存管理還原。開啟當下固定欄位版本與未封存卡片 ID 集合，送出時使用這份快照。若期間有卡片移入、移出、新增、封存或還原導致集合不同，即使總數相同也要重新確認。只改卡片文字或順序不影響這次確認。
+
+G-1 已在 [BoardColumnService](../../backend/src/modules/board/column/boardColumn.service.ts) 實作封存交易，並以 [PostgreSQL 整合測試](../../backend/test/boardColumn.e2e.spec.ts) 驗證。G-2 已讓既有看板寫入在取得專案鎖後重驗權限與資源狀態。G-3 已接上 `PATCH /board/archiveColumn`。交易提交且整欄首次封存時，向該專案廣播一次 `board:columnArchived`。前端經 `boardSync` 移除整欄，找不到目標欄時背景重載。
+
+G-4 已接上[封存確認視窗](../../frontend/src/components/board/DialogArchiveColumn.vue)。送出期間停用確認與關閉操作。HTTP 成功和 Socket 事件共用 `boardSync` 去重，僅 HTTP 成功時提示一次。若已被封存（`changed: false`），提示並重載看板，不套用回傳的版本號。欄位版本或卡片集合衝突（409 / 7005、7006）時關閉視窗並重載，需重新開啟確認。網路錯誤可在原視窗重試。G-5 已完成[多人同步與草稿保護](#104-多人操作與草稿)。G 與 H 一起上線。
+
+- 新增卡片重查目標欄。編輯、封存與移動卡片重查卡片及目前所在欄，移動還要確認目標欄仍在同一專案且未封存。若卡片已移到另一個可見欄位，封存回應與事件使用最新 `columnId`。
+- 移動欄位先重查被移動的欄位。若指定的前一欄已封存，沿用 409 / `ColumnMoveConflict`。
+- 新增欄位與類別重查專案、工作區與操作者角色。同名類別若已由別人建立，沿用既有類別與目前序號，不重複廣播。
 
 ### 10.3 封存管理
 
-桌面入口在看板右上角「專案成員」旁，從右側開啟 Sheet。手機入口放在 `⋯`，使用全螢幕 Sheet。只有 OWNER／EDITOR 看得到入口並能查詢。
+H-1 已完成[封存清單與還原契約](../../packages/contracts/board.ts)、查詢及還原 DTO，以及[封存欄位與卡片清單 API](../reference/http-api.md#封存清單)。每次翻頁都會在同一份資料庫快照中重新確認編輯權限並讀取該頁，不更動看板版本或廣播事件。
+
+H-4 已完成[封存管理 Sheet](../../frontend/src/components/board/ArchiveSheet.vue) 與[清單查詢](../../frontend/src/components/board/useArchiveList.ts)。桌面從看板右上角帳號選單旁的「封存管理」開啟右側 Sheet。手機從 `⋯` 開啟全螢幕 Sheet。只有 OWNER／EDITOR 看得到入口並能查詢。H-5 已串接[欄位及卡片還原 API](../../frontend/src/services/board.ts)。
 
 | 分頁 | 每列內容 |
 | --- | --- |
@@ -386,13 +403,24 @@ D 不改變資料正確性的做法：正確性仍由 PostgreSQL（`boardRevisio
 | 卡片 | 卡片標題、原欄位名稱與色票、原欄位是否已封存、封存時間、還原 |
 
 - 省略封存者。搜尋只查目前分頁的標題，輸入停止 300ms 後送到後端做部分比對。依封存時間由新到舊，每頁 20 筆，按「載入更多」接續查詢。
-- 還原一次點擊即可。成功後移除該列並顯示 Toast，保持 Sheet 開啟。還原欄位後，原本受阻的卡片也要能還原。
+- 開啟時先查欄位，切換分頁會清空搜尋並從第一頁開始。載入更多或更新失敗時保留原清單，可按「重試」。降為 VIEWER 或切換專案時關閉 Sheet，忽略舊查詢的回應。
+- 點一次「還原」即送出該列 ID 與版本。請求期間停用還原與關閉操作。成功後移除該列，保持 Sheet 開啟。還原欄位後，原本受阻的卡片即可還原。
+- HTTP 的實際還原結果與 Socket 事件共用 `boardSync` 去重，僅 HTTP 回應顯示一次提示。若回傳 `changed: false`，提示已還原並重新載入看板與清單。晚到的舊回應不能移除後來再次封存的新版。
+- 收到版本衝突或原欄位已封存（409）時提示原因並重載，讓使用者重新確認，不自動重送。權限不足或找不到資源時關閉 Sheet 並重新確認權限。網路錯誤可在原清單重試。
 - 有相關異動時，看板直接套用事件。已開啟的 Sheet 背景更新目前分頁已載入的範圍，保留關鍵字與捲動位置。關閉時不查詢，下次開啟再取最新清單。
 
 ### 10.4 多人操作與草稿
 
+G-5 的草稿保留在目前開啟的表單中。收到封存事件、斷線重連或寫入回 404 後重載看板，都依最新看板判斷欄位與卡片是否仍存在。若確認已封存，編輯草稿改為唯讀，關閉視窗前可以複製。關閉視窗、切換專案或失去編輯權限後不保存草稿。
+
+[新增卡片](../../frontend/src/components/board/DialogAddCard.vue) 保留標題、描述與類別。原目標消失後，使用者必須手動改選欄位。即使只剩一欄，或空看板後來又有新欄位，也不自動選取。
+
 | 情境 | 預期處理 |
 | --- | --- |
+| 編輯欄位時收到新版，表單尚未修改 | 沿用卡片詳情的規則，同步名稱、色票與版本。下一次儲存使用更新後的 `expectedVersion`。 |
+| 名稱或色票已修改，收到新版或儲存回 409 / 7005 | 保留草稿並停用儲存。若看板還沒有新版就背景重載。使用者按「載入最新內容」才替換草稿。只改色票也算修改。 |
+| 儲存中先收到自己的欄位更新事件 | 先更新看板，等待 HTTP 成功再關閉表單並提示一次。較晚抵達的舊回應不會覆蓋更新的欄位。 |
+| 編輯中的欄位被拖曳 | 保留草稿，依欄位 ID 繼續編輯。位置變動不增加欄位版本。 |
 | 編輯中的欄位、卡片或卡片所屬欄位被別人封存 | 尚未修改就關閉並提示。已有修改則保留草稿，說明封存狀態、停用儲存，允許複製文字。 |
 | 新增卡片時目標欄位被封存 | 保留草稿，讓使用者另選可用欄位。沒有可選欄位時停用送出，仍可複製文字。 |
 | 拖曳時收到封存事件 | 沿用 §7.3 佇列，放開後再處理。存檔時後端重查來源、目標與卡片狀態。失敗時提示並重新載入已提交的看板。 |
@@ -404,7 +432,9 @@ D 不改變資料正確性的做法：正確性仍由 PostgreSQL（`boardRevisio
 
 欄位和卡片的編輯、封存、還原在實際變更時各增加目標 `version` 一次。拖曳只改位置。一次異動在同一交易增加一次 `boardRevision`，提交後廣播一次。重複封存或還原若已是目標狀態，回 `200` 與 `changed: false`，不增加版本或廣播。細節見 [HTTP 契約](../reference/http-api.md#board-欄位管理與封存還原規劃)、[Socket.IO 同步](../architecture/socketio-auth.md#41-欄位管理與封存還原規劃) 和[資料庫規則](../reference/database-schema.md#111-欄位管理與封存還原規劃)。
 
-每階段都要連同同步行為與對應測試交付，I 再整合驗收。以下為待驗證項目。
+2026-12-22 階段 I 本機驗收完成。[單卡封存與還原](../../backend/src/modules/board/card/card.service.ts) 取得專案鎖並重驗權限後，依卡片本身的封存狀態辨認重試。已單獨封存的卡片重送封存時回 200 與 `changed: false`，取代 A-5 的 404。若卡片僅隨整欄隱藏，仍拒絕單獨封存並回 404。
+
+[Playwright 回歸測試](../../frontend/e2e/board.spec.ts) 模擬 HTTP 與 Socket。另以兩個獨立登入的瀏覽器環境連到本機 NestJS、PostgreSQL 和 Redis，實測拖曳中目標欄封存、草稿保留、斷線重連、同時還原、降權與移出專案。手機版使用 Chromium 窄視窗。
 
 | 層級 | 必驗情境 |
 | --- | --- |

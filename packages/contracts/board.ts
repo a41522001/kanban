@@ -89,8 +89,85 @@ export interface BoardColumnSnapshot {
   title: string;
   colorKey: BoardColumnColorKey;
   position: number;
+  /** 欄位的內容版本。拖曳欄位或移動卡片不改變此值。 */
+  version: number;
   cards: BoardCardSnapshot[];
 }
+
+/** 編輯欄位，帶回開啟表單時的版本。 */
+export interface UpdateBoardColumnRequest {
+  columnId: string;
+  title: string;
+  colorKey: BoardColumnColorKey;
+  expectedVersion: number;
+}
+
+/** 只合併欄位內容，保留看板上的位置與卡片。 */
+export interface UpdateColumnResult {
+  column: Pick<BoardColumnSnapshot, 'id' | 'title' | 'colorKey' | 'version'>;
+  boardRevision: string;
+}
+
+/** 開啟封存確認框時固定此快照，送出時不可從最新看板重建。 */
+export interface ArchiveBoardColumnRequest {
+  columnId: string;
+  expectedVersion: number;
+  /** 未封存的卡片 ID，忽略順序，空欄傳 []。 */
+  expectedActiveCardIds: string[];
+}
+
+export interface ArchiveColumnResult {
+  columnId: string;
+  /** false 表示欄位先前已封存；此時 boardRevision 不是新事件的序號。 */
+  changed: boolean;
+  boardRevision: string;
+}
+
+/** 封存管理兩個分頁共用。切換分頁或搜尋詞時，從第一頁重新查詢。 */
+export interface BoardArchiveQuery {
+  projectId: string;
+  keyword?: string;
+  cursor?: string;
+}
+
+export interface BoardArchivePage<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export interface ArchivedColumnItem
+  extends Pick<BoardColumnSnapshot, 'id' | 'title' | 'colorKey' | 'version'> {
+  archivedAt: string;
+  /** 整欄還原後會出現的卡片數，不含單獨封存的卡片。 */
+  activeCardCount: number;
+}
+
+export interface ArchivedCardItem
+  extends Pick<BoardCardSnapshot, 'id' | 'title' | 'version'> {
+  archivedAt: string;
+  column: Pick<BoardColumnSnapshot, 'id' | 'title' | 'colorKey'> & {
+    archived: boolean;
+  };
+}
+
+export type RestoreBoardColumnRequest = Pick<
+  UpdateBoardColumnRequest,
+  'columnId' | 'expectedVersion'
+>;
+
+export interface RestoreCardRequest {
+  cardId: string;
+  expectedVersion: number;
+}
+
+/** 只有實際還原會產生新事件。重試回傳的 revision 不可直接推進本地看板。 */
+export type RestoreColumnResult =
+  | ({ changed: true } & AddColumnResult)
+  | { changed: false; columnId: string; boardRevision: string };
+
+export type RestoreCardResult =
+  | ({ changed: true } & CardMutationResult)
+  | { changed: false; cardId: string; boardRevision: string };
 
 /** `GET /board/:projectId` 的回傳。 */
 export interface BoardSnapshot {
@@ -139,6 +216,7 @@ export interface ArchiveCardRequest {
 
 /** 封存卡片的回傳：前端用 cardId、columnId 把卡片從畫面上移除。 */
 export interface ArchiveCardResult {
+  changed: boolean;
   cardId: string;
   columnId: string;
   boardRevision: string;

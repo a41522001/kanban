@@ -6,6 +6,7 @@ import WorkspaceView from '@/views/workspaceView/WorkspaceView.vue';
 import { useUserStore } from '@/stores/user';
 import { useNotificationStore } from '@/stores/notification';
 import { ensureConnected } from '@/services/socket';
+import { donationsEnabled } from '@/constants/donation';
 
 import CheckEmailView from '@/views/checkEmailView/CheckEmailView.vue';
 import EmailVerifyView from '@/views/emailVerifyView/EmailVerifyView.vue';
@@ -65,6 +66,13 @@ const routes = [
     name: 'googleSignup',
     meta: { public: true },
     component: () => import('@/views/googleSignupView/GoogleSignupView.vue'),
+  },
+  {
+    path: '/donate',
+    name: 'donate',
+    ...(donationsEnabled
+      ? { component: () => import('@/views/donationView/DonationView.vue'), meta: { public: true } }
+      : { redirect: { name: 'workspace' } }),
   },
   {
     path: '/projects/:projectId',

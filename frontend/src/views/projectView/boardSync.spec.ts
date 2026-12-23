@@ -29,6 +29,7 @@ const column = (id: string, position: number, cards: BoardCardSnapshot[] = []): 
   title: id,
   colorKey: 'coral',
   position,
+  version: 1,
   cards,
 });
 
@@ -132,12 +133,38 @@ describe('applyBoardChange', () => {
     expect(applyBoardChange(state, moved(card('a', 'missing', 1024)))).toBe(false);
   });
 
+  it('封存整欄時保留其他欄與卡片，最後一欄也可移除', () => {
+    const state = createState();
+    const remaining = state.columns[1];
+    const archive = (columnId: string, boardRevision: string) =>
+      applyBoardChange(state, {
+        kind: 'columnArchived',
+        result: { columnId, changed: true, boardRevision },
+      });
+
+    expect(archive('todo', '11')).toBe(true);
+    expect(state.columns).toEqual([remaining]);
+    expect(cardIds(state, 'done')).toEqual(['c']);
+    expect(archive('done', '12')).toBe(true);
+    expect(state.columns).toEqual([]);
+  });
+
+  it('封存事件找不到對應欄位時要求重載，不移除其他欄位', () => {
+    const state = createState();
+    const applied = applyBoardChange(state, {
+      kind: 'columnArchived',
+      result: { columnId: 'missing', changed: true, boardRevision: '11' },
+    });
+    expect(applied).toBe(false);
+    expect(state).toEqual(createState());
+  });
+
   it('封存卡片：從所在欄位移除', () => {
     const state = createState();
 
     applyBoardChange(state, {
       kind: 'cardArchived',
-      result: { cardId: 'b', columnId: 'todo', boardRevision: '11' },
+      result: { changed: true, cardId: 'b', columnId: 'todo', boardRevision: '11' },
     });
 
     expect(cardIds(state, 'todo')).toEqual(['a']);
@@ -154,6 +181,34 @@ describe('applyBoardChange', () => {
     applyBoardChange(state, change);
 
     expect(state.columns.map((item) => item.id)).toEqual(['todo', 'doing', 'done']);
+  });
+
+  it('編輯欄位只更新名稱、色票和版本，保留原位置與卡片', () => {
+    const state = createState();
+    const cards = state.columns[0]?.cards;
+    const updated = { id: 'todo', title: '待驗收', colorKey: 'mint', version: 2 } as const;
+
+    const applied = applyBoardChange(state, {
+      kind: 'columnUpdated',
+      result: { column: updated, boardRevision: '11' },
+    });
+
+    expect(applied).toBe(true);
+    expect(state.columns[0]).toEqual({ ...updated, position: 1024, cards });
+    expect(state.columns[0]?.cards).toBe(cards);
+    expect(cardIds(state, 'todo')).toEqual(['a', 'b']);
+  });
+
+  it('編輯事件找不到對應欄位時要求重載', () => {
+    const applied = applyBoardChange(createState(), {
+      kind: 'columnUpdated',
+      result: {
+        column: { id: 'missing', title: '待驗收', colorKey: 'mint', version: 2 },
+        boardRevision: '11',
+      },
+    });
+
+    expect(applied).toBe(false);
   });
 
   it('新增類別依名稱排序（不分大小寫），重複收到不會重複加入', () => {
@@ -263,7 +318,78 @@ describe('createBoardSync', () => {
 
   const archived = (revision: string): BoardChange => ({
     kind: 'cardArchived',
-    result: { cardId: 'x', columnId: 'todo', boardRevision: revision },
+    result: { changed: true, cardId: 'x', columnId: 'todo', boardRevision: revision },
+  });
+
+  it('拖曳中收到整欄封存，等移動結果與快照載入完畢才按版本套用一次', () => {
+    const { sync, apply, state, reload } = setup();
+    const board = createState();
+    apply.mockImplementation((change) => applyBoardChange(board, change));
+    const archive: BoardChange = {
+      kind: 'columnArchived',
+      result: { columnId: 'todo', changed: true, boardRevision: '12' },
+    };
+    sync.pause('dragging');
+    sync.receive('p1', archive);
+    sync.pause('loading');
+    sync.receive('p1', moved(card('a', 'done', 2048), '11'));
+    sync.resume('dragging');
+    expect(apply).not.toHaveBeenCalled();
+    sync.resume('loading');
+    sync.receive('p1', archive);
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(state.revision).toBe('12');
+    expect(board.columns.map((item) => item.id)).toEqual(['done']);
+    expect(cardIds(board, 'done')).toEqual(['c', 'a']);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('拖曳期間先收到單卡再收到整欄還原，依版本補回卡片並忽略重複事件', () => {
+    const { sync, state, apply, reload } = setup();
+    const board = createState();
+    apply.mockImplementation((change) => applyBoardChange(board, change));
+    const restoredColumn: BoardChange = {
+      kind: 'columnRestored',
+      result: {
+        changed: true,
+        boardRevision: '11',
+        column: { ...column('review', 3072, [card('d', 'review', 1024)]), version: 3 },
+      },
+    };
+    const restoredCard: BoardChange = {
+      kind: 'cardRestored',
+      result: { changed: true, boardRevision: '12', card: card('e', 'review', 2048) },
+    };
+
+    sync.pause('dragging');
+    sync.receive('p1', restoredCard);
+    sync.receive('p1', restoredColumn);
+    expect(apply).not.toHaveBeenCalled();
+    sync.resume('dragging');
+    sync.receive('p1', restoredColumn);
+    sync.receive('p1', restoredCard);
+
+    expect(board.columns.map((item) => item.id)).toEqual(['todo', 'done', 'review']);
+    expect(board.columns[2]?.version).toBe(3);
+    expect(cardIds(board, 'review')).toEqual(['d', 'e']);
+    expect(state.revision).toBe('12');
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('收到單卡還原但缺少原欄時重載，保留目前版本', () => {
+    const { sync, state, apply, reload } = setup();
+    const board = createState();
+    apply.mockImplementation((change) => applyBoardChange(board, change));
+
+    sync.receive('p1', {
+      kind: 'cardRestored',
+      result: { changed: true, boardRevision: '11', card: card('d', 'missing', 1024) },
+    });
+
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(state.revision).toBe('10');
+    expect(board).toEqual(createState());
   });
 
   it('next：套用並更新 revision', () => {

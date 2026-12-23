@@ -1,4 +1,17 @@
 export const zhTW = {
+  donation: {
+    support: '支持 Flowboard',
+    back: '返回 Flowboard',
+    title: '支持 Flowboard',
+    description: 'Flowboard 是免費的開源專案。你的自願贊助將幫助專案持續改善與維護。',
+    chooseAmount: '選擇贊助金額',
+    amountLabel: '自訂金額（新臺幣）',
+    amountHint: '請輸入大於 0 的整數金額。',
+    checkout: '前往付款',
+    processing: '正在建立訂單…',
+    paymentNotice: '接下來將前往藍新金流付款頁面。',
+    checkoutFailed: '暫時無法建立贊助訂單，請稍後再試。',
+  },
   brand: {
     name: 'Flowboard',
     tagline: 'FLOWBOARD / REAL-TIME COLLABORATION',

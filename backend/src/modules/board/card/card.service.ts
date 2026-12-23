@@ -8,16 +8,39 @@ import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type {
   ArchiveCardResult,
   CardMutationResult,
+  RestoreCardResult,
 } from '@kanban/contracts/board';
 import { AddCardDto } from '../dto/addCard.dto';
 import { UpdateCardDto } from '../dto/updateCard.dto';
 import { ArchiveCardDto } from '../dto/archiveCard.dto';
+import type { RestoreCardDto } from '../dto/restoreCard.dto';
 import { MoveCardDto } from '../dto/moveCard.dto';
 import type { Prisma } from '@/generated/prisma/client';
-import { positionBetween } from '../boardPosition';
+import { POSITION_STEP, positionBetween } from '../boardPosition';
 import { toCardSnapshot } from '../board.mappers';
 
-/** 卡片：新增、編輯、封存、移動（Board 規格 §4、§5）。 */
+const cardNotFound = () =>
+  new AppException({
+    status: HttpStatus.NOT_FOUND,
+    message: '找不到卡片或你沒有存取權限',
+    code: ApiCode.ResourceNotFound,
+  });
+
+const columnNotFound = () =>
+  new AppException({
+    status: HttpStatus.NOT_FOUND,
+    message: '找不到欄位或你沒有存取權限',
+    code: ApiCode.ResourceNotFound,
+  });
+
+const cardVersionConflict = () =>
+  new AppException({
+    status: HttpStatus.CONFLICT,
+    message: '卡片已被其他人修改，請重新載入',
+    code: ApiCode.CardVersionConflict,
+  });
+
+/** 卡片：新增、編輯、封存、還原、移動（Board 規格 §4、§5、§10）。 */
 @Injectable()
 export class CardService {
   constructor(
@@ -36,13 +59,7 @@ export class CardService {
       dto.columnId,
       userId,
     );
-    if (projectAuth === null) {
-      throw new AppException({
-        status: HttpStatus.NOT_FOUND,
-        message: '找不到欄位或你沒有存取權限',
-        code: ApiCode.ResourceNotFound,
-      });
-    }
+    if (!projectAuth) throw columnNotFound();
     const projectId = projectAuth.projectId;
     if (dto.categoryId) {
       await this.cardCategoryService.assertCategoryInProject(
@@ -51,6 +68,13 @@ export class CardService {
       );
     }
     const result = await this.prismaService.$transaction(async (tx) => {
+      const revisionBefore = await this.boardRepository.lockBoardRevision(
+        projectId,
+        tx,
+      );
+      if (revisionBefore === null) throw columnNotFound();
+      await this.assertEditableColumn(dto.columnId, projectId, userId, tx);
+
       const revision = await this.boardRepository.incrementBoardRevision(
         projectId,
         tx,
@@ -100,18 +124,7 @@ export class CardService {
       });
     }
 
-    const editableCard = await this.boardRepository.findEditableCard(
-      dto.cardId,
-      userId,
-    );
-    if (editableCard === null) {
-      throw new AppException({
-        status: HttpStatus.NOT_FOUND,
-        message: '找不到卡片或你沒有存取權限',
-        code: ApiCode.ResourceNotFound,
-      });
-    }
-    const projectId = editableCard.column.projectId;
+    const projectId = await this.getCardProjectId(dto.cardId, userId);
     // null removes the category; only a real id needs the same-project check.
     if (dto.categoryId) {
       await this.cardCategoryService.assertCategoryInProject(
@@ -121,6 +134,8 @@ export class CardService {
     }
 
     const result = await this.prismaService.$transaction(async (tx) => {
+      await this.lockAndRecheckCard(dto.cardId, projectId, userId, tx);
+
       const revision = await this.boardRepository.incrementBoardRevision(
         projectId,
         tx,
@@ -137,13 +152,7 @@ export class CardService {
         tx,
       );
 
-      if (count === 0) {
-        throw new AppException({
-          status: HttpStatus.CONFLICT,
-          message: '卡片已被其他人修改，請重新載入',
-          code: ApiCode.CardVersionConflict,
-        });
-      }
+      if (count === 0) throw cardVersionConflict();
       const card = await this.boardRepository.findCardSnapshot(dto.cardId, tx);
       return {
         boardRevision: revision.toString(),
@@ -159,56 +168,147 @@ export class CardService {
     return result;
   }
 
-  /** 封存卡片；版本不符時回 409 */
+  /** 封存與還原共用同一把專案鎖。等鎖期間，權限、卡片位置或封存狀態都可能改變。 */
+  private async lockArchiveTarget(
+    cardId: string,
+    projectId: string,
+    userId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const revision = await this.boardRepository.lockBoardRevision(
+      projectId,
+      tx,
+    );
+    if (revision === null) throw cardNotFound();
+    const current = await this.boardRepository.findCardForArchiveChange(
+      cardId,
+      userId,
+      tx,
+    );
+    if (current?.column.projectId !== projectId) throw cardNotFound();
+    return { current, revision };
+  }
+
+  private async getArchiveTarget(id: string, userId: string) {
+    const target = await this.boardRepository.findCardForArchiveChange(
+      id,
+      userId,
+    );
+    if (!target) throw cardNotFound();
+    return { cardId: target.id, projectId: target.column.projectId };
+  }
+
   async archiveCard(
     dto: ArchiveCardDto,
     userId: string,
   ): Promise<ArchiveCardResult> {
-    const editableCard = await this.boardRepository.findEditableCard(
+    const { cardId, projectId } = await this.getArchiveTarget(
       dto.cardId,
       userId,
     );
-    if (editableCard === null) {
-      throw new AppException({
-        status: HttpStatus.NOT_FOUND,
-        message: '找不到卡片或你沒有存取權限',
-        code: ApiCode.ResourceNotFound,
-      });
-    }
-    const projectId = editableCard.column.projectId;
-
     const result = await this.prismaService.$transaction(async (tx) => {
-      const revision = await this.boardRepository.incrementBoardRevision(
+      const { current, revision } = await this.lockArchiveTarget(
+        cardId,
         projectId,
+        userId,
         tx,
       );
+      const { columnId } = current;
+      if (current.archivedAt !== null) {
+        return {
+          changed: false,
+          cardId,
+          columnId,
+          boardRevision: revision.toString(),
+        };
+      }
+      // 隨整欄隱藏的卡片仍未單獨封存，不可在背景改變它的狀態。
+      if (current.column.archivedAt !== null) throw cardNotFound();
+
       const count = await this.boardRepository.archiveCard(
-        dto.cardId,
+        cardId,
         dto.expectedVersion,
         tx,
       );
-      // 丟錯會讓 transaction rollback，上面遞增的 boardRevision 也一起復原。
-      if (count === 0) {
-        throw new AppException({
-          status: HttpStatus.CONFLICT,
-          message: '卡片已被其他人修改，請重新載入',
-          code: ApiCode.CardVersionConflict,
-        });
-      }
-
-      // 卡片已封存，前端只需要 cardId、columnId 把它從畫面上移除。
+      if (count === 0) throw cardVersionConflict();
+      const nextRevision = await this.boardRepository.incrementBoardRevision(
+        projectId,
+        tx,
+      );
       return {
-        cardId: dto.cardId,
-        columnId: editableCard.columnId,
-        boardRevision: revision.toString(),
+        changed: true,
+        cardId,
+        columnId,
+        boardRevision: nextRevision.toString(),
       };
     });
 
-    const payload = {
-      ...result,
-      projectId,
-    };
-    this.socketService.emitToProject('board:cardArchived', payload);
+    if (result.changed) {
+      this.socketService.emitToProject('board:cardArchived', {
+        ...result,
+        changed: true,
+        projectId,
+      });
+    }
+    return result;
+  }
+
+  async restoreCard(
+    dto: RestoreCardDto,
+    userId: string,
+  ): Promise<RestoreCardResult> {
+    const { cardId, projectId } = await this.getArchiveTarget(
+      dto.cardId,
+      userId,
+    );
+    const result = await this.prismaService.$transaction(
+      async (tx): Promise<RestoreCardResult> => {
+        const { current, revision } = await this.lockArchiveTarget(
+          cardId,
+          projectId,
+          userId,
+          tx,
+        );
+        if (current.archivedAt === null) {
+          return { changed: false, cardId, boardRevision: revision.toString() };
+        }
+        if (current.version !== dto.expectedVersion)
+          throw cardVersionConflict();
+        if (current.column.archivedAt !== null) {
+          throw new AppException({
+            status: HttpStatus.CONFLICT,
+            code: ApiCode.CardRestoreColumnArchived,
+            message: '原欄位已封存，請先還原欄位',
+          });
+        }
+
+        const { columnId } = current;
+        const max = await this.boardRepository.getCardMaxPosition(columnId, tx);
+        const card = await this.boardRepository.restoreCard(
+          cardId,
+          columnId,
+          dto.expectedVersion,
+          (max ?? 0) + POSITION_STEP,
+          tx,
+        );
+        if (!card) throw cardVersionConflict();
+        const nextRevision = await this.boardRepository.incrementBoardRevision(
+          projectId,
+          tx,
+        );
+        return {
+          changed: true,
+          card: toCardSnapshot(card),
+          boardRevision: nextRevision.toString(),
+        };
+      },
+    );
+    if (result.changed) {
+      this.socketService.emitToProject('board:cardRestored', {
+        projectId,
+        ...result,
+      });
+    }
     return result;
   }
 
@@ -228,34 +328,19 @@ export class CardService {
       });
     }
 
-    const editableCard = await this.boardRepository.findEditableCard(
-      dto.cardId,
-      userId,
-    );
-    if (editableCard === null) {
-      throw new AppException({
-        status: HttpStatus.NOT_FOUND,
-        message: '找不到卡片或你沒有存取權限',
-        code: ApiCode.ResourceNotFound,
-      });
-    }
-    const projectId = editableCard.column.projectId;
+    const projectId = await this.getCardProjectId(dto.cardId, userId);
 
     // 與 addCard 使用同一個查詢；屬於其他專案的欄位視為不存在。
     const targetColumn = await this.boardRepository.findEditableColumn(
       dto.toColumnId,
       userId,
     );
-    if (targetColumn === null || targetColumn.projectId !== projectId) {
-      throw new AppException({
-        status: HttpStatus.NOT_FOUND,
-        message: '找不到欄位或你沒有存取權限',
-        code: ApiCode.ResourceNotFound,
-      });
-    }
+    if (targetColumn?.projectId !== projectId) throw columnNotFound();
 
     const result = await this.prismaService.$transaction(async (tx) => {
-      // 先鎖住專案：後面讀取的 position 都可能被其他人的移動改變。
+      await this.lockAndRecheckCard(dto.cardId, projectId, userId, tx);
+      await this.assertEditableColumn(dto.toColumnId, projectId, userId, tx);
+
       const revision = await this.boardRepository.incrementBoardRevision(
         projectId,
         tx,
@@ -293,14 +378,7 @@ export class CardService {
         position,
         tx,
       );
-      // 卡片在權限檢查之後被封存；rollback 會讓 revision 維持不變。
-      if (count === 0) {
-        throw new AppException({
-          status: HttpStatus.NOT_FOUND,
-          message: '找不到卡片或你沒有存取權限',
-          code: ApiCode.ResourceNotFound,
-        });
-      }
+      if (count === 0) throw cardNotFound();
 
       const card = await this.boardRepository.findCardSnapshot(dto.cardId, tx);
       return {
@@ -315,6 +393,47 @@ export class CardService {
     };
     this.socketService.emitToProject('board:cardMoved', payload);
     return result;
+  }
+
+  private async getCardProjectId(cardId: string, userId: string) {
+    const card = await this.boardRepository.findEditableCard(cardId, userId);
+    if (!card) throw cardNotFound();
+    return card.column.projectId;
+  }
+
+  /** 等鎖時卡片可能已移欄。依目前的來源欄驗權，允許同專案內的合法移動。 */
+  private async lockAndRecheckCard(
+    cardId: string,
+    projectId: string,
+    userId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const revision = await this.boardRepository.lockBoardRevision(
+      projectId,
+      tx,
+    );
+    if (revision === null) throw cardNotFound();
+    const card = await this.boardRepository.findEditableCard(
+      cardId,
+      userId,
+      tx,
+    );
+    if (card?.column.projectId !== projectId) throw cardNotFound();
+    return card;
+  }
+
+  private async assertEditableColumn(
+    columnId: string,
+    projectId: string,
+    userId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const column = await this.boardRepository.findEditableColumn(
+      columnId,
+      userId,
+      tx,
+    );
+    if (column?.projectId !== projectId) throw columnNotFound();
   }
 
   /**

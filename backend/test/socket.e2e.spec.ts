@@ -12,12 +12,17 @@ import {
   type Socket as ClientSocket,
 } from 'socket.io-client';
 import type {
+  BoardEventPayloads,
   ClientToServerEvents,
   ServerToClientEvents,
 } from '@kanban/contracts/socket';
 import type { ApiResponse } from '@kanban/contracts/api';
 import type { LoginRequest } from '@kanban/contracts/auth';
-import type { CardMutationResult } from '@kanban/contracts/board';
+import type {
+  CardMutationResult,
+  RestoreCardResult,
+  RestoreColumnResult,
+} from '@kanban/contracts/board';
 import { AppModule } from '../src/app.module';
 import { EmailService } from '../src/infrastructure/email/email.service';
 import { PrismaService } from '../src/infrastructure/prisma/prisma.service';
@@ -341,6 +346,238 @@ describe('Socket.IO (e2e)', () => {
   });
 
   describe('看板事件廣播（Board 規格 §7.2）', () => {
+    const joinProject = async (session: string, projectId: string) => {
+      const client = await connect(session);
+      client.emit('project:into', { projectId });
+      await waitForRoom(client, `project:${projectId}`, true);
+      return client;
+    };
+
+    // 同一連線的封包依序抵達，等 echo 回來再檢查之前收到的廣播。
+    const flushEvents = async (clients: Client[]) => {
+      await Promise.all(
+        clients.map(async (client) => {
+          const echoed = nextEvent(client, 'demo:echoed');
+          client.emit('demo:echo', { text: 'after-column-write' });
+          await echoed;
+        }),
+      );
+    };
+
+    it('編輯欄位只向同專案的發起者和 VIEWER 各廣播一次', async () => {
+      // Arrange
+      const cookie = await login('owner');
+      const subscribe = async (session: string, projectId: string) => {
+        const client = await joinProject(session, projectId);
+        const events: BoardEventPayloads['board:columnUpdated'][] = [];
+        client.on('board:columnUpdated', (payload) => events.push(payload));
+        return { client, events };
+      };
+      const owner = await subscribe(cookie, fixture.projectId);
+      const viewer = await subscribe(await login('viewer'), fixture.projectId);
+      const other = await subscribe(
+        await login('outsider'),
+        fixture.otherProjectId,
+      );
+      const { version, project } = await prisma.boardColumn.findUniqueOrThrow({
+        where: { id: fixture.columnId },
+        select: { version: true, project: { select: { boardRevision: true } } },
+      });
+      const draft = { title: '待驗收', colorKey: 'mint' };
+
+      // Act
+      const response = await request(app.getHttpServer())
+        .patch('/board/updateColumn')
+        .set('Cookie', cookie)
+        .send({
+          columnId: fixture.columnId,
+          expectedVersion: version,
+          ...draft,
+        });
+      await flushEvents([owner.client, viewer.client, other.client]);
+
+      // Assert
+      expect(response.status).toBe(200);
+      const result = {
+        column: { id: fixture.columnId, ...draft, version: version + 1 },
+        boardRevision: (project.boardRevision + 1n).toString(),
+      };
+      expect(response.body).toHaveProperty('data', result);
+      expect(owner.events).toEqual([
+        { projectId: fixture.projectId, ...result },
+      ]);
+      expect(viewer.events).toEqual(owner.events);
+      expect(other.events).toEqual([]);
+    });
+
+    it('封存非空欄與重試只向同專案廣播一次整欄事件，不逐張封存卡片', async () => {
+      // Arrange
+      const { projectId, otherProjectId } = fixture;
+      const column = await prisma.boardColumn.create({
+        data: {
+          projectId,
+          title: '待封存',
+          colorKey: 'mint',
+          position: 2048,
+          cards: {
+            create: {
+              title: '保留卡片',
+              createdById: users.owner.id,
+              position: 1024,
+            },
+          },
+        },
+        include: { cards: true, project: { select: { boardRevision: true } } },
+      });
+      const cookie = await login('owner');
+      const owner = await joinProject(cookie, projectId);
+      const viewer = await joinProject(await login('viewer'), projectId);
+      const other = await joinProject(await login('outsider'), otherProjectId);
+      const clients = [owner, viewer, other];
+      const events = clients.map((client) => {
+        const received: BoardEventPayloads['board:columnArchived'][] = [];
+        client.on('board:columnArchived', (payload) => received.push(payload));
+        return received;
+      });
+      const allEvents = clients.map(recordEvents);
+      const archive = () =>
+        request(app.getHttpServer())
+          .patch('/board/archiveColumn')
+          .set('Cookie', cookie)
+          .send({
+            columnId: column.id,
+            expectedVersion: column.version,
+            expectedActiveCardIds: column.cards.map(({ id }) => id),
+          });
+
+      // Act
+      const response = await archive();
+      const retry = await archive();
+      await flushEvents(clients);
+
+      // Assert
+      const data = {
+        columnId: column.id,
+        changed: true,
+        boardRevision: (column.project.boardRevision + 1n).toString(),
+      };
+      expect(response.status).toBe(200);
+      expect(response.body).toHaveProperty('data', data);
+      expect(retry.status).toBe(200);
+      expect(retry.body).toHaveProperty('data', { ...data, changed: false });
+      const event = { projectId, ...data };
+      expect(events).toEqual([[event], [event], []]);
+      expect(allEvents.flat()).not.toContain('board:cardArchived');
+    });
+
+    it('還原整欄再還原單卡，發起者與同專案 VIEWER 各收到兩次異動，重試不重播', async () => {
+      // Arrange
+      const { projectId, otherProjectId } = fixture;
+      const archivedAt = new Date();
+      const cardId = randomUUID();
+      const column = await prisma.boardColumn.create({
+        data: {
+          projectId,
+          title: '待還原',
+          colorKey: 'mint',
+          position: 4096,
+          archivedAt,
+          version: 2,
+          cards: {
+            create: [
+              {
+                title: '隨欄還原',
+                createdById: users.owner.id,
+                position: 1024,
+              },
+              {
+                id: cardId,
+                title: '單獨封存',
+                createdById: users.owner.id,
+                position: 2048,
+                version: 4,
+                archivedAt,
+              },
+            ],
+          },
+        },
+        include: { project: { select: { boardRevision: true } } },
+      });
+      const cookie = await login('owner');
+      const clients = [
+        await joinProject(cookie, projectId),
+        await joinProject(await login('viewer'), projectId),
+        await joinProject(await login('outsider'), otherProjectId),
+      ];
+      const events = clients.map((client) => {
+        const received: unknown[] = [];
+        client.onAny((name: string, payload: unknown) => {
+          if (name.startsWith('board:')) received.push({ name, payload });
+        });
+        return received;
+      });
+      const restoreColumn = () =>
+        request(app.getHttpServer())
+          .patch('/board/restoreColumn')
+          .set('Cookie', cookie)
+          .send({ columnId: column.id, expectedVersion: column.version });
+      const restoreCard = () =>
+        request(app.getHttpServer())
+          .patch('/board/restoreCard')
+          .set('Cookie', cookie)
+          .send({ cardId, expectedVersion: 4 });
+
+      // Act
+      const columnResponse = await restoreColumn();
+      const columnRetry = await restoreColumn();
+      const cardResponse = await restoreCard();
+      const cardRetry = await restoreCard();
+      await flushEvents(clients);
+
+      // Assert
+      for (const response of [
+        columnResponse,
+        columnRetry,
+        cardResponse,
+        cardRetry,
+      ]) {
+        expect(response.status).toBe(200);
+        expect(response.body).not.toHaveProperty('data.projectId');
+      }
+      const columnData = (
+        columnResponse.body as ApiResponse<RestoreColumnResult>
+      ).data;
+      const cardData = (cardResponse.body as ApiResponse<RestoreCardResult>)
+        .data;
+      const first = (column.project.boardRevision + 1n).toString();
+      const second = (column.project.boardRevision + 2n).toString();
+      expect(columnData).toMatchObject({
+        changed: true,
+        boardRevision: first,
+        column: { id: column.id, version: 3, cards: [{ title: '隨欄還原' }] },
+      });
+      expect(cardData).toMatchObject({
+        changed: true,
+        boardRevision: second,
+        card: { id: cardId, columnId: column.id, position: 2048, version: 5 },
+      });
+      expect(columnRetry.body).toHaveProperty('data', {
+        columnId: column.id,
+        changed: false,
+        boardRevision: first,
+      });
+      expect(cardRetry.body).toHaveProperty('data', {
+        cardId,
+        changed: false,
+        boardRevision: second,
+      });
+      const expected = [
+        { name: 'board:columnRestored', payload: { projectId, ...columnData } },
+        { name: 'board:cardRestored', payload: { projectId, ...cardData } },
+      ];
+      expect(events).toEqual([expected, expected, []]);
+    });
+
     it('修改卡片後，room 內的人收到帶 projectId 的事件；HTTP 回應不含 projectId', async () => {
       const ownerCookie = await login('owner');
       const viewer = await connect(await login('viewer'));
@@ -697,8 +934,9 @@ describe('Socket.IO (e2e)', () => {
       const cookie = await loginWithCredentials(credentials);
       const sessionId = cookie.slice('sessionId='.length);
       const sessionService = app.get(SessionService);
-      const authenticate =
-        sessionService.authenticateSocketSession.bind(sessionService);
+      const authenticate = sessionService.authenticateSocketSession.bind(
+        sessionService,
+      ) as SessionService['authenticateSocketSession'];
       const firstValidation = deferred<string | undefined>();
       const finishHandshake = deferred<void>();
       const validation = jest

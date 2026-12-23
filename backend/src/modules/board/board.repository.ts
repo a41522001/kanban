@@ -1,9 +1,36 @@
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import { Injectable } from '@nestjs/common';
 import { AddBoardColumnDto } from './dto/addBoardColumn.dto';
+import type { UpdateBoardColumnDto } from './dto/updateBoardColumn.dto';
 import type { Prisma } from '@/generated/prisma/client';
 import { DateTime } from 'luxon';
-import type { CardCategoryColorKey } from '@kanban/contracts/board';
+import { parseArchiveCursor } from './archiveCursor';
+import type {
+  BoardArchiveQuery,
+  CardCategoryColorKey,
+} from '@kanban/contracts/board';
+
+export const ARCHIVE_PAGE_SIZE = 20;
+
+const archiveFilter = ({ keyword, cursor }: BoardArchiveQuery) => {
+  // Prisma contains 在 PostgreSQL 使用 ILIKE，搜尋框裡的萬用字元要按原文比對。
+  const title = keyword
+    ? {
+        contains: keyword.replace(/[\\%_]/g, '\\$&'),
+        mode: 'insensitive' as const,
+      }
+    : undefined;
+  const where = { archivedAt: { not: null }, title };
+  const boundary = parseArchiveCursor(cursor);
+  if (!boundary) return where;
+  const { archivedAt, id } = boundary;
+  return {
+    ...where,
+    OR: [{ archivedAt: { lt: archivedAt } }, { archivedAt, id: { lt: id } }],
+  };
+};
+
+const archiveOrder = [{ archivedAt: 'desc' as const }, { id: 'desc' as const }];
 
 /** 寫入資料庫的卡片內容；與 API request 分開定義，description 已正規化為 null。 */
 export interface CreateCardData {
@@ -43,6 +70,43 @@ const CARD_SNAPSHOT_SELECT = {
   updatedAt: true,
   categoryId: true,
 } satisfies Prisma.CardSelect;
+
+const COLUMN_CONTENT_SELECT = {
+  id: true,
+  title: true,
+  colorKey: true,
+  version: true,
+} satisfies Prisma.BoardColumnSelect;
+
+// 讀取看板與還原整欄共用相同的可見卡片範圍與排序。
+const COLUMN_SNAPSHOT_SELECT = {
+  ...COLUMN_CONTENT_SELECT,
+  position: true,
+  cards: {
+    select: CARD_SNAPSHOT_SELECT,
+    where: { archivedAt: null },
+    orderBy: [{ position: 'asc' }, { updatedAt: 'desc' }],
+  },
+} satisfies Prisma.BoardColumnSelect;
+
+const editableProjectWhere = (userId: string): Prisma.ProjectWhereInput => ({
+  archivedAt: null,
+  workspace: { archivedAt: null },
+  members: { some: { userId, role: { in: ['EDITOR', 'OWNER'] } } },
+});
+
+const manageableColumnWhere = (
+  columnId: string,
+  userId: string,
+): Prisma.BoardColumnWhereInput => ({
+  id: columnId,
+  project: editableProjectWhere(userId),
+});
+
+const editableColumnWhere = (columnId: string, userId: string) => ({
+  ...manageableColumnWhere(columnId, userId),
+  archivedAt: null,
+});
 
 const CATEGORY_SNAPSHOT_SELECT = {
   id: true,
@@ -112,27 +176,7 @@ export class BoardRepository {
           where: {
             archivedAt: null,
           },
-          select: {
-            id: true,
-            title: true,
-            colorKey: true,
-            position: true,
-            version: true,
-            cards: {
-              select: CARD_SNAPSHOT_SELECT,
-              where: {
-                archivedAt: null,
-              },
-              orderBy: [
-                {
-                  position: 'asc',
-                },
-                {
-                  updatedAt: 'desc',
-                },
-              ],
-            },
-          },
+          select: COLUMN_SNAPSHOT_SELECT,
           orderBy: [
             {
               position: 'asc',
@@ -147,55 +191,217 @@ export class BoardRepository {
     return result;
   }
 
-  /** 找尋可編輯的欄位 */
-  async findEditableColumn(columnId: string, userId: string) {
-    const result = await this.prismaService.boardColumn.findFirst({
+  findArchivedColumns(query: BoardArchiveQuery, tx: Prisma.TransactionClient) {
+    return tx.boardColumn.findMany({
+      where: { projectId: query.projectId, ...archiveFilter(query) },
+      orderBy: archiveOrder,
+      take: ARCHIVE_PAGE_SIZE + 1,
+      select: {
+        ...COLUMN_CONTENT_SELECT,
+        archivedAt: true,
+        _count: { select: { cards: { where: { archivedAt: null } } } },
+      },
+    });
+  }
+
+  findArchivedCards(query: BoardArchiveQuery, tx: Prisma.TransactionClient) {
+    return tx.card.findMany({
+      // 單獨封存的卡片即使原欄也已封存，仍須列出並標示還原限制。
       where: {
-        id: columnId,
-        archivedAt: null,
-        project: {
-          archivedAt: null,
-          workspace: {
-            archivedAt: null,
-          },
-          members: {
-            some: {
-              userId,
-              role: {
-                in: ['EDITOR', 'OWNER'],
-              },
-            },
-          },
+        column: { projectId: query.projectId },
+        ...archiveFilter(query),
+      },
+      orderBy: archiveOrder,
+      take: ARCHIVE_PAGE_SIZE + 1,
+      select: {
+        id: true,
+        title: true,
+        version: true,
+        archivedAt: true,
+        column: {
+          select: { id: true, title: true, colorKey: true, archivedAt: true },
         },
       },
+    });
+  }
+
+  /** 找尋可編輯的欄位 */
+  async findEditableColumn(
+    columnId: string,
+    userId: string,
+    tx?: Prisma.TransactionClient,
+  ) {
+    const db = tx ?? this.prismaService;
+    return db.boardColumn.findFirst({
+      where: editableColumnWhere(columnId, userId),
       select: { id: true, projectId: true },
     });
+  }
 
-    return result;
+  /** 只鎖專案，等確認內容有變更後才遞增 revision。 */
+  async lockBoardRevision(projectId: string, tx: Prisma.TransactionClient) {
+    const rows = await tx.$queryRaw<Array<{ boardRevision: bigint }>>`
+      SELECT board_revision AS "boardRevision"
+      FROM projects
+      WHERE id = ${projectId}::uuid AND archived_at IS NULL
+      FOR UPDATE
+    `;
+    return rows.at(0)?.boardRevision ?? null;
+  }
+
+  async findEditableColumnContent(
+    columnId: string,
+    projectId: string,
+    userId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    return tx.boardColumn.findFirst({
+      where: { ...editableColumnWhere(columnId, userId), projectId },
+      select: COLUMN_CONTENT_SELECT,
+    });
+  }
+
+  async updateColumnContent(
+    dto: UpdateBoardColumnDto,
+    projectId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const columns = await tx.boardColumn.updateManyAndReturn({
+      where: {
+        id: dto.columnId,
+        projectId,
+        archivedAt: null,
+        version: dto.expectedVersion,
+      },
+      data: {
+        title: dto.title,
+        colorKey: dto.colorKey,
+        version: { increment: 1 },
+      },
+      select: COLUMN_CONTENT_SELECT,
+    });
+    return columns.at(0) ?? null;
+  }
+
+  /** 重複封存需要讀到已封存的欄位，仍須驗證專案、工作區和角色。 */
+  async findColumnForArchive(
+    columnId: string,
+    userId: string,
+    tx?: Prisma.TransactionClient,
+  ) {
+    const db = tx ?? this.prismaService;
+    return db.boardColumn.findFirst({
+      where: manageableColumnWhere(columnId, userId),
+      select: { id: true, projectId: true, version: true, archivedAt: true },
+    });
+  }
+
+  async findActiveCardIds(columnId: string, tx: Prisma.TransactionClient) {
+    const cards = await tx.card.findMany({
+      where: { columnId, archivedAt: null },
+      select: { id: true },
+    });
+    return cards.map(({ id }) => id);
+  }
+
+  async archiveColumn(
+    columnId: string,
+    projectId: string,
+    expectedVersion: number,
+    tx: Prisma.TransactionClient,
+  ) {
+    const result = await tx.boardColumn.updateMany({
+      where: {
+        id: columnId,
+        projectId,
+        archivedAt: null,
+        version: expectedVersion,
+      },
+      data: {
+        archivedAt: DateTime.utc().toJSDate(),
+        version: { increment: 1 },
+      },
+    });
+    return result.count;
+  }
+
+  async restoreColumn(
+    columnId: string,
+    projectId: string,
+    expectedVersion: number,
+    position: number,
+    tx: Prisma.TransactionClient,
+  ) {
+    const { count } = await tx.boardColumn.updateMany({
+      where: {
+        id: columnId,
+        projectId,
+        archivedAt: { not: null },
+        version: expectedVersion,
+      },
+      data: { archivedAt: null, position, version: { increment: 1 } },
+    });
+    if (count !== 1) return null;
+    return tx.boardColumn.findUniqueOrThrow({
+      where: { id: columnId },
+      select: COLUMN_SNAPSHOT_SELECT,
+    });
+  }
+
+  /** 封存與還原都需要檢查目前的卡片與原欄狀態，包含已成功的重試。 */
+  findCardForArchiveChange(
+    cardId: string,
+    userId: string,
+    tx?: Prisma.TransactionClient,
+  ) {
+    const db = tx ?? this.prismaService;
+    return db.card.findFirst({
+      where: { id: cardId, column: { project: editableProjectWhere(userId) } },
+      select: {
+        id: true,
+        columnId: true,
+        version: true,
+        archivedAt: true,
+        column: { select: { projectId: true, archivedAt: true } },
+      },
+    });
+  }
+
+  async restoreCard(
+    cardId: string,
+    columnId: string,
+    expectedVersion: number,
+    position: number,
+    tx: Prisma.TransactionClient,
+  ) {
+    const cards = await tx.card.updateManyAndReturn({
+      where: {
+        id: cardId,
+        columnId,
+        column: { archivedAt: null },
+        archivedAt: { not: null },
+        version: expectedVersion,
+      },
+      data: { archivedAt: null, position, version: { increment: 1 } },
+      select: CARD_SNAPSHOT_SELECT,
+    });
+    return cards.at(0) ?? null;
   }
 
   /** 找尋可編輯的卡片 */
-  async findEditableCard(cardId: string, userId: string) {
-    const result = await this.prismaService.card.findFirst({
+  async findEditableCard(
+    cardId: string,
+    userId: string,
+    tx?: Prisma.TransactionClient,
+  ) {
+    const db = tx ?? this.prismaService;
+    return db.card.findFirst({
       where: {
         id: cardId,
         archivedAt: null,
         column: {
           archivedAt: null,
-          project: {
-            archivedAt: null,
-            workspace: {
-              archivedAt: null,
-            },
-            members: {
-              some: {
-                userId,
-                role: {
-                  in: ['EDITOR', 'OWNER'],
-                },
-              },
-            },
-          },
+          project: editableProjectWhere(userId),
         },
       },
       select: {
@@ -208,8 +414,6 @@ export class BoardRepository {
         },
       },
     });
-
-    return result;
   }
 
   /**
@@ -275,7 +479,7 @@ export class BoardRepository {
     return result._max.position;
   }
 
-  /** 鎖定 Project 並遞增 Board revision */
+  /** 在已鎖定並重驗權限的交易內遞增看板序號 */
   async incrementBoardRevision(
     projectId: string,
     tx: Prisma.TransactionClient,
@@ -350,27 +554,30 @@ export class BoardRepository {
 
   /**
    * 使用者可編輯（OWNER／EDITOR）且專案、工作區都未封存時回傳 { id }，否則 null。
-   * 用於建立類別等專案層級的看板資料；VIEWER、非成員、已封存一律查不到（service 回 404）。
+   * 新增欄位及類別共用。VIEWER、非成員、已封存一律查不到。
    */
-  async findEditableProject(projectId: string, userId: string) {
-    return await this.prismaService.project.findFirst({
-      where: {
-        id: projectId,
-        archivedAt: null,
-        members: {
-          some: {
-            userId,
-            role: {
-              in: ['OWNER', 'EDITOR'],
-            },
-          },
-        },
-        workspace: {
-          archivedAt: null,
-        },
-      },
+  async findEditableProject(
+    projectId: string,
+    userId: string,
+    tx?: Prisma.TransactionClient,
+  ) {
+    const db = tx ?? this.prismaService;
+    return db.project.findFirst({
+      where: { id: projectId, ...editableProjectWhere(userId) },
       select: { id: true },
     });
+  }
+
+  /** 新增欄位與類別共用。等鎖後再查成員與工作區，沿用既有類別時也要驗權。 */
+  async lockEditableProject(
+    projectId: string,
+    userId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const revision = await this.lockBoardRevision(projectId, tx);
+    if (revision === null) return null;
+    const project = await this.findEditableProject(projectId, userId, tx);
+    return project ? revision : null;
   }
 
   /** 專案目前的類別數，用於 50 個上限檢查。 */
@@ -480,16 +687,6 @@ export class BoardRepository {
       ) AS r
       WHERE c.id = r.id;
     `;
-  }
-
-  /** 讀取目前的 boardRevision（不遞增），用於沿用既有類別時回傳。 */
-  async getBoardRevision(projectId: string, tx?: Prisma.TransactionClient) {
-    const db = tx ?? this.prismaService;
-    const project = await db.project.findUniqueOrThrow({
-      where: { id: projectId },
-      select: { boardRevision: true },
-    });
-    return project.boardRevision;
   }
 
   /**

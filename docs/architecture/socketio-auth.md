@@ -67,16 +67,16 @@ type SocketAck<T> =
 
 ### 4.1 欄位管理與封存還原（規劃）
 
-沿用 [Board §7](../features/board.md) 的同步流程。修改走 [HTTP](../reference/http-api.md#board-欄位管理與封存還原規劃)，成功提交交易後才向 `project:{projectId}` 廣播，包含發起分頁。每次實際異動只發一個事件，共同帶 `projectId` 和字串 `boardRevision`。交易失敗或回 `changed: false` 時不廣播。
+沿用 [Board §7](../features/board.md) 的同步流程。修改走 [HTTP](../reference/http-api.md#board-欄位管理與封存還原規劃)，成功提交交易後才向 `project:{projectId}` 廣播，包含發起分頁。每次實際異動只發一個事件，共同帶 `projectId` 和字串 `boardRevision`。交易失敗或沒有實際異動時不廣播。編輯欄位的 `changed` 只供後端判斷是否廣播，HTTP 回應和事件都不帶這個欄位。
 
 | 事件 | 交付 | 看板套用方式 |
 | --- | --- | --- |
-| `board:columnCreated` | 沿用，F 補版本 | 追加新欄。僅發起 HTTP 的分頁捲到新欄，不能用使用者 ID 判斷。 |
-| `board:columnUpdated` | F 新增 | 依 ID 合併名稱、色票和版本，保留原位置與卡片。 |
-| `board:columnArchived` | G 新增 | 依 `columnId` 移除整欄，不逐張發卡片封存事件。 |
-| `board:cardArchived` | 沿用 | 依 `cardId`、`columnId` 移除單卡。 |
-| `board:columnRestored` | H 新增 | 使用含版本和可見卡片的完整欄位，追加到最右側。 |
-| `board:cardRestored` | H 新增 | 將完整卡片放回原欄最下方。 |
+| `board:columnCreated` | 沿用，F-1 已補欄位版本 | 追加新欄。僅發起 HTTP 的分頁捲到新欄，不能用使用者 ID 判斷。 |
+| `board:columnUpdated` | F-4 已接上 | 依 ID 合併名稱、色票和版本，保留原位置與卡片。找不到該欄時背景重載。 |
+| `board:columnArchived` | G-3 已接上廣播與接收 | 帶 `projectId`、`columnId`、`changed: true` 和字串 `boardRevision`。依 ID 移除整欄，不傳卡片清單，也不逐張發卡片封存事件。 |
+| `board:cardArchived` | I 已驗收 | 帶 `projectId`、`cardId`、`columnId`、`changed: true` 和字串 `boardRevision`。重複封存不廣播。 |
+| `board:columnRestored` | H-3 已接上廣播與接收 | 帶 `projectId`、`changed: true`、`boardRevision` 和完整 `column`，含版本與可見卡片。追加到最右側，不逐張廣播卡片。 |
+| `board:cardRestored` | H-3 已接上廣播與接收 | 帶 `projectId`、`changed: true`、`boardRevision` 和完整 `card`。依 `columnId`、`position` 放回原欄最下方，找不到原欄時背景重載。 |
 
 - HTTP 與事件共用 `boardSync`。同一 revision 只套用一次，漏號時背景重載。載入或拖曳期間先排隊，結束後按 revision 處理。重複請求回傳的目前 revision 不能當作新事件跳過中間異動。
 - Project room 包含 VIEWER，只傳看板更新所需資料。封存清單由有權限的分頁另走 HTTP 查詢。Sheet 開啟時，相關異動觸發背景更新，涵蓋目前已載入範圍並保留搜尋與捲動位置。關閉時等下次開啟再查。
