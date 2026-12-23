@@ -11,7 +11,12 @@ vi.mock('@/services/board', () => ({
   addColumnApi: vi.fn<typeof addColumnApi>(),
   updateColumnApi: vi.fn<typeof updateColumnApi>(),
 }));
-vi.mock('vue-sonner', () => ({ toast: { error: vi.fn<(message: string) => void>() } }));
+vi.mock('vue-sonner', () => ({
+  toast: {
+    error: vi.fn<(message: string) => void>(),
+    info: vi.fn<(message: string) => void>(),
+  },
+}));
 
 const passthrough = { template: '<div><slot /></div>' };
 const mountDialog = (column?: UpdateColumnResult['column']) =>
@@ -233,6 +238,46 @@ describe('DialogColumnForm', () => {
     expect(input.element.value).toBe('第二版修改');
     expect(wrapper.get<HTMLInputElement>('input[value=mint]').element.checked).toBe(true);
     expect(wrapper.emitted('reload')).toBeUndefined();
+  });
+
+  it('未修改時欄位被封存會提示並關閉', async () => {
+    const wrapper = mountDialog(result.column);
+    await wrapper.setProps({ column: undefined });
+    expect(toast.info).toHaveBeenCalledWith('這個欄位已封存。');
+    expect(wrapper.emitted('close')).toHaveLength(1);
+  });
+
+  it('只改色票時被封存仍保留表單，不能送出或變成新增欄位', async () => {
+    const wrapper = mountDialog(result.column);
+    await wrapper.get('input[value=violet]').setValue(true);
+    await wrapper.setProps({ column: undefined });
+    expect(wrapper.get('[role=alert]').text()).toContain('已封存');
+    expect(wrapper.get<HTMLInputElement>('input[value=violet]').element.checked).toBe(true);
+    expect(wrapper.get<HTMLInputElement>('#column-title').element.readOnly).toBe(true);
+    expect(wrapper.get<HTMLButtonElement>('button[type=submit]').element.disabled).toBe(true);
+    await wrapper.get('form').trigger('submit');
+    expect(wrapper.emitted('close')).toBeUndefined();
+    expect(addColumnApi).not.toHaveBeenCalled();
+    expect(updateColumnApi).not.toHaveBeenCalled();
+  });
+
+  it('編輯回 404 後保留名稱，重載確認已封存', async () => {
+    const wrapper = mountDialog(result.column);
+    await wrapper.get('#column-title').setValue('我的草稿');
+    vi.mocked(updateColumnApi).mockRejectedValueOnce({
+      isAxiosError: true,
+      response: {
+        status: 404,
+        data: { code: ApiCode.ResourceNotFound, message: 'gone', time: '' },
+      },
+    });
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(wrapper.emitted('reload')).toHaveLength(1);
+    expect(wrapper.emitted('stale')).toBeUndefined();
+    await wrapper.setProps({ column: undefined });
+    expect(wrapper.get<HTMLInputElement>('#column-title').element.value).toBe('我的草稿');
+    expect(wrapper.emitted('close')).toBeUndefined();
   });
 
   it('編輯遇到 409 保留草稿，採用最新內容後才以新版本重試', async () => {

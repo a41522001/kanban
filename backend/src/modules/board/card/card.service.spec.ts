@@ -39,6 +39,10 @@ const createCard = (overrides: Partial<CardRecord> = {}): CardRecord => ({
 
 describe('CardService', () => {
   let service: CardService;
+  let findCardForArchiveChange: jest.MockedFunction<
+    BoardRepository['findCardForArchiveChange']
+  >;
+  let restoreCard: jest.MockedFunction<BoardRepository['restoreCard']>;
   let findEditableColumn: jest.MockedFunction<
     BoardRepository['findEditableColumn']
   >;
@@ -81,6 +85,8 @@ describe('CardService', () => {
   const tx = { isTransaction: true };
 
   beforeEach(async () => {
+    findCardForArchiveChange = jest.fn();
+    restoreCard = jest.fn();
     findEditableColumn = jest
       .fn()
       .mockResolvedValue({ id: 'column-1', projectId });
@@ -121,6 +127,8 @@ describe('CardService', () => {
             getCardMaxPosition,
             createCard: createCardRecord,
             findEditableCard,
+            findCardForArchiveChange,
+            restoreCard,
             updateCardContent,
             findCardSnapshot,
             archiveCard: archiveCardRecord,
@@ -325,16 +333,154 @@ describe('CardService', () => {
       expect(transaction).not.toHaveBeenCalled();
     });
   });
+  describe('restoreCard', () => {
+    const dto = { cardId: 'card-1', expectedVersion: 2 };
+    const archived = {
+      id: dto.cardId,
+      columnId: 'column-1',
+      version: 2,
+      archivedAt: new Date(),
+      column: { projectId, archivedAt: null },
+    };
+
+    it('空欄還原到 1024，回傳含類別與日期的卡片快照', async () => {
+      // Arrange
+      findCardForArchiveChange.mockResolvedValue(archived);
+      getCardMaxPosition.mockResolvedValue(null);
+      const card = createCard({ version: 3, categoryId: CATEGORY_ID });
+      restoreCard.mockResolvedValue(card);
+
+      // Act
+      const result = await service.restoreCard(dto, userId);
+
+      // Assert
+      expect(emitToProject).toHaveBeenCalledWith('board:cardRestored', {
+        projectId,
+        ...result,
+      });
+      expect(result).toEqual({
+        changed: true,
+        boardRevision: '13',
+        card: {
+          ...card,
+          createdAt: createdAt.toISOString(),
+          updatedAt: updatedAt.toISOString(),
+        },
+      });
+      expect(restoreCard).toHaveBeenCalledWith(
+        dto.cardId,
+        archived.columnId,
+        2,
+        1024,
+        tx,
+      );
+      expect(incrementBoardRevision).toHaveBeenCalledWith(projectId, tx);
+    });
+
+    it('卡片還原寫入後提交失敗時不廣播', async () => {
+      // Arrange
+      findCardForArchiveChange.mockResolvedValue(archived);
+      restoreCard.mockResolvedValue(createCard({ version: 3 }));
+      const error = new Error('commit failed');
+      transaction.mockImplementationOnce(
+        async (run: (client: typeof tx) => Promise<unknown>) => {
+          await run(tx);
+          throw error;
+        },
+      );
+
+      // Act
+      const result = service.restoreCard(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toBe(error);
+      expect(incrementBoardRevision).toHaveBeenCalledTimes(1);
+      expect(emitToProject).not.toHaveBeenCalled();
+    });
+
+    it('等鎖時原欄已被封存，不自動還原原欄或移往他欄', async () => {
+      // Arrange
+      findCardForArchiveChange
+        .mockResolvedValueOnce(archived)
+        .mockResolvedValueOnce({
+          ...archived,
+          column: { projectId, archivedAt: new Date() },
+        });
+
+      // Act
+      const result = service.restoreCard(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toMatchObject({
+        code: ApiCode.CardRestoreColumnArchived,
+        status: HttpStatus.CONFLICT,
+      });
+      expect(restoreCard).not.toHaveBeenCalled();
+      expect(incrementBoardRevision).not.toHaveBeenCalled();
+    });
+
+    it('條件更新沒有命中時回版本衝突，保留看板序號', async () => {
+      // Arrange
+      findCardForArchiveChange.mockResolvedValue(archived);
+      restoreCard.mockResolvedValue(null);
+
+      // Act
+      const result = service.restoreCard(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toMatchObject({
+        code: ApiCode.CardVersionConflict,
+      });
+      expect(restoreCard).toHaveBeenCalledTimes(1);
+      expect(incrementBoardRevision).not.toHaveBeenCalled();
+    });
+  });
+
   describe('archiveCard', () => {
     const dto: ArchiveCardDto = { cardId: 'card-1', expectedVersion: 3 };
 
-    it('在 transaction 內遞增 revision、帶版本封存，回傳 cardId、columnId 與 boardRevision', async () => {
+    const active = {
+      id: dto.cardId,
+      columnId: 'column-1',
+      version: 3,
+      archivedAt: null,
+      column: { projectId, archivedAt: null },
+    };
+
+    beforeEach(() => {
+      findCardForArchiveChange.mockResolvedValue(active);
+    });
+
+    it('等鎖期間已封存，回傳目前 revision，不再寫入或廣播', async () => {
+      findCardForArchiveChange
+        .mockResolvedValueOnce(active)
+        .mockResolvedValueOnce({
+          ...active,
+          version: 4,
+          archivedAt: new Date(),
+        });
+
       const result = await service.archiveCard(dto, userId);
 
-      expect(findEditableCard).toHaveBeenCalledWith('card-1', userId);
+      expect(result).toEqual({
+        changed: false,
+        cardId: active.id,
+        columnId: active.columnId,
+        boardRevision: '12',
+      });
+      expect(archiveCardRecord).not.toHaveBeenCalled();
+      expect(incrementBoardRevision).not.toHaveBeenCalled();
+      expect(emitToProject).not.toHaveBeenCalled();
+    });
+
+    it('在 transaction 內帶版本封存，回傳 changed 與最新 revision', async () => {
+      const result = await service.archiveCard(dto, userId);
+
+      expect(findCardForArchiveChange).toHaveBeenCalledWith('card-1', userId);
       expect(incrementBoardRevision).toHaveBeenCalledWith(projectId, tx);
       expect(archiveCardRecord).toHaveBeenCalledWith('card-1', 3, tx);
       expect(result).toEqual({
+        changed: true,
         cardId: 'card-1',
         columnId: 'column-1',
         boardRevision: '13',
@@ -347,6 +493,7 @@ describe('CardService', () => {
       expect(emitToProject).toHaveBeenCalledTimes(1);
       expect(emitToProject).toHaveBeenCalledWith('board:cardArchived', {
         projectId,
+        changed: true,
         cardId: 'card-1',
         columnId: 'column-1',
         boardRevision: '13',
@@ -357,13 +504,17 @@ describe('CardService', () => {
       );
     });
 
-    it('取得專案鎖並重驗後遞增 revision，再封存卡片', async () => {
+    it('取得專案鎖並重驗後才寫入，成功後遞增 revision', async () => {
       await service.archiveCard(dto, userId);
 
       expect(lockBoardRevision).toHaveBeenCalledWith(projectId, tx);
-      expect(findEditableCard).toHaveBeenLastCalledWith(dto.cardId, userId, tx);
-      expect(incrementBoardRevision.mock.invocationCallOrder[0]).toBeLessThan(
-        archiveCardRecord.mock.invocationCallOrder[0],
+      expect(findCardForArchiveChange).toHaveBeenLastCalledWith(
+        dto.cardId,
+        userId,
+        tx,
+      );
+      expect(archiveCardRecord.mock.invocationCallOrder[0]).toBeLessThan(
+        incrementBoardRevision.mock.invocationCallOrder[0],
       );
     });
 
@@ -382,7 +533,7 @@ describe('CardService', () => {
     });
 
     it('沒有編輯權限時丟 404，且不開 transaction', async () => {
-      findEditableCard.mockResolvedValue(null);
+      findCardForArchiveChange.mockResolvedValue(null);
 
       const error: unknown = await service
         .archiveCard(dto, userId)

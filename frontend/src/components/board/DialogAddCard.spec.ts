@@ -62,18 +62,14 @@ const dialogStubs = {
 };
 const mountDialog = () =>
   mount(DialogAddCard, {
-    props: { open: true, column, projectId: 'project-1', categories: [] },
-    global: {
-      stubs: {
-        Dialog: passthroughStub,
-        DialogContent: passthroughStub,
-        DialogHeader: passthroughStub,
-        DialogTitle: passthroughStub,
-        DialogDescription: passthroughStub,
-        DialogFooter: passthroughStub,
-        DialogClose: passthroughStub,
-      },
+    props: {
+      open: true,
+      initialColumnId: column.id,
+      columns: [column],
+      projectId: 'project-1',
+      categories: [],
     },
+    global: { stubs: dialogStubs },
   });
 
 describe('DialogAddCard', () => {
@@ -127,11 +123,13 @@ describe('DialogAddCard', () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain('標題格式錯誤');
-    expect((wrapper.get('#card-description').element as HTMLTextAreaElement).value).toBe('描述內容');
+    expect((wrapper.get('#card-description').element as HTMLTextAreaElement).value).toBe(
+      '描述內容',
+    );
     expect(wrapper.emitted('update:open')).toBeUndefined();
   });
 
-  it('後端 404 時 emit stale 讓看板重新載入', async () => {
+  it('後端 404 時先重載，不丟棄草稿。沒有其他欄位時仍能複製內容', async () => {
     vi.mocked(addCardApi).mockRejectedValue(apiError(404, ApiCode.ResourceNotFound, 'not found'));
     const wrapper = mountDialog();
 
@@ -140,14 +138,52 @@ describe('DialogAddCard', () => {
     await flushPromises();
 
     expect(wrapper.emitted('stale')).toHaveLength(1);
-    expect(wrapper.emitted('update:open')).toEqual([[false]]);
+    expect(wrapper.emitted('update:open')).toBeUndefined();
+    await wrapper.setProps({ columns: [] });
+    expect(wrapper.get('[role=alert]').text()).toContain('沒有可用欄位');
+    expect(wrapper.get<HTMLInputElement>('#card-title').element.value).toBe('標題');
+    expect(wrapper.get<HTMLButtonElement>('button[type=submit]').element.disabled).toBe(true);
+    await wrapper.get('form').trigger('submit');
+    expect(addCardApi).toHaveBeenCalledTimes(1);
+  });
+
+  it('目標欄位被封存時保留標題、描述與類別，每次都要手動改選', async () => {
+    const wrapper = mountDialog();
+    const next = { ...column, id: 'other', title: '其他' };
+    await wrapper.setProps({ categories: [{ id: 'c', name: '後端', colorKey: 'mint' }] });
+    await wrapper.get('#card-title').setValue('新卡片');
+    await wrapper.get('#card-description').setValue('我的草稿');
+    await wrapper.get('#card-category').trigger('click');
+    await wrapper
+      .findAll('[role="option"]')
+      .find((option) => option.text() === '後端')!
+      .trigger('click');
+    await wrapper.setProps({ columns: [{ ...column, title: '已改名' }, next] });
+    expect(wrapper.get('[data-testid=target-column]').text()).toContain('已改名');
+    await wrapper.setProps({ columns: [next] });
+    expect(wrapper.get<HTMLSelectElement>('select').element.value).toBe('');
+    await wrapper.get('form').trigger('submit');
+    expect(addCardApi).not.toHaveBeenCalled();
+    await wrapper.get('select').setValue(next.id);
+    await wrapper.setProps({ columns: [] });
+    await wrapper.setProps({ columns: [next] });
+    expect(wrapper.get<HTMLSelectElement>('select').element.value).toBe('');
+    await wrapper.get('select').setValue(next.id);
+    await wrapper.get('form').trigger('submit');
+    expect(addCardApi).toHaveBeenCalledWith({
+      columnId: 'other',
+      title: '新卡片',
+      description: '我的草稿',
+      categoryId: 'c',
+    });
   });
 
   it('選了類別時一併送出 categoryId', async () => {
     const wrapper = mount(DialogAddCard, {
       props: {
         open: true,
-        column,
+        initialColumnId: column.id,
+        columns: [column],
         projectId: 'project-1',
         categories: [{ id: 'category-1', name: '後端', colorKey: 'mint' }],
       },
@@ -156,7 +192,10 @@ describe('DialogAddCard', () => {
 
     await wrapper.get('#card-title').setValue('標題');
     await wrapper.get('#card-category').trigger('click');
-    await wrapper.findAll('[role="option"]').find((option) => option.text() === '後端')!.trigger('click');
+    await wrapper
+      .findAll('[role="option"]')
+      .find((option) => option.text() === '後端')!
+      .trigger('click');
     await wrapper.get('form').trigger('submit');
     await flushPromises();
 

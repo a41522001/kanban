@@ -28,6 +28,7 @@
               class="h-12 text-base sm:text-sm"
               placeholder="例如：等待部署"
               :disabled="isSaving"
+              :readonly="isArchived"
               :invalid="invalid"
               :aria-describedby="describedBy"
               @update:model-value="serverTitleError = undefined"
@@ -36,7 +37,7 @@
         </FormField>
 
         <fieldset
-          :disabled="isSaving"
+          :disabled="isSaving || isArchived"
           :aria-describedby="colorError ? 'column-color-error' : undefined"
           @change="colorError = undefined"
         >
@@ -89,7 +90,7 @@
               {{ hasLatest ? '載入最新內容' : '重新取得欄位' }}
             </Button>
           </template>
-          <template v-else>這個欄位已無法編輯，請複製需要保留的內容。</template>
+          <template v-else>這個欄位已封存，無法儲存變更。請先複製需要保留的內容。</template>
         </div>
 
         <div class="mt-2 flex justify-end gap-3 sm:mt-0">
@@ -163,9 +164,8 @@ const serverConflict = ref(false);
 const hasLatest = computed(
   () => !!base.value && !!props.column && props.column.version > base.value.version,
 );
-const hasConflict = computed(
-  () => serverConflict.value || hasLatest.value || (!!base.value && !props.column),
-);
+const isArchived = computed(() => !!base.value && !props.column);
+const hasConflict = computed(() => serverConflict.value || hasLatest.value || isArchived.value);
 const isSaving = ref(false);
 const serverTitleError = ref<string>();
 const colorError = ref<string>();
@@ -188,6 +188,12 @@ const canSubmit = computed(
     !hasConflict.value &&
     !isSaving.value,
 );
+
+watch(isArchived, (archived) => {
+  if (!archived || hasChanges.value || isSaving.value) return;
+  toast.info('這個欄位已封存。');
+  emit('close');
+});
 
 const loadLatest = () => {
   if (!hasLatest.value || !props.column) {
@@ -266,8 +272,10 @@ const handleSubmit = async () => {
       apiError?.code === ApiCode.ResourceNotFound ||
       (isAxiosError(error) && error.response?.status === 403)
     ) {
+      if (isArchived.value) return;
       toast.error('無法' + dialogTitle + '，正在重新確認專案權限。');
-      emit('stale');
+      if (base.value) emit('reload');
+      else emit('stale');
     } else {
       toast.error(apiError?.message ?? failureMessage);
     }

@@ -5,13 +5,23 @@ import type {
   AddColumnResult,
   AddCategoryRequest,
   AddCategoryResult,
+  ArchiveBoardColumnRequest,
   ArchiveCardRequest,
   ArchiveCardResult,
+  ArchiveColumnResult,
+  ArchivedCardItem,
+  ArchivedColumnItem,
+  BoardArchivePage,
+  BoardArchiveQuery,
   BoardSnapshot,
   CardMutationResult,
   MoveBoardColumnRequest,
   MoveCardRequest,
   MoveColumnResult,
+  RestoreBoardColumnRequest,
+  RestoreCardRequest,
+  RestoreCardResult,
+  RestoreColumnResult,
   UpdateBoardColumnRequest,
   UpdateCardRequest,
   UpdateColumnResult,
@@ -27,6 +37,47 @@ export const getBoardSnapshotApi = async (
     method: 'get',
   });
 
+  return response.data;
+};
+
+const archiveQuery = ({ projectId, keyword, cursor }: BoardArchiveQuery) => {
+  const params = new URLSearchParams({ projectId });
+  if (keyword) params.set('keyword', keyword);
+  if (cursor) params.set('cursor', cursor);
+  return params.toString();
+};
+
+export const getArchivedColumnsApi = async (query: BoardArchiveQuery) => {
+  const response = await api<ApiResponse<BoardArchivePage<ArchivedColumnItem>>>({
+    url: `/board/archivedColumns?${archiveQuery(query)}`,
+    method: 'get',
+  });
+  return response.data;
+};
+
+export const getArchivedCardsApi = async (query: BoardArchiveQuery) => {
+  const response = await api<ApiResponse<BoardArchivePage<ArchivedCardItem>>>({
+    url: `/board/archivedCards?${archiveQuery(query)}`,
+    method: 'get',
+  });
+  return response.data;
+};
+
+export const restoreColumnApi = async (payload: RestoreBoardColumnRequest) => {
+  const response = await api<ApiResponse<RestoreColumnResult>, RestoreBoardColumnRequest>({
+    url: '/board/restoreColumn',
+    method: 'patch',
+    data: payload,
+  });
+  return response.data;
+};
+
+export const restoreCardApi = async (payload: RestoreCardRequest) => {
+  const response = await api<ApiResponse<RestoreCardResult>, RestoreCardRequest>({
+    url: '/board/restoreCard',
+    method: 'patch',
+    data: payload,
+  });
   return response.data;
 };
 
@@ -47,6 +98,18 @@ export const updateColumnApi = async (
 ): Promise<ApiResponse<UpdateColumnResult>> => {
   const response = await api<ApiResponse<UpdateColumnResult>, UpdateBoardColumnRequest>({
     url: '/board/updateColumn',
+    method: 'patch',
+    data: payload,
+  });
+
+  return response.data;
+};
+
+export const archiveColumnApi = async (
+  payload: ArchiveBoardColumnRequest,
+): Promise<ApiResponse<ArchiveColumnResult>> => {
+  const response = await api<ApiResponse<ArchiveColumnResult>, ArchiveBoardColumnRequest>({
+    url: '/board/archiveColumn',
     method: 'patch',
     data: payload,
   });

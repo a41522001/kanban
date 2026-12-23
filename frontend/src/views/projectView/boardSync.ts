@@ -8,6 +8,8 @@ import type {
   CardCategorySnapshot,
   CardMutationResult,
   MoveColumnResult,
+  RestoreCardResult,
+  RestoreColumnResult,
   UpdateColumnResult,
 } from '@kanban/contracts/board';
 
@@ -19,8 +21,10 @@ export type BoardChange =
   | { kind: 'columnCreated'; result: AddColumnResult }
   | { kind: 'columnUpdated'; result: UpdateColumnResult }
   | { kind: 'columnArchived'; result: ArchiveColumnResult & { changed: true } }
+  | { kind: 'columnRestored'; result: Extract<RestoreColumnResult, { changed: true }> }
   | { kind: 'cardCreated' | 'cardUpdated' | 'cardMoved'; result: CardMutationResult }
-  | { kind: 'cardArchived'; result: ArchiveCardResult }
+  | { kind: 'cardArchived'; result: ArchiveCardResult & { changed: true } }
+  | { kind: 'cardRestored'; result: Extract<RestoreCardResult, { changed: true }> }
   | { kind: 'categoryCreated'; result: AddCategoryResult }
   | { kind: 'columnMoved'; result: MoveColumnResult };
 
@@ -74,6 +78,7 @@ const insertCard = (column: BoardColumnSnapshot, card: BoardCardSnapshot) => {
  */
 export const applyBoardChange = (state: BoardState, change: BoardChange): boolean => {
   switch (change.kind) {
+    case 'columnRestored':
     case 'columnCreated': {
       const { column } = change.result;
       if (state.columns.some((item) => item.id === column.id)) return true;
@@ -97,9 +102,10 @@ export const applyBoardChange = (state: BoardState, change: BoardChange): boolea
       return true;
     }
     case 'cardCreated':
+    case 'cardRestored':
     case 'cardUpdated':
     case 'cardMoved': {
-      // All three mean "put this card where its columnId and position say".
+      // Place the full card snapshot by columnId and position.
       const { card } = change.result;
       const target = state.columns.find((column) => column.id === card.columnId);
       if (!target) return false;

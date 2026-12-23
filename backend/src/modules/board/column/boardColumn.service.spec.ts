@@ -14,6 +14,10 @@ const userId = 'user-1';
 
 describe('BoardColumnService', () => {
   let service: BoardColumnService;
+  let findColumnForArchive: jest.MockedFunction<
+    BoardRepository['findColumnForArchive']
+  >;
+  let restoreColumn: jest.MockedFunction<BoardRepository['restoreColumn']>;
   let findEditableColumn: jest.MockedFunction<
     BoardRepository['findEditableColumn']
   >;
@@ -50,6 +54,13 @@ describe('BoardColumnService', () => {
   const tx = { isTransaction: true };
 
   beforeEach(async () => {
+    findColumnForArchive = jest.fn().mockResolvedValue({
+      id: 'column-1',
+      projectId,
+      version: 1,
+      archivedAt: null,
+    });
+    restoreColumn = jest.fn();
     findEditableColumn = jest
       .fn()
       .mockResolvedValue({ id: 'column-1', projectId });
@@ -88,12 +99,8 @@ describe('BoardColumnService', () => {
         {
           provide: BoardRepository,
           useValue: {
-            findColumnForArchive: jest.fn().mockResolvedValue({
-              id: 'column-1',
-              projectId,
-              version: 1,
-              archivedAt: null,
-            }),
+            findColumnForArchive,
+            restoreColumn,
             findActiveCardIds: jest.fn().mockResolvedValue([]),
             archiveColumn: jest.fn().mockResolvedValue(1),
             findEditableProject: jest.fn().mockResolvedValue({ id: projectId }),
@@ -118,6 +125,110 @@ describe('BoardColumnService', () => {
     }).compile();
 
     service = module.get(BoardColumnService);
+  });
+
+  describe('restoreBoardColumn', () => {
+    const dto = { columnId: 'column-1', expectedVersion: 2 };
+    const archived = {
+      id: dto.columnId,
+      projectId,
+      version: 2,
+      archivedAt: new Date(),
+    };
+
+    it('最後一欄還原時從 1024 開始', async () => {
+      // Arrange
+      findColumnForArchive.mockResolvedValue(archived);
+      getBoardMaxPosition.mockResolvedValue(null);
+      const column = {
+        id: dto.columnId,
+        title: '待辦',
+        colorKey: 'mint',
+        position: 1024,
+        version: 3,
+        cards: [],
+      };
+      restoreColumn.mockResolvedValue(column);
+
+      // Act
+      const result = await service.restoreBoardColumn(dto, userId);
+
+      // Assert
+      expect(result).toEqual({ changed: true, boardRevision: '13', column });
+      expect(emitToProject).toHaveBeenCalledWith('board:columnRestored', {
+        projectId,
+        ...result,
+      });
+      expect(restoreColumn).toHaveBeenCalledWith(
+        dto.columnId,
+        projectId,
+        2,
+        1024,
+        tx,
+      );
+      expect(incrementBoardRevision).toHaveBeenCalledWith(projectId, tx);
+    });
+
+    it('欄位還原寫入後提交失敗時不廣播', async () => {
+      // Arrange
+      findColumnForArchive.mockResolvedValue(archived);
+      restoreColumn.mockResolvedValue({
+        id: dto.columnId,
+        title: '待辦',
+        colorKey: 'mint',
+        position: 3072,
+        version: 3,
+        cards: [],
+      });
+      const error = new Error('commit failed');
+      transaction.mockImplementationOnce(
+        async (run: (client: typeof tx) => Promise<unknown>) => {
+          await run(tx);
+          throw error;
+        },
+      );
+
+      // Act
+      const result = service.restoreBoardColumn(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toBe(error);
+      expect(incrementBoardRevision).toHaveBeenCalledTimes(1);
+      expect(emitToProject).not.toHaveBeenCalled();
+    });
+
+    it('鎖內重新讀到不同專案時，不可還原', async () => {
+      // Arrange
+      findColumnForArchive
+        .mockResolvedValueOnce(archived)
+        .mockResolvedValueOnce({ ...archived, projectId: 'other' });
+
+      // Act
+      const result = service.restoreBoardColumn(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toMatchObject({
+        code: ApiCode.ResourceNotFound,
+      });
+      expect(restoreColumn).not.toHaveBeenCalled();
+      expect(incrementBoardRevision).not.toHaveBeenCalled();
+    });
+
+    it('條件更新沒有命中時回版本衝突，保留看板序號', async () => {
+      // Arrange
+      findColumnForArchive.mockResolvedValue(archived);
+      restoreColumn.mockResolvedValue(null);
+
+      // Act
+      const result = service.restoreBoardColumn(dto, userId);
+
+      // Assert
+      await expect(result).rejects.toMatchObject({
+        code: ApiCode.ColumnVersionConflict,
+      });
+      expect(restoreColumn).toHaveBeenCalledTimes(1);
+      expect(incrementBoardRevision).not.toHaveBeenCalled();
+    });
   });
 
   it('封存已寫入但交易提交失敗時，不廣播欄位封存事件', async () => {

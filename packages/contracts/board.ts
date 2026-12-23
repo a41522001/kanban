@@ -123,6 +123,52 @@ export interface ArchiveColumnResult {
   boardRevision: string;
 }
 
+/** 封存管理兩個分頁共用。切換分頁或搜尋詞時，從第一頁重新查詢。 */
+export interface BoardArchiveQuery {
+  projectId: string;
+  keyword?: string;
+  cursor?: string;
+}
+
+export interface BoardArchivePage<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export interface ArchivedColumnItem
+  extends Pick<BoardColumnSnapshot, 'id' | 'title' | 'colorKey' | 'version'> {
+  archivedAt: string;
+  /** 整欄還原後會出現的卡片數，不含單獨封存的卡片。 */
+  activeCardCount: number;
+}
+
+export interface ArchivedCardItem
+  extends Pick<BoardCardSnapshot, 'id' | 'title' | 'version'> {
+  archivedAt: string;
+  column: Pick<BoardColumnSnapshot, 'id' | 'title' | 'colorKey'> & {
+    archived: boolean;
+  };
+}
+
+export type RestoreBoardColumnRequest = Pick<
+  UpdateBoardColumnRequest,
+  'columnId' | 'expectedVersion'
+>;
+
+export interface RestoreCardRequest {
+  cardId: string;
+  expectedVersion: number;
+}
+
+/** 只有實際還原會產生新事件。重試回傳的 revision 不可直接推進本地看板。 */
+export type RestoreColumnResult =
+  | ({ changed: true } & AddColumnResult)
+  | { changed: false; columnId: string; boardRevision: string };
+
+export type RestoreCardResult =
+  | ({ changed: true } & CardMutationResult)
+  | { changed: false; cardId: string; boardRevision: string };
+
 /** `GET /board/:projectId` 的回傳。 */
 export interface BoardSnapshot {
   /** Project.boardRevision；BigInt 無法直接 JSON 序列化，以字串傳輸。 */
@@ -170,6 +216,7 @@ export interface ArchiveCardRequest {
 
 /** 封存卡片的回傳：前端用 cardId、columnId 把卡片從畫面上移除。 */
 export interface ArchiveCardResult {
+  changed: boolean;
   cardId: string;
   columnId: string;
   boardRevision: string;

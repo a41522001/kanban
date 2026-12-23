@@ -59,6 +59,8 @@ export enum ApiCode {
   ColumnVersionConflict = 7005,
   /** 封存確認後欄位內的未封存卡片集合已改變 */
   ColumnCardsConflict = 7006,
+  /** 單獨封存的卡片必須先還原原欄位 */
+  CardRestoreColumnArchived = 7007,
   /** 專案必須至少保留一位 OWNER，無法降級、移除或離開最後一位 OWNER */
   ProjectLastOwnerConflict = 8001,
 }

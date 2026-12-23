@@ -1,6 +1,6 @@
 # 進度
 
-最後更新：2026-12-20。本文是**唯一**記錄整體狀態的地方；各功能的細部步驟寫在 `features/` 對應的文件。2026-09 至 10-06 的歷史驗收紀錄已刪除，可從 git 歷史查看 `docs/progress.md` 的舊版本。
+最後更新：2026-12-22。本文是**唯一**記錄整體狀態的地方；各功能的細部步驟寫在 `features/` 對應的文件。2026-09 至 10-06 的歷史驗收紀錄已刪除，可從 git 歷史查看 `docs/progress.md` 的舊版本。
 
 ## 分支與上線限制
 
@@ -20,7 +20,7 @@
 | Workspace 邀請   | 🔄          | 發送、詳情、接受、拒絕、每分鐘過期排程、PENDING 唯一性（部分唯一索引，並行發送 E2E 驗收）                                                                                                                                                                                                                                   | Owner 取消邀請                                                                                                                                                                                                                                                           |
 | 通知             | 🔄          | 列表、未讀數、單筆／全部已讀、Socket 即時推送。未讀通知左下顯示時間，右下提供「標記為已讀」細框文字按鈕（方案 D） | cursor／filters（目前只回最新 20 筆）、重連後補抓、跨分頁同步                                                                                                                                                                                                            |
 | Project          | 🔄          | 建立、列表（含 `currentUserRole`）、置頂、成員清單（含 `isCurrentUser` 與頭像）、候選人、新增成員、成員加入通知；2026-12-11 完成成員角色修改、移除成員、自行離開專案、雙分頁「管理專案成員」彈窗與跨實例 Socket 驅逐／即時降權（[規格](features/project-members.md)） | 詳情、編輯、封存 |
-| Board | 🔄 | 欄位讀取（2026-10-30 補上讀取權限）、新增欄位 API、Card 新增／編輯／封存（階段 A）、類別、拖曳卡片並存檔（階段 B，2026-11-06：`moveCard` API、把手拖曳、「移動至…」）、多人即時同步（階段 C，2026-11-09：project room、6 種事件廣播、前端佇列與漏號重新載入、對話框衝突、斷線提示）、欄位拖曳與卡片拖曳鎖（階段 D，2026-11-16）、點擊看板左上角 Flowboard Logo 可返回 `/workspace`。新增欄位的桌面與手機 SVG、Figma Generator v19 已完成，2026-12-13 確認欄位管理與封存還原規格，並完成 Figma v20 八張設計稿。2026-12-14 完成階段 E 新增欄位前端。2026-12-19 完成階段 F 編輯欄位與多人同步驗收。2026-12-20 完成 G-1 封存欄位交易、G-2 既有寫入併發保護及 G-3 HTTP API 與 Socket 廣播。 | B-2 手機長按未實機測試。封存與還原見[階段 G～I](#board-欄位管理與封存還原)。 |
+| Board | 🔄 | 欄位讀取（2026-10-30 補上讀取權限）、新增欄位 API、Card 新增／編輯／封存（階段 A）、類別、拖曳卡片並存檔（階段 B，2026-11-06：`moveCard` API、把手拖曳、「移動至…」）、多人即時同步（階段 C，2026-11-09：project room、6 種事件廣播、前端佇列與漏號重新載入、對話框衝突、斷線提示）、欄位拖曳與卡片拖曳鎖（階段 D，2026-11-16）、點擊看板左上角 Flowboard Logo 可返回 `/workspace`。新增欄位的桌面與手機 SVG、Figma Generator v19 已完成，2026-12-13 確認欄位管理與封存還原規格，並完成 Figma v20 八張設計稿。2026-12-14 完成階段 E 新增欄位前端。2026-12-19 完成階段 F 編輯欄位與多人同步驗收。2026-12-20 完成 G-1 封存欄位交易、G-2 既有寫入併發保護、G-3 HTTP API 與 Socket 廣播、G-4 前端封存確認及 G-5 多人同步與草稿保護。同日完成 H-1 封存清單與還原契約、H-2 欄位與卡片還原交易。2026-12-21 完成 H-3 還原 API 與 Socket 同步、H-4 封存管理 Sheet 與清單查詢。2026-12-22 完成 H-5 欄位與卡片還原操作及階段 I 本機驗收。 | B-2 手機長按未實機測試。[階段 G～I](#board-欄位管理與封存還原) 待一起部署。 |
 | Guest Demo | 暫停討論，未實作 | [前三輪規格草案](features/guest-demo.md)已整理，涵蓋體驗流程、權限、帳號模型與示範資料。 | 完成欄位與卡片功能後，先核對 Q9，再從 [Round 3.5（Q25～Q27）](features/guest-demo.md#待確認事項) 續談，之後確認 Session、配額與清理。 |
 | 頭像             | 🔄 本機完成 | 步驟 0–10：上傳、裁切、錯誤處理、刪除、次數限制、背景 Worker 產生 sm／lg、成員清單顯示                                                                                                                                                                                                                                      | 步驟 11 GCP Cloud Storage（2026-11-03 規格已確認，見 [頭像規格](features/avatar.md) §0.4；11-1～11-3 完成（2026-11-26，本機以 gcloud ADC 模擬 `kanban-dev`），11-4 的 prod bucket 與 `kanban-app` 已建立（2026-11-27），Cloudflare Worker 等網域與 HTTPS）、步驟 12 部署 |
 | Logging | 🔄 正式環境待部署 | API 與 worker 共用 pino、`event` 欄位、`requestId`、5xx 由 Filter 統一記錄、Worker job 記錄、本機 Seq。正式環境的 Seq 已加入 Compose，VM 上的 `/app/.env.seq` 已建立並確認權限為 `600`（[Logging 規格](architecture/logging.md)） | 部署後以管理員帳號登入 Seq，確認 API／worker 日誌並設定保存天數；其他待辦見 Logging 規格 §9.1 |
@@ -37,7 +37,7 @@
    - 頭像上傳的 Nginx 設定已在本機驗證。正式環境尚未部署含此設定的新版 frontend image，部署後待驗收實際上傳與超限回應。[Nginx 驗收](features/avatar.md#136-nginx-頭像上傳驗收)
 3. **重建正式環境**：[部署計畫 §0.1](operations/deployment.md) 的 P1-1～P1-7 已完成。P1-8 待驗收容器內 GCS 讀寫與 VM 重開後自動啟動。第二階段接上 `nagareboard.com`、HTTPS 與頭像 Worker。`restart: unless-stopped` 已加入，logging §9.1 的上線前待辦仍在。
 4. **Google OAuth 正式環境驗收**。部署含改名功能的版本後，確認 `LOCAL` 與 `GOOGLE` 帳號的選單都能立即更新名稱，登出再登入仍保留。另補驗 Cookie 屬性與清除行為，以及真實 Google Workspace 帳號。[剩餘項目](features/google-oauth.md#待完成)
-5. **Board 欄位管理與封存還原**。六輪討論（Q1～Q44）已確認。編輯、封存確認和封存管理的 SVG 與 [Figma v20 設計稿](../figma-plugin/README.md#v20-欄位編輯與封存管理) 已完成。階段 E 新增欄位前端已完成。F-1 已補上欄位版本與更新契約。F-2 已完成編輯欄位的 DTO 與 Controller。F-3 已完成權限重驗與樂觀鎖寫入。F-4 已接上 `board:columnUpdated` 廣播與前端接收。F-5 已補齊編輯欄位的後端測試。F-6 已完成欄首選單、共用表單與 `PATCH /board/updateColumn` 串接。F-7 已驗收 HTTP 與 Socket 抵達順序、雙分頁同步和草稿保護。G-1 已完成封存欄位的共用契約、DTO 和後端交易。G-2 已補上既有寫入取得專案鎖後的權限與欄位狀態重驗。G-3 已串接封存欄位的 HTTP 路由與提交後廣播。下一步 G-4 實作封存確認視窗與前端 API 串接。G 與 H 一起上線。
+5. **Board 欄位管理與封存還原**。六輪討論（Q1～Q44）已確認。編輯、封存確認和封存管理的 SVG 與 [Figma v20 設計稿](../figma-plugin/README.md#v20-欄位編輯與封存管理) 已完成。階段 E 新增欄位前端已完成。F-1 已補上欄位版本與更新契約。F-2 已完成編輯欄位的 DTO 與 Controller。F-3 已完成權限重驗與樂觀鎖寫入。F-4 已接上 `board:columnUpdated` 廣播與前端接收。F-5 已補齊編輯欄位的後端測試。F-6 已完成欄首選單、共用表單與 `PATCH /board/updateColumn` 串接。F-7 已驗收 HTTP 與 Socket 抵達順序、雙分頁同步和草稿保護。G-1 已完成封存欄位的共用契約、DTO 和後端交易。G-2 已補上既有寫入取得專案鎖後的權限與欄位狀態重驗。G-3 已串接封存欄位的 HTTP 路由與提交後廣播。G-4 已完成封存確認視窗與前端 API 串接。G-5 已完成多人同步與草稿保護。H-1 已完成封存清單 API 及還原契約。H-2 已完成欄位及卡片還原交易。H-3 已接上還原 HTTP API、提交後廣播與前端事件接收。H-4 已完成封存管理 Sheet 與清單查詢。H-5 已串接欄位與卡片還原操作。階段 I 已完成本機整合驗收。下一步是 review 和合併，G 與 H 一起上線，部署後再確認封存與還原。
 
 ### Board 欄位管理與封存還原
 
@@ -47,9 +47,9 @@
 | --- | --- | --- |
 | E 新增欄位 | 2026-12-14 本機完成 | 沿用 `addColumn` 和 `board:columnCreated`。桌面、手機和空看板均可新增，只有發起分頁捲到新欄。 |
 | F 編輯欄位 | 2026-12-19 本機完成 F-1～F-7 | 欄首選單、共用表單、名稱與色票更新、欄位版本和同步。編輯衝突保留輸入，拖曳不造成版本衝突。 |
-| G 封存欄位 | 進行中 | G-1 已完成權限、版本與未封存卡片 ID 集合比對。G-2 已完成既有寫入的併發保護。G-3 已完成 HTTP 路由、Socket 廣播與前端事件接收。G-4 二次確認與 G-5 多人衝突及草稿保護待完成。 |
-| H 封存管理與還原 | 待實作 | 桌面右側 Sheet、手機全螢幕、欄位／卡片分頁、搜尋和游標分頁。整欄還原至最右，單卡還原至原欄底部，原欄已封存時需先還原欄位。 |
-| I 整合驗收 | 待驗收 | 覆蓋雙分頁、重複請求、拖曳衝突、草稿、斷線重連、角色降權與移除。補齊 Backend Unit／E2E、Vitest 和 Playwright。 |
+| G 封存欄位 | 2026-12-20 本機完成 G-1～G-5 | G-1 已完成權限、版本與未封存卡片 ID 集合比對。G-2 已完成既有寫入的併發保護。G-3 已完成 HTTP 路由、Socket 廣播與前端事件接收。G-4 已完成二次確認與衝突重載。G-5 已完成多人同步、編輯草稿保護與新增卡片改選欄位。 |
+| H 封存管理與還原 | 2026-12-22 本機完成 H-1～H-5 | 已完成兩支封存清單 API、搜尋、游標分頁及還原契約與 DTO。H-2 已完成還原交易，整欄還原至最右，單卡還原至原欄底部，原欄已封存時需先還原欄位。H-3 已接上還原 HTTP、Socket 廣播與看板同步。H-4 已完成桌面與手機版 Sheet、搜尋、載入更多及背景更新。H-5 已串接兩種還原操作、重複還原與衝突處理。 |
+| I 整合驗收 | 2026-12-22 本機完成 | 補齊單卡重複封存的契約及測試。已驗證雙分頁、重複請求、拖曳衝突、草稿、斷線重連、降權與移除。詳見 [Board §10.5](features/board.md#105-一致性與驗收)。 |
 
 **G 與 H 一起上線**。封存資料持續保留，不提供硬刪除或自動清除。契約見 [HTTP API](reference/http-api.md#board-欄位管理與封存還原規劃)、[Socket.IO](architecture/socketio-auth.md#41-欄位管理與封存還原規劃)、[資料庫](reference/database-schema.md#111-欄位管理與封存還原規劃)。
 
@@ -75,7 +75,6 @@
 
 ### 測試
 
-- [Board Playwright](../frontend/e2e/board.spec.ts) 已涵蓋新增卡片後重新整理與 VIEWER 唯讀詳情。欄位管理、封存還原與雙分頁協作流程待補。
 - Session repository、Lua 輪轉、裝置上限與 revoke 的測試不足。
 - Project create／addMember／pin 的未登入、非 OWNER、跨 Workspace、rollback 與真實併發 E2E 尚未補齊。
 - E2E 直接打無前綴路徑（global prefix 只在 `main.ts` 設定，未進 `configureApp`），與正式環境路由不一致。
@@ -92,6 +91,15 @@
 
 | 日期       | 範圍                                                                                                                                                                                                                                                         | 結果                                                                                                                                                                                                                                                                                                                                   |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-22 | Board I 整合驗收 | 後端 `pnpm test --runInBand --detectOpenHandles` 通過 743 例，既有 EmailService 跳過 1 例。乾淨隔離環境 `pnpm run test:e2e` 通過 204 例，調整斷言型別後 `pnpm run test:e2e boardColumn` 重跑 77 例通過。前端 `pnpm run test:unit --run` 通過 331 例，`pnpm exec playwright test --project=chromium --workers=1 --reporter=line` 通過 23 例，含 [Board](../frontend/e2e/board.spec.ts) 17 例。前後端 `pnpm run build` 通過。 |
+| 2026-12-22 | Board I 本機雙帳號 | Playwright CLI 以 OWNER、EDITOR 連到本機 NestJS、PostgreSQL、Redis 與 Socket.IO。驗證最後一欄封存、先還原原欄再還原單卡、重整順序、重複封存、同時還原、拖曳到已封存的欄位、草稿唯讀、重連更新已開啟的 Sheet、降為 VIEWER 及移出專案。手機以 390 × 844 視窗測試。 |
+| 2026-12-22 | Board H-5 欄位與卡片還原操作 | 前端 `pnpm run test:unit --run` 通過 331 例，含重複送出、版本衝突、原欄封存、還原後再封存與降權。既有 Board Chromium 測試 14 例通過。另以 Playwright CLI 模擬 HTTP 與 Socket，驗證先還原欄位再還原卡片、兩種抵達順序只提示一次、重複還原重載、409 後使用新版本、404 及降權後忽略晚到的回應。 |
+| 2026-12-21 | Board H-4 封存管理 Sheet 與清單查詢 | 前端 `pnpm run test:unit --run` 通過 321 例，含[封存清單測試](../frontend/src/components/board/ArchiveSheet.spec.ts)的搜尋防抖、晚到回應、游標更新、失敗重試及權限重驗。既有 Board Chromium 測試 14 例通過。另以 Playwright CLI 模擬 HTTP 與 Socket，驗證桌面及手機入口、空看板、兩頁背景更新保留搜尋及捲動位置、關閉時不查詢、降為 VIEWER 後忽略晚到回應。 |
+| 2026-12-21 | Board H-3 還原 HTTP API 與 Socket 廣播 | 後端 `pnpm run test --runInBand --detectOpenHandles` 通過 742 例，既有 EmailService 跳過 1 例。隔離 PostgreSQL／Redis 的 `pnpm run test:e2e` 通過 203 例，含 13 例還原 HTTP 測試和 1 例[真實 Socket 廣播測試](../backend/test/socket.e2e.spec.ts)。驗證提交失敗、重試不廣播，同專案發起者與 VIEWER 收到完整快照，其他專案收不到。前端 `pnpm run test:unit --run` 通過 314 例，含拖曳排隊、去重與原欄缺失時重載。 |
+| 2026-12-20 | Board H-2 欄位與卡片還原交易 | 後端 `pnpm run test --runInBand` 通過 740 例，既有 EmailService 跳過 1 例。隔離 PostgreSQL／Redis 的 `pnpm run test:e2e` 通過 200 例，含 11 例直接呼叫 Service 的[還原交易測試](../backend/test/boardColumn.e2e.spec.ts)，涵蓋同時還原、等待鎖時降權、版本衝突、原欄封存、排序與交易回滾。後端建置、型別檢查、異動檔 ESLint 和前端 `pnpm run type-check` 通過。 |
+| 2026-12-20 | Board H-1 封存清單與還原契約 | 後端 `pnpm run test --runInBand` 通過 734 例，既有 EmailService 跳過 1 例。隔離 PostgreSQL／Redis 搭配 `.env.e2e.example` 的限流設定，`pnpm run test:e2e` 通過 189 例，含 9 例封存查詢，涵蓋降權、跨專案隔離、原欄狀態、特殊字元搜尋及游標列被還原。後端建置、型別檢查、異動檔 ESLint 和前端 `pnpm run type-check` 通過。 |
+| 2026-12-20 | Board G-5 多人同步與草稿保護 | 前端 `pnpm run test:unit --run` 通過 312 例，涵蓋拖曳佇列、色票與類別草稿、404 及封存事件先到。Playwright CLI 連接本機 NestJS、Socket.IO 與隔離 PostgreSQL、Redis。三分頁實測整欄及單卡封存、手機改選欄位、最後一欄封存後等待新欄、斷線重連、延遲儲存回 404 仍保留草稿。另以 EDITOR 降為 VIEWER 驗證停止編輯與唯讀重載。 |
+| 2026-12-20 | Board G-4 封存欄位確認與 API 串接 | [確認視窗](../frontend/src/components/board/DialogArchiveColumn.vue) 固定欄位版本與卡片 ID，409 後需重新確認。前端 `pnpm run test:unit --run` 通過 301 例。Playwright CLI 模擬 API 與 Socket，驗證桌機與手機版、OWNER／EDITOR 和 VIEWER 權限、空欄、同張數換卡、重複封存、Socket 先到與僅 HTTP 成功時的空看板。 |
 | 2026-12-20 | Board G-3 封存欄位 HTTP 與 Socket | 後端 Jest 697 例通過，既有 EmailService 跳過 1 例。隔離 PostgreSQL、Redis 執行 `pnpm run test:e2e` 通過 180 例。[封存測試](../backend/test/boardColumn.e2e.spec.ts) 改走實際 Session 與 HTTP，[Socket.IO 測試](../backend/test/socket.e2e.spec.ts) 驗證同專案發起者和 VIEWER 各收到一次整欄事件，重試與其他專案不收到。前端 `vitest --run` 通過 293 例。Playwright CLI 模擬 API 與 Socket 驗證 VIEWER 收到最後一欄封存事件後直接顯示空看板。 |
 | 2026-12-20 | Board G-2 既有寫入併發保護 | [新增 19 項併發測試](../backend/test/boardColumn.e2e.spec.ts)，以 PostgreSQL 確認 HTTP 請求正在等鎖後再提交封存、降權、移欄或同名類別。驗證拒絕時不改資料、序號或廣播，以及封存卡片回傳最新欄位。後端 `pnpm run test:e2e` 通過 170 例，`pnpm run test --runInBand` 通過 696 例，既有 EmailService 跳過 1 例。 |
 | 2026-12-20 | Board G-1 封存欄位交易 | 後端 `pnpm run test --runInBand` 通過 696 例，既有 EmailService 跳過 1 例。隔離 PostgreSQL、Redis 執行 `pnpm run test:e2e` 通過 151 例。[欄位測試](../backend/test/boardColumn.e2e.spec.ts) 直接呼叫封存 Service，驗證最後一欄、保留卡片、重複封存、卡片集合衝突、版本衝突、權限與回滾，並以 HTTP GET 確認看板隱藏已封存欄位。 |

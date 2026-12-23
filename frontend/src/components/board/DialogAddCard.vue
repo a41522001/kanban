@@ -7,22 +7,44 @@
         <DialogDescription class="sr-only">在指定欄位最下面新增一張卡片。</DialogDescription>
       </DialogHeader>
 
-      <DialogClose
-        aria-label="關閉新增卡片視窗"
-        class="card-dialog__close"
-        :disabled="isCreating"
-      >
+      <DialogClose aria-label="關閉新增卡片視窗" class="card-dialog__close" :disabled="isCreating">
         <X :size="18" aria-hidden="true" />
       </DialogClose>
 
       <form class="card-dialog__form" novalidate @submit.prevent="handleSubmit">
-        <div v-if="column" class="card-dialog__target" data-testid="target-column">
+        <div
+          v-if="!needsNewTarget && column"
+          class="card-dialog__target"
+          data-testid="target-column"
+        >
           <span class="card-dialog__accent" :class="`card-dialog__accent--${column.colorKey}`" />
           <div class="card-dialog__target-text">
             <span class="card-dialog__meta">新增至</span>
             <span class="card-dialog__target-title">{{ column.title }}</span>
           </div>
           <span class="card-dialog__meta">新增在欄位最下面</span>
+        </div>
+        <div v-else class="grid min-w-0 gap-2 text-sm">
+          <p v-if="!column" role="alert" class="rounded-control bg-flow-review-soft p-3">
+            目標欄位已封存。{{
+              columns.length
+                ? '請選擇其他欄位，草稿已保留。'
+                : '目前沒有可用欄位，請先複製需要保留的內容。'
+            }}
+          </p>
+          <label v-if="columns.length" class="grid min-w-0 gap-2 font-bold">
+            新增至
+            <select
+              v-model="targetId"
+              class="h-11 w-full min-w-0 rounded-control border border-border bg-surface px-3"
+              :disabled="isCreating"
+            >
+              <option value="" disabled>請選擇欄位</option>
+              <option v-for="target in columns" :key="target.id" :value="target.id">
+                {{ target.title }}
+              </option>
+            </select>
+          </label>
         </div>
 
         <FormField
@@ -82,7 +104,7 @@
           >
             取消
           </Button>
-          <Button type="submit" :loading="isCreating">
+          <Button type="submit" :loading="isCreating" :disabled="!column">
             <Plus :size="16" aria-hidden="true" />
             建立
           </Button>
@@ -93,7 +115,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Plus, X } from 'lucide-vue-next';
 import { toast } from 'vue-sonner';
 import { ApiCode } from '@kanban/contracts/api';
@@ -123,7 +145,8 @@ const TITLE_MAX_LENGTH = 200;
 const DESCRIPTION_MAX_LENGTH = 5000;
 
 const props = defineProps<{
-  column: BoardColumnSnapshot | null;
+  initialColumnId: string;
+  columns: BoardColumnSnapshot[];
   projectId: string;
   categories: CardCategorySnapshot[];
 }>();
@@ -134,6 +157,21 @@ const emit = defineEmits<{
   stale: [];
 }>();
 const open = defineModel<boolean>('open', { required: true });
+
+const targetId = ref(props.initialColumnId);
+const column = computed(() => props.columns.find((item) => item.id === targetId.value));
+const needsNewTarget = ref(false);
+// 只追蹤 ID，讓改名和背景重載能更新欄位。原目標消失時必須由使用者改選。
+watch(
+  column,
+  (target) => {
+    if (!target) {
+      targetId.value = '';
+      needsNewTarget.value = true;
+    }
+  },
+  { immediate: true },
+);
 
 const title = ref('');
 const description = ref('');
@@ -151,47 +189,44 @@ const titleError = computed<string | undefined>(() => {
   return undefined;
 });
 
-const reset = () => {
-  title.value = '';
-  description.value = '';
-  categoryId.value = null;
-  hasTriedSubmit.value = false;
-  serverTitleError.value = undefined;
-};
+let disposed = false;
+onBeforeUnmount(() => {
+  disposed = true;
+});
 
 const handleOpenChange = (value: boolean) => {
   if (isCreating.value) return;
   open.value = value;
-  if (!value) reset();
 };
 
 const handleSubmit = async () => {
   hasTriedSubmit.value = true;
   serverTitleError.value = undefined;
-  if (titleError.value || !props.column) return;
+  if (titleError.value || !column.value || isCreating.value) return;
 
   isCreating.value = true;
   try {
     const trimmedDescription = description.value.trim();
     const response = await addCardApi({
-      columnId: props.column.id,
+      columnId: column.value.id,
       title: title.value.trim(),
       ...(trimmedDescription ? { description: trimmedDescription } : {}),
       ...(categoryId.value ? { categoryId: categoryId.value } : {}),
     });
-    if (response.data) emit('created', response.data);
+    if (disposed || !response.data) return;
+    emit('created', response.data);
     isCreating.value = false;
     handleOpenChange(false);
   } catch (error) {
+    if (disposed) return;
     const apiError = getApiErrorResponse(error);
     if (apiError?.code === ApiCode.ValidationError) {
       // Keep the user's input; show the server message under the title field.
       serverTitleError.value = apiError.message;
     } else if (apiError?.code === ApiCode.ResourceNotFound) {
-      toast.error('這個欄位已不存在，或你沒有編輯權限。看板已重新載入。');
+      if (!column.value) return;
+      toast.error('無法新增卡片，正在重新確認欄位與專案權限。');
       emit('stale');
-      isCreating.value = false;
-      handleOpenChange(false);
     } else {
       toast.error(apiError?.message ?? '新增卡片失敗，請稍後再試。');
     }

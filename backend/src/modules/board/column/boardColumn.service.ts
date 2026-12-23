@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { BoardRepository } from '../board.repository';
 import { AddBoardColumnDto } from '../dto/addBoardColumn.dto';
 import type { ArchiveBoardColumnDto } from '../dto/archiveBoardColumn.dto';
+import type { RestoreBoardColumnDto } from '../dto/restoreBoardColumn.dto';
 import type { UpdateBoardColumnDto } from '../dto/updateBoardColumn.dto';
 import { MoveBoardColumnDto } from '../dto/moveBoardColumn.dto';
 import { SocketService } from '@/modules/socket/socket.service';
@@ -13,10 +14,12 @@ import type {
   ArchiveColumnResult,
   BoardColumnColorKey,
   MoveColumnResult,
+  RestoreColumnResult,
   UpdateColumnResult,
 } from '@kanban/contracts/board';
 import type { Prisma } from '@/generated/prisma/client';
-import { positionBetween } from '../boardPosition';
+import { POSITION_STEP, positionBetween } from '../boardPosition';
+import { toColumnSnapshot } from '../board.mappers';
 
 const projectForbidden = () =>
   new AppException({
@@ -39,7 +42,7 @@ const columnVersionConflict = () =>
     code: ApiCode.ColumnVersionConflict,
   });
 
-/** 看板欄位：新增、編輯、封存、移動。 */
+/** 看板欄位：新增、編輯、封存、還原、移動。 */
 @Injectable()
 export class BoardColumnService {
   constructor(
@@ -104,6 +107,27 @@ export class BoardColumnService {
     return result;
   }
 
+  private async lockColumnForArchive(
+    columnId: string,
+    projectId: string,
+    userId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const revision = await this.boardRepository.lockBoardRevision(
+      projectId,
+      tx,
+    );
+    if (revision === null) throw columnNotFound();
+    // 等待專案鎖期間可能已失去權限，須先重驗再判斷是否為重試。
+    const current = await this.boardRepository.findColumnForArchive(
+      columnId,
+      userId,
+      tx,
+    );
+    if (current?.projectId !== projectId) throw columnNotFound();
+    return { current, revision };
+  }
+
   async archiveBoardColumn(
     dto: ArchiveBoardColumnDto,
     userId: string,
@@ -116,19 +140,12 @@ export class BoardColumnService {
     const { id: columnId, projectId } = target;
 
     const result = await this.prismaService.$transaction(async (tx) => {
-      const revision = await this.boardRepository.lockBoardRevision(
-        projectId,
-        tx,
-      );
-      if (revision === null) throw columnNotFound();
-
-      // 取得鎖後先重驗權限與歸屬。另一人已封存時，原確認快照即使過期也能安全重試。
-      const current = await this.boardRepository.findColumnForArchive(
+      const { current, revision } = await this.lockColumnForArchive(
         columnId,
+        projectId,
         userId,
         tx,
       );
-      if (!current || current.projectId !== projectId) throw columnNotFound();
       if (current.archivedAt !== null) {
         return {
           columnId,
@@ -178,6 +195,69 @@ export class BoardColumnService {
     // 整欄封存只產生一個事件。重試取得的序號不代表新異動。
     if (result.changed) {
       this.socketService.emitToProject('board:columnArchived', {
+        projectId,
+        ...result,
+      });
+    }
+    return result;
+  }
+
+  async restoreBoardColumn(
+    dto: RestoreBoardColumnDto,
+    userId: string,
+  ): Promise<RestoreColumnResult> {
+    const target = await this.boardRepository.findColumnForArchive(
+      dto.columnId,
+      userId,
+    );
+    if (!target) throw columnNotFound();
+    const { id: columnId, projectId } = target;
+
+    const result = await this.prismaService.$transaction(
+      async (tx): Promise<RestoreColumnResult> => {
+        const { current, revision } = await this.lockColumnForArchive(
+          columnId,
+          projectId,
+          userId,
+          tx,
+        );
+        if (current.archivedAt === null) {
+          return {
+            changed: false,
+            columnId,
+            boardRevision: revision.toString(),
+          };
+        }
+        if (current.version !== dto.expectedVersion)
+          throw columnVersionConflict();
+
+        // 只改欄位本身，未單獨封存的卡片按原順序重新出現。
+        const max = await this.boardRepository.getBoardMaxPosition(
+          projectId,
+          tx,
+        );
+        const column = await this.boardRepository.restoreColumn(
+          columnId,
+          projectId,
+          dto.expectedVersion,
+          (max ?? 0) + POSITION_STEP,
+          tx,
+        );
+        if (!column) throw columnVersionConflict();
+        const nextRevision = await this.boardRepository.incrementBoardRevision(
+          projectId,
+          tx,
+        );
+        return {
+          changed: true,
+          column: toColumnSnapshot(column),
+          boardRevision: nextRevision.toString(),
+        };
+      },
+    );
+    // 一次還原只推進一個 revision，整欄快照已包含可見卡片。
+    if (result.changed) {
+      this.socketService.emitToProject('board:columnRestored', {
         projectId,
         ...result,
       });

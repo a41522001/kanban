@@ -7,12 +7,15 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { AddBoardColumnDto } from './dto/addBoardColumn.dto';
+import { BoardArchiveQueryDto } from './dto/boardArchiveQuery.dto';
 import { ArchiveBoardColumnDto } from './dto/archiveBoardColumn.dto';
+import { RestoreBoardColumnDto } from './dto/restoreBoardColumn.dto';
 import { UpdateBoardColumnDto } from './dto/updateBoardColumn.dto';
 import { MoveBoardColumnDto } from './dto/moveBoardColumn.dto';
 import { SessionGuard } from '@/modules/session/session.guard';
@@ -23,14 +26,20 @@ import { CardCategoryService } from './category/cardCategory.service';
 import { AddCardDto } from './dto/addCard.dto';
 import { UpdateCardDto } from './dto/updateCard.dto';
 import { ArchiveCardDto } from './dto/archiveCard.dto';
+import { RestoreCardDto } from './dto/restoreCard.dto';
 import { AddCategoryDto } from './dto/addCategory.dto';
 import { MoveCardDto } from './dto/moveCard.dto';
 import type {
   AddCategoryResult,
   ArchiveCardResult,
   ArchiveColumnResult,
+  ArchivedCardItem,
+  ArchivedColumnItem,
+  BoardArchivePage,
   CardMutationResult,
   MoveColumnResult,
+  RestoreCardResult,
+  RestoreColumnResult,
   UpdateColumnResult,
 } from '@kanban/contracts/board';
 
@@ -43,6 +52,25 @@ export class BoardController {
     private readonly cardService: CardService,
     private readonly cardCategoryService: CardCategoryService,
   ) {}
+
+  // 固定路徑須先於 :projectId 註冊，避免被當作專案 UUID。
+  @Get('archivedColumns')
+  async getArchivedColumns(
+    @Query() query: BoardArchiveQueryDto,
+    @Req() req: Request,
+  ): Promise<ApiResult<BoardArchivePage<ArchivedColumnItem>>> {
+    const data = await this.boardService.getArchivedColumns(query, req.userId!);
+    return { data, message: '' };
+  }
+
+  @Get('archivedCards')
+  async getArchivedCards(
+    @Query() query: BoardArchiveQueryDto,
+    @Req() req: Request,
+  ): Promise<ApiResult<BoardArchivePage<ArchivedCardItem>>> {
+    const data = await this.boardService.getArchivedCards(query, req.userId!);
+    return { data, message: '' };
+  }
 
   @Get(':projectId')
   async getBoardSnapshot(
@@ -98,6 +126,18 @@ export class BoardController {
     return { data: result, message: '' };
   }
 
+  @Patch('restoreColumn')
+  async restoreBoardColumn(
+    @Body() dto: RestoreBoardColumnDto,
+    @Req() req: Request,
+  ): Promise<ApiResult<RestoreColumnResult>> {
+    const data = await this.boardColumnService.restoreBoardColumn(
+      dto,
+      req.userId!,
+    );
+    return { data, message: '' };
+  }
+
   @Post('addCard')
   async createCard(
     @Body() addCardDto: AddCardDto,
@@ -138,6 +178,15 @@ export class BoardController {
       data: result,
       message: '',
     };
+  }
+
+  @Patch('restoreCard')
+  async restoreCard(
+    @Body() dto: RestoreCardDto,
+    @Req() req: Request,
+  ): Promise<ApiResult<RestoreCardResult>> {
+    const data = await this.cardService.restoreCard(dto, req.userId!);
+    return { data, message: '' };
   }
 
   /** 建立類別；名稱已存在時回傳既有的那一筆（同樣是 201，boardRevision 不變）。 */
