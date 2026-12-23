@@ -6,6 +6,7 @@ import WorkspaceView from '@/views/workspaceView/WorkspaceView.vue';
 import { useUserStore } from '@/stores/user';
 import { useNotificationStore } from '@/stores/notification';
 import { ensureConnected } from '@/services/socket';
+import { donationsEnabled } from '@/constants/donation';
 
 import CheckEmailView from '@/views/checkEmailView/CheckEmailView.vue';
 import EmailVerifyView from '@/views/emailVerifyView/EmailVerifyView.vue';
@@ -69,8 +70,9 @@ const routes = [
   {
     path: '/donate',
     name: 'donate',
-    component: () => import('@/views/donationView/DonationView.vue'),
-    meta: { public: true },
+    ...(donationsEnabled
+      ? { component: () => import('@/views/donationView/DonationView.vue'), meta: { public: true } }
+      : { redirect: { name: 'workspace' } }),
   },
   {
     path: '/projects/:projectId',
