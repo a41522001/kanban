@@ -5,6 +5,7 @@ const baseURL = 'http://127.0.0.1:41827';
 
 export default defineConfig({
   testDir: './e2e',
+  testIgnore: '**/real/**',
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 1 : undefined,

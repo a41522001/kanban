@@ -5,6 +5,7 @@ export const envSchema = z
     NODE_ENV: z.enum(['development', 'test', 'production']),
     PORT: z.coerce.number().int().positive().default(3000),
     FRONTEND_URL: z.string(),
+    DONATION_API_BASE_URL: z.url({ protocol: /^https?$/ }).optional(),
     DATABASE_URL: z.string().min(1),
     REDIS_URL: z.string().startsWith('redis://'),
     SALT_ROUNDS: z.coerce.number().int().positive().default(10),

@@ -128,7 +128,8 @@ flowchart TD
 | `pnpm test:backend`      | Jest 後端單元測試                                 |
 | `pnpm test:frontend`     | Vitest 前端邏輯與元件測試                         |
 | `pnpm test:backend:e2e`  | Docker 隔離整合測試，結束後清除測試容器與 volumes |
-| `pnpm test:frontend:e2e` | Playwright 瀏覽器操作測試                         |
+| `pnpm test:frontend:e2e` | Playwright 前端測試，模擬 API 與 Socket 事件       |
+| `pnpm test:board:e2e`    | Chromium 雙帳號看板測試，使用真實 API 與 Socket.IO |
 | `pnpm build`             | 建置共用 contracts、前端與後端，包含前端型別檢查  |
 
 <details>
@@ -140,6 +141,16 @@ flowchart TD
 if (!(Test-Path backend/.env.e2e)) { Copy-Item backend/.env.e2e.example backend/.env.e2e }
 pnpm --filter frontend exec playwright install chromium
 ```
+
+**看板整合測試**使用 Docker 和 `backend/.env.e2e.example`。指令會先啟動臨時 PostgreSQL / Redis，再建置後端、套用 migrations 並啟動 NestJS 與 Vite。測試 API 和資料建立腳本共用獨立的 `backend/test/board/dist`，避免一般 Nest 建置清除測試中的 Prisma Client。請保留連接埠 `5433`、`6380`、`41839`、`41840`，避免與後端 E2E 或另一輪看板 E2E 同時執行。每個案例建立獨立的擁有者與編輯者，使用兩個瀏覽器環境登入。測試結束會移除本次容器。
+
+```sh
+pnpm test:board:e2e
+pnpm test:board:e2e --headed -g "封存"
+pnpm --filter frontend exec playwright show-report playwright-report/board
+```
+
+[看板案例](frontend/e2e/real/board.spec.ts)涵蓋編輯衝突、封存快照過期、手機還原順序、重複封存與權限變更。CI 以獨立的 `test-board-e2e` job 執行。在 GitHub Actions 的 Artifacts 可下載 `playwright-report-board-chromium`，保留 7 天。HTML 報告附有關鍵截圖，失敗時另保留 trace。
 
 [CI 設定](.github/workflows/ci.yml) · [後端 E2E runner](scripts/runBackend.e2e.mjs) · [前端測試案例](frontend/e2e)
 

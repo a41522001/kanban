@@ -1,4 +1,5 @@
 using DonationApi.Donations;
+using DonationApi.Payments;
 using DonationApi.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,6 +17,10 @@ builder.Services.AddDbContext<DonationDbContext>(options =>
     options.UseNpgsql(
         builder.Configuration.GetConnectionString("DonationDb")
     ));
+builder.Services.Configure<NewebPayOptions>(
+    builder.Configuration.GetSection("NewebPay")
+);
+builder.Services.AddScoped<NewebPayService>();
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.

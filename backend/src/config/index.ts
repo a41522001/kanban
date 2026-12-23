@@ -3,6 +3,7 @@ import { appConfig } from './namespaces/app.config';
 import { authConfig } from './namespaces/auth.config';
 import { avatarConfig } from './namespaces/avatar.config';
 import { databaseConfig } from './namespaces/database.config';
+import { donationConfig } from './namespaces/donation.config';
 import { gcsConfig } from './namespaces/gcs.config';
 import { loggerConfig } from './namespaces/logger.config';
 import { mailConfig } from './namespaces/mail.config';
@@ -13,6 +14,7 @@ import { sessionConfig } from './namespaces/session.config';
 export const configNamespaces = [
   appConfig,
   databaseConfig,
+  donationConfig,
   redisConfig,
   sessionConfig,
   authConfig,
@@ -26,6 +28,7 @@ export const configNamespaces = [
 export type AppConfig = {
   app: ConfigType<typeof appConfig>;
   database: ConfigType<typeof databaseConfig>;
+  donation: ConfigType<typeof donationConfig>;
   redis: ConfigType<typeof redisConfig>;
   session: ConfigType<typeof sessionConfig>;
   auth: ConfigType<typeof authConfig>;
