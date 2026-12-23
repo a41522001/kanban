@@ -19,6 +19,12 @@
         </nav>
 
         <div class="workspace__header-actions">
+          <Button as-child size="sm" class="gap-1.5">
+            <RouterLink :to="{ name: 'donate' }" :aria-label="t('donation.support')">
+              <Heart aria-hidden="true" />
+              <span class="hidden sm:inline">{{ t('donation.support') }}</span>
+            </RouterLink>
+          </Button>
           <NotificationMenu />
           <UserMenu v-if="userStore.user" :user="userStore.user" />
         </div>
@@ -464,6 +470,7 @@ import {
   Archive,
   CircleAlert,
   ChevronDown,
+  Heart,
   Layers3,
   LoaderCircle,
   PanelTop,

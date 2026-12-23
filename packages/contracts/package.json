@@ -54,6 +54,11 @@
       "import": "./dist/esm/board.js",
       "require": "./dist/cjs/board.cjs"
     },
+    "./donation": {
+      "types": "./dist/esm/donation.d.ts",
+      "import": "./dist/esm/donation.js",
+      "require": "./dist/cjs/donation.cjs"
+    },
     "./avatar": {
       "types": "./dist/esm/avatar.d.ts",
       "import": "./dist/esm/avatar.js",

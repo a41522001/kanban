@@ -1,4 +1,17 @@
 export const en = {
+  donation: {
+    support: 'Support Flowboard',
+    back: 'Back to Flowboard',
+    title: 'Support Flowboard',
+    description: 'Flowboard is a free, open-source project. Your voluntary contribution helps us improve and maintain it.',
+    chooseAmount: 'Choose an amount',
+    amountLabel: 'Custom amount (TWD)',
+    amountHint: 'Enter a positive whole number.',
+    checkout: 'Continue to payment',
+    processing: 'Creating your order…',
+    paymentNotice: 'You will continue to NewebPay to complete the payment.',
+    checkoutFailed: 'We could not create your donation order. Please try again.',
+  },
   brand: {
     name: 'Flowboard',
     tagline: 'FLOWBOARD / REAL-TIME COLLABORATION',
