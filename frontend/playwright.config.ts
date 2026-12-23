@@ -20,6 +20,6 @@ export default defineConfig({
     command: 'node ./node_modules/vite/bin/vite.js --host 127.0.0.1 --port 41827 --strictPort',
     url: baseURL,
     reuseExistingServer: false,
-    env: { VITE_API_URL: '/v1/api', VITE_SOCKET_URL: baseURL },
+    env: { VITE_API_URL: '/v1/api', VITE_SOCKET_URL: baseURL, VITE_DONATIONS_ENABLED: 'false' },
   },
 });

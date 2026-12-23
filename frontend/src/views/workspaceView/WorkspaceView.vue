@@ -19,11 +19,16 @@
         </nav>
 
         <div class="workspace__header-actions">
-          <Button as-child size="sm" class="gap-1.5">
-            <RouterLink :to="{ name: 'donate' }" :aria-label="t('donation.support')">
-              <Heart aria-hidden="true" />
-              <span class="hidden sm:inline">{{ t('donation.support') }}</span>
-            </RouterLink>
+          <Button
+            type="button"
+            size="sm"
+            class="gap-1.5"
+            :disabled="!donationsEnabled"
+            :aria-label="t('donation.support')"
+            @click="router.push({ name: 'donate' })"
+          >
+            <Heart aria-hidden="true" />
+            <span class="hidden sm:inline">{{ t('donation.support') }}</span>
           </Button>
           <NotificationMenu />
           <UserMenu v-if="userStore.user" :user="userStore.user" />
@@ -513,6 +518,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
+import { donationsEnabled } from '@/constants/donation';
 import { getWorkspaceMembersApi } from '@/services/workspace';
 import { getApiErrorResponse } from '@/services/http';
 import { useUserStore } from '@/stores/user';
